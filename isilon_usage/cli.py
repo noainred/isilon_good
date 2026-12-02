@@ -739,6 +739,8 @@ def cmd_status(args: argparse.Namespace) -> int:
                     notes.append(f"읽기 오류 {r['capacity_error_dirs']}건 — 그 항목 용량 미포함")
                 if r.get("nested_in"):
                     notes.append(f"⊂ {r['nested_in']} 에 포함 · 합계 제외")
+                if r.get("excluded_from"):
+                    notes.append(f"{r['excluded_from']} 스캔이 제외한 폴더를 따로 스캔 · 합계에 포함")
                 st = "done" if (not r.get("capacity_partial") and r.get("capacity_scan_id") is not None) else r["status"]
                 print(f"    - {_human(cap):>10}  ({pct:4.1f}% of used)  [{st}]  {r['root_path']}"
                       + (f"  ({'; '.join(notes)})" if notes else ""))

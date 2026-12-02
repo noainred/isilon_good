@@ -429,7 +429,7 @@ def _sanitize_overall(ov) -> dict:
         for k in _ROOT_NUM_KEYS:
             if k in r:
                 r[k] = _num(r[k])
-        for k in ("root_path", "status", "phase", "fs_source", "eta_basis", "nested_in"):
+        for k in ("root_path", "status", "phase", "fs_source", "eta_basis", "nested_in", "excluded_from"):
             if k in r and r[k] is not None and not isinstance(r[k], str):
                 r[k] = str(r[k])
         roots.append(r)
@@ -3149,6 +3149,8 @@ class PortalController:
                 "latest_status": r.get("status"),
                 # 다른 루트 안에 든 루트(노드 합계에서 이미 빠짐) — 루트를 그대로 더하면 두 번 센다(34회차 점검)
                 "nested_in": r.get("nested_in"),
+                # 바깥 루트가 제외한 폴더를 따로 스캔한 루트(노드 합계에 더해져 있음 — 1.99.51)
+                "excluded_from": r.get("excluded_from"),
             } for r in (n.get("roots") or [])]
             nodes.append({
                 "id": n.get("id"), "region": n.get("region"),

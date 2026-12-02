@@ -4148,8 +4148,11 @@ $("exclInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.pre
 $("exclPick").addEventListener("click", () => {
   $("exclPickTarget").value = $("exclInput").value.trim() || ($("scanPath") ? $("scanPath").value.trim() : "");
   openDirPicker("exclPickTarget");
-  const t = setInterval(() => {         // 선택 창이 닫히면 고른 경로를 입력칸으로
-    if ($("dirPickerModal").style.display !== "flex") { clearInterval(t); if ($("exclPickTarget").value) $("exclInput").value = $("exclPickTarget").value; }
+  const t = setInterval(() => {         // 선택 창이 닫히면, 실제로 고른 경우에만 입력칸으로(취소·Esc 는 그대로 — 51회차 점검)
+    if ($("dirPickerModal").style.display !== "flex") {
+      clearInterval(t);
+      if (_pickChosen && $("exclPickTarget").value) $("exclInput").value = $("exclPickTarget").value;
+    }
   }, 200);
 });
 $("exclBulkAdd").addEventListener("click", () => {
@@ -4182,6 +4185,8 @@ async function loadExcluded() {
     const j = await (await fetch("/api/excluded?scan=" + selectedScan, {cache: "no-store"})).json();
     if (!_seqIs("excl", sq)) return;
     const ps = j.paths || [];
+    const outerRules = j.rules || [];      // 바깥 스캔의 규칙 — 따로 스캔에도 그대로(그 폴더 자신에 맞는 규칙만 서버가 뺀다)
+    const outerScan = selectedScan;
     const card = $("exclCard");
     if (!ps.length && !(j.total > 0)) { card.style.display = "none"; return; }
     card.style.display = "";
@@ -4196,26 +4201,27 @@ async function loadExcluded() {
         <td style="text-align:right;">${running ? '<span class="sub">스캔 중</span>' : (canMutate() ? `<button type="button" data-exclscan="${i}" style="min-height:36px;">이 폴더만 스캔</button>` : "")}</td></tr>`;
     }).join("") || '<tr><td colspan="4" class="sub">경로 기록 없음</td></tr>';
     $("exclCardNote").textContent = (j.truncated ? "앞 " + fmtNum(ps.length) + "개만 표시합니다. " : "")
-      + (j.recorded === false ? "이 스캔은 제외한 폴더의 경로를 기록하기 전 버전(1.99.51 이전)에서 돌았습니다." : "");
-    $("exclCardBody").querySelectorAll("button[data-exclscan]").forEach(b => b.addEventListener("click", () => scanExcludedFolder(ps[parseInt(b.dataset.exclscan)].path, b)));
+      + (j.recorded === false ? "이 스캔은 제외한 폴더의 경로를 기록하기 전 버전(1.99.51 이전)에서 돌아 목록이 없습니다 — 다시 스캔하면 생깁니다." : "");
+    $("exclCardBody").querySelectorAll("button[data-exclscan]").forEach(b => b.addEventListener("click", () => scanExcludedFolder(ps[parseInt(b.dataset.exclscan)].path, b, outerRules, outerScan)));
   } catch (e) { /* 무시 */ }
 }
 // 제외해 둔 폴더를 그 폴더만 따로 스캔 — 그 폴더 자신에 맞는 규칙(예: *airflow*)은 서버가 이 스캔에서 뺀다
-async function scanExcludedFolder(path, btn) {
+async function scanExcludedFolder(path, btn, rules, outerScan) {
   if (_scanRunningOn(path) != null) { showToast("이미 그 폴더를 스캔 중입니다.", 5000); return; }
+  rules = rules || [];
   if (!confirm("제외해 둔 폴더를 따로 스캔합니다.\n\n• 경로: " + path + "\n• 방식·용량 기준: 설정의 기본값"
-               + "\n• 이 폴더 자신에 맞는 제외 규칙은 이번 스캔에 적용하지 않습니다(그 안의 다른 규칙은 적용)."
+               + "\n• 제외 규칙: 바깥 스캔과 같은 " + rules.length + "개 — 단, 이 폴더 자신에 맞는 규칙은 이번 스캔에 적용하지 않습니다."
                + "\n• 끝나면 이 값이 저장소 합계에 더해집니다.\n\n시작할까요?")) return;
   if (btn) btn.disabled = true;
+  const body = (co) => JSON.stringify({path: path, exclude: rules, excluded_folder: true, confirm_outside: co});
   try {
-    let j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({path: path, confirm_outside: false})})).json();
+    let j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: body(false)})).json();
     if (!j.ok && j.reason === "outside_base" && confirmOutside(j)) {
-      j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({path: path, confirm_outside: true})})).json();
+      j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: body(true)})).json();
     }
     if (j.ok) {
       showToast("스캔 #" + j.scan_id + " 시작: " + path + ((j.exclude_dropped || []).length ? " (이 폴더 자신에 맞는 규칙 " + j.exclude_dropped.length + "개는 적용 안 함)" : ""), 7000);
+      if (outerScan != null) { selectedScan = outerScan; userPicked = true; }   // 보던 스캔(제외 목록)에 그대로 — 다음 폴더도 이어서
       await poll(); loadExcluded();
     } else if (!j.auth_cancelled) {
       showToast("시작하지 못했습니다: " + (j.reason || j.error || ""), 8000);
@@ -4615,7 +4621,8 @@ function renderOverview(j) {
         : (r.capacity_partial ? '<div class="sub" title="완료된 스캔이 아직 없어 부분 값입니다">부분 값</div>' : "");
       const errNote = r.capacity_error_dirs ? `<div class="sub" style="color:var(--warn)" title="이 스캔에서 읽지 못한 폴더·파일 수 — 그 항목의 용량은 합계에 없습니다(폴더 오류는 스캔 화면의 오류 목록, 파일 오류는 개수만 기록)">읽기 오류 ${fmtNum(r.capacity_error_dirs)}건 미포함</div>` : "";
       const depthNote = r.capacity_depth_limit ? `<div class="sub" title="최대 깊이 ${r.capacity_depth_limit} 로 자른 스캔 — 그보다 깊은 폴더의 용량은 합계에 없습니다">깊이 ${r.capacity_depth_limit}까지만</div>` : "";
-      const nestNote = r.nested_in ? `<div class="sub" title="다른 스캔 루트 안에 있어 전체 합계에서 뺐습니다(두 번 세지 않음)">⊂ ${escHtml(r.nested_in)} 에 포함 · 합계 제외</div>` : "";
+      const nestNote = r.nested_in ? `<div class="sub" title="다른 스캔 루트 안에 있어 전체 합계에서 뺐습니다(두 번 세지 않음)">⊂ ${escHtml(r.nested_in)} 에 포함 · 합계 제외</div>`
+        : (r.excluded_from ? `<div class="sub" title="바깥 스캔이 제외 규칙으로 뺀 폴더를 따로 스캔한 것 — 바깥 합계에 없으므로 전체 합계에 더했습니다">${escHtml(r.excluded_from)} 스캔이 제외한 폴더 · 따로 스캔해 합계에 포함</div>` : "");
       const running = runningSet.has(r.scan_id);
       const el = scanActiveSec(r, running);
       const loop = autoRestartSet.has(r.scan_id);   // 완료 후 자동 재시작(반복) 중
@@ -5688,7 +5695,9 @@ $("browsePick").addEventListener("click", () => setPickValue($("browsePath").val
 
 // ---- 공유 디렉터리 선택 모달: 여러 경로 입력란(scan/atime/분석/측정/이력)이 같은 모달을 쓴다(단일 컴포넌트) ----
 let _pickTarget = "scanPath";
+let _pickChosen = false;   // 이번에 연 선택 창에서 실제로 '선택'했는지(취소·Esc 와 구분)
 function openDirPicker(targetId, start) {
+  _pickChosen = false;
   _pickTarget = targetId || "scanPath";
   $("dirPickerModal").style.display = "flex";
   loadMounts();
@@ -5699,6 +5708,7 @@ function closeDirPicker() { $("dirPickerModal").style.display = "none"; }
 function setPickValue(p) {                              // 선택 → 타깃 입력란에 채우고 닫기
   const el = $(_pickTarget);
   if (el) el.value = p;
+  _pickChosen = true;
   closeDirPicker();
 }
 $("dirPickClose").addEventListener("click", closeDirPicker);

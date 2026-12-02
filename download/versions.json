@@ -1,6 +1,15 @@
 {
-  "latest": "1.99.50",
+  "latest": "1.99.51",
   "versions": [
+    {
+      "version": "1.99.51",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-1.99.51.tar.gz",
+      "zip": "isilon_usage-1.99.51.zip",
+      "size_bytes": 813648,
+      "sha256": "ccfdcc401e976abc0fe12fa77ab899e12b9f620c9aaace60d916951eaf4a5160",
+      "sha256_zip": "87441e482df2ce2554dfbad1ab753d3e74a85e2b22a248099a20c248fc15cb3f"
+    },
     {
       "version": "1.99.50",
       "python": "Python 3.6+",

@@ -978,15 +978,15 @@ def list_excluded(pconn, run_id: int, mconn=None, *, limit: int = 1000) -> dict:
     """이 스캔이 제외 규칙으로 뺀 폴더(경로·맞은 규칙) — 화면의 '제외한 폴더' 목록과 '이 폴더만 스캔' 버튼용.
     mconn 을 주면 그 경로를 따로 스캔한 기록(최신)을 붙인다. 기록은 앞 excludes.LOG_MAX 개까지(수는 total)."""
     try:
-        rows = pconn.execute("SELECT path, rule FROM excluded_paths WHERE run_id=? ORDER BY path LIMIT ?",
-                             (run_id, limit + 1)).fetchall()
-    except sqlite3.OperationalError:          # 옛 DB(표 없음 — 1.99.51 이전 스캔)
-        return {"ok": True, "paths": [], "total": 0, "recorded": False}
-    try:
         _t = pconn.execute("SELECT excluded_dirs FROM scan_runs WHERE id=?", (run_id,)).fetchone()
         total = int(_t[0] or 0) if _t else 0
     except sqlite3.OperationalError:
         total = 0
+    try:
+        rows = pconn.execute("SELECT path, rule FROM excluded_paths WHERE run_id=? ORDER BY path LIMIT ?",
+                             (run_id, limit + 1)).fetchall()
+    except sqlite3.OperationalError:          # 옛 DB(표 없음 — 1.99.51 이전 스캔): 수만 알린다(카드에 안내)
+        return {"ok": True, "paths": [], "total": total, "recorded": False}
     out = []
     for r in rows[:limit]:
         p = dbmod.fs_text(r["path"])
@@ -2549,7 +2549,8 @@ class ScanController:
     def _start_scan_locked(self, path: str, *, backend=None, size_mode=None,
                            one_file_system=None, engine=None,
                            processes=None, threads=None, confirm_outside=False,
-                           auto_restart=False, fold_depth=None, allow_empty=False, exclude=None) -> dict:
+                           auto_restart=False, fold_depth=None, allow_empty=False, exclude=None,
+                           excluded_folder=False) -> dict:
         path = os.path.abspath(path)
         ok, err = self.scan_path_check(path, confirm_outside)
         if not ok:
@@ -2562,7 +2563,8 @@ class ScanController:
             return {"ok": False, "reason": _bad}
         # 이 루트에 적용할 규칙 / 이번 스캔에서 빼는 규칙(루트 밖 경로·루트 자신에 맞는 규칙 — 제외해 둔 폴더를 그 폴더만
         # 따로 스캔할 때 그 안의 같은 이름·같은 단어 폴더까지 빠지지 않게, 1.99.51)
-        exclude, exclude_dropped = exclmod.split_for_root(exclude, path)
+        exclude_self = exclmod.self_matching(exclude, path) if excluded_folder else []
+        exclude, exclude_dropped = exclmod.split_for_root(exclude, path, drop_self=bool(excluded_folder))
         dup = self._active_scan_on(path)
         if dup is not None:
             self._log("scan start 거부: %s 는 이미 스캔 #%s 가 진행 중(중복 방지)" % (path, dup))
@@ -2644,8 +2646,7 @@ class ScanController:
             self._launch(scan_id, db_path, path, backend, size_mode,
                          one_file_system, resume=False, fold_depth=fold_depth, exclude=exclude)
         return {"ok": True, "scan_id": scan_id, "db_path": db_path, "exclude": list(exclude),
-                "exclude_dropped": [r for r in exclude_dropped if not r.startswith("/")
-                                    or r == os.path.normpath(path)],   # 루트 밖 절대 경로는 안내하지 않는다
+                "exclude_dropped": exclude_self,     # 이 폴더 자신에 맞아 이번 스캔에서 뺀 규칙(따로 스캔일 때만)
                 "root_path": path, "backend": backend, "size_mode": size_mode,
                 "engine": engine, "processes": processes, "threads": threads,
                 "mount_readonly": readonly}
@@ -5010,6 +5011,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     fold_depth=body.get("fold_depth"),   # None 이면 노드 설정값 사용
                     allow_empty=_truthy(body.get("allow_empty")),   # 이전 데이터가 있던 경로가 정말 비었을 때
                     exclude=body.get("exclude"),         # 제외 디렉터리(None 이면 설정 scan_exclude)
+                    # '제외해 둔 폴더만 따로 스캔' — 그 폴더 자신에 맞는 규칙은 이 스캔에서 뺀다(1.99.51)
+                    excluded_folder=_truthy(body.get("excluded_folder")),
                 )
                 self._send_json(result, status=200 if result.get("ok") else 400)
                 return

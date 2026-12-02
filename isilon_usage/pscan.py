@@ -310,7 +310,8 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                                     _xr = exc.which(e.path) if exc.active else None
                                     if _xr is not None:
                                         lx += 1         # 제외 디렉터리
-                                        lxp.append((e.path, _xr))
+                                        if len(lxp) < XP_UNIT_MAX:
+                                            lxp.append((e.path, _xr))
                                     else:
                                         subs.append(e.path)
                             else:
