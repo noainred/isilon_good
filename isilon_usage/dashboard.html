@@ -4264,7 +4264,10 @@ async function loadSlowDirs() {
         <div class="bar thin" aria-hidden="true"><span style="width:${Math.max(1, (r.secs || 0) / top * 100).toFixed(1)}%"></span></div>
         ${canMutate() ? `<div><button type="button" class="linkbtn" data-exclfrom="${escHtml(r.path)}">제외 규칙에 추가</button></div>` : ""}</li>`;
     }).join("");
-    $("slowNote").textContent = "하위 폴더 하나가 시간의 대부분을 차지하면 그 하위 폴더만 보입니다. '제외 규칙에 추가'는 설정의 기본 제외 규칙 창을 엽니다(저장해야 다음 스캔부터 빠집니다).";
+    $("slowNote").textContent = (j.own_only
+        ? "진행 중인 스캔이라 폴더 자신의 파일을 훑은 시간만으로 봅니다(하위 합은 끝나면 계산). "
+        : "하위 폴더 하나가 시간의 대부분을 차지하면 그 하위 폴더만 보입니다. ")
+      + "'제외 규칙에 추가'는 설정의 기본 제외 규칙 창을 엽니다(저장해야 다음 스캔부터 빠집니다).";
   } catch (e) { /* 무시 */ }
 }
 

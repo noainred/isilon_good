@@ -945,21 +945,23 @@ _SLOW_CACHE: dict = {}      # (db 경로, run_id, 파일 mtime) → 결과 — �
 _SLOW_CACHE_MAX = 16
 
 
-def slow_dirs(conn, run_id: int, *, limit: int = 5, cand: int = 300, dominate: float = 0.6) -> dict:
+def slow_dirs(conn, run_id: int, *, limit: int = 5, cand: int = 300, dominate: float = 0.6,
+              own_only: bool = False) -> dict:
     """오래 걸린 폴더 — 훑는 데 든 시간(하위 포함 작업 시간)이 긴 폴더. 시간이 한 줄기로 몰리면(루트→NFS→airflow→logs)
     위쪽은 모두 같은 원인이라, 하위 폴더 하나가 그 시간의 dominate 이상을 차지하면 위 폴더는 빼고 그 하위를 보인다
     → '원인 폴더'만 남는다. 이미 보인 폴더의 하위도 다시 보이지 않는다. 스캔 루트는 뺀다.
-    옛 DB(소요 시간 칸 없음)는 supported=False."""
+    own_only(진행 중 — 하위 합(total_scan_secs)이 아직 일부만 있음): 단위가 섞이지 않게 자기 시간(scan_secs)만 보고,
+    자기 시간끼리는 겹치지 않으니 위·아래 거르기도 하지 않는다. 옛 DB(소요 시간 칸 없음)는 supported=False."""
     if not _dir_extra_cols(conn):
         return {"ok": True, "rows": [], "supported": False}
-    _s = "COALESCE(total_scan_secs, scan_secs, 0)"
+    _s = "COALESCE(scan_secs, 0)" if own_only else "COALESCE(total_scan_secs, scan_secs, 0)"
     rows = [dict(r) for r in conn.execute(
         "SELECT id, parent_id, path, depth, own_bytes, total_bytes, file_count, total_files, status, "
         + _s + " AS secs FROM directories WHERE run_id=? AND parent_id IS NOT NULL AND " + _s + " > 0 "
         "ORDER BY secs DESC, id ASC LIMIT ?", (run_id, int(cand))).fetchall()]
     by_id = {r["id"]: r for r in rows}
     explained = set()
-    for r in rows:
+    for r in (() if own_only else rows):
         p = by_id.get(r["parent_id"])
         if p is not None and p["secs"] > 0 and r["secs"] >= dominate * p["secs"]:
             explained.add(p["id"])
@@ -967,14 +969,16 @@ def slow_dirs(conn, run_id: int, *, limit: int = 5, cand: int = 300, dominate: f
     for r in rows:                      # 시간 많은 순 — 이미 보인 폴더의 하위는 그 안에 든 시간이라 또 보이지 않는다
         if r["id"] in explained:
             continue
-        if any(r["path"].startswith(k["path"].rstrip("/") + "/") for k in out):
+        if not own_only and any(r["path"].startswith(k["path"].rstrip("/") + "/") for k in out):
             continue
         out.append(r)
         if len(out) >= max(1, int(limit)):
             break
-    root = conn.execute("SELECT " + _s + " FROM directories WHERE run_id=? AND parent_id IS NULL "
-                        "ORDER BY depth ASC, id ASC LIMIT 1", (run_id,)).fetchone()
-    return {"ok": True, "supported": True, "rows": out, "root_secs": float(root[0] or 0) if root else 0.0}
+    root = (None if own_only else
+            conn.execute("SELECT " + _s + " FROM directories WHERE run_id=? AND parent_id IS NULL "
+                         "ORDER BY depth ASC, id ASC LIMIT 1", (run_id,)).fetchone())
+    return {"ok": True, "supported": True, "rows": out, "own_only": bool(own_only),
+            "root_secs": float(root[0] or 0) if root else 0.0}
 
 
 def search_dirs(pconn, run_id: int, q: str, *, limit: int = 200) -> dict:
@@ -4419,7 +4423,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 pconn = dbmod.connect(row["db_path"])
                 try:
                     run_id = dbmod.latest_run_id(pconn)
-                    res = slow_dirs(pconn, run_id) if run_id is not None else {"ok": True, "rows": [], "supported": True}
+                    res = (slow_dirs(pconn, run_id, own_only=not done) if run_id is not None
+                           else {"ok": True, "rows": [], "supported": True})
                     res["scan_id"] = scan_id
                     if done and key is not None:
                         if len(_SLOW_CACHE) >= _SLOW_CACHE_MAX:

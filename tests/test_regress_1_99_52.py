@@ -45,7 +45,8 @@ def check_a_slow_info() -> None:
     d = tempfile.mkdtemp(prefix="iu52a_")
     try:
         _samples(d, 5, 1.0, 3500)                       # 최근 1시간 거의 전부 1 파일/초
-        root = {"scan_id": 5, "status": "sizing", "active_elapsed": 3 * 3600, "total_files": 3 * 3600 * 100}
+        root = {"scan_id": 5, "status": "sizing", "phase": "sizing", "backend": "pscan",
+                "active_elapsed": 3 * 3600, "total_files": 3 * 3600 * 100}
         s = T.slow_info(d, root)
         assert s["slow"] is True and abs(s["slow_ratio"] - 0.01) < 1e-6, s                     # A1 평균 100/초 → 1%
         assert 3400 <= s["recent_hour_files"] <= 3600 and abs(s["avg_files_per_sec"] - 100) < 1e-9, s
@@ -64,9 +65,26 @@ def check_a_slow_info() -> None:
         finally:
             shutil.rmtree(d2, ignore_errors=True)
         assert T.slow_info(d, {"status": "sizing", "active_elapsed": "x"})["slow"] is False      # 이상한 값
+        # A6 일반 스캔의 용량 집계 단계 — 파일 수가 늘지 않는 단계라 판정하지 않는다(리뷰: '평균의 1% 미만' 오탐)
+        th = dict(root, backend="native")
+        st = T.slow_info(d, th)
+        assert st["slow"] is False and "slow_ratio" not in st and st["recent_hour_files"] is None, st
+        sd = T.slow_info(d, dict(th, status="discovering", phase="discovering"))                # A7 폴더 찾기 단계는 판정
+        assert sd["slow"] is True, sd
+        # A8 마지막 표본이 2분보다 오래됨(동시에 도는 다른 스캔이 표본을 가져감) — 판정·표시 안 함
+        so = T.slow_info(d, root, now=time.time() + 600)
+        assert so["slow"] is False and so["recent_hour_files"] is None, so
+        d3 = tempfile.mkdtemp(prefix="iu52a3_")
+        try:                                                                                     # A9 표본 2개뿐(50분 간격)
+            T.append_rate_sample(d3, time.time() - 3000, 1, 1.0, 0, 5)
+            T.append_rate_sample(d3, time.time() - 30, 1, 1.0, 0, 5)
+            s9 = T.slow_info(d3, root)
+            assert s9["slow"] is False and "slow_ratio" not in s9, s9
+        finally:
+            shutil.rmtree(d3, ignore_errors=True)
     finally:
         shutil.rmtree(d, ignore_errors=True)
-    print("[A1~A5] OK  느려짐 = 같은 스캔 최근 1시간 < 평균 20% · 기록 모자라면 판정 안 함")
+    print("[A1~A9] OK  느려짐 = 같은 스캔 최근 1시간 < 평균 20% · 기록 모자라면·집계 단계·오래된/드문 표본이면 판정 안 함")
 
 
 def _mkdb(path, rows, with_cols=True):
@@ -93,6 +111,12 @@ def check_b_slow_dirs() -> None:
         assert got == ["/r/a/b", "/r/x", "/r/ab"], got                                          # B1
         assert res["root_secs"] == 300 and res["supported"] is True, res
         assert [r["path"] for r in SV.slow_dirs(c, 1, limit=1)["rows"]] == ["/r/a/b"]          # B2 개수 제한
+        # B5 진행 중(own_only): 자기 시간만 — 위·아래 거르기 없이 자기 시간 많은 순, 루트 비율 없음
+        c.execute("UPDATE directories SET total_scan_secs=NULL")
+        c.execute("UPDATE directories SET scan_secs=? WHERE path=?", (3, "/r/a"))
+        oo = SV.slow_dirs(c, 1, own_only=True)
+        assert [r["path"] for r in oo["rows"]] == ["/r/a/b", "/r/a/b/c1", "/r/a/b/c2", "/r/x", "/r/a/b/c1/d"], oo
+        assert oo["own_only"] is True and oo["root_secs"] == 0.0, oo
         c.close()
         o = sqlite3.connect(os.path.join(d, "old.db"))                                          # B3 옛 DB
         o.row_factory = sqlite3.Row
@@ -139,7 +163,7 @@ def check_b_slow_dirs() -> None:
             httpd.server_close()
     finally:
         shutil.rmtree(d, ignore_errors=True)
-    print("[B1~B4] OK  오래 걸린 폴더 = 원인 폴더만·하위 중복 없음·루트 빼기·옛 DB·API·끝난 스캔 캐시")
+    print("[B1~B5] OK  오래 걸린 폴더 = 원인 폴더만·하위 중복 없음·루트 빼기·옛 DB·API·끝난 스캔 캐시·진행 중은 자기 시간")
 
 
 def check_c_overall_live() -> None:
