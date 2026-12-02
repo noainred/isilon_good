@@ -20,4 +20,4 @@ __version__ = "1.99.49"
 # 11: scan_runs.advanced_at(마지막 전진 시각 — 진행 갱신과 구분해 정체를 판정)
 # 12: scan_runs.partial_agg_at(멈춘 자료 부분 집계 시각 — total_bytes 가 하한값임을 표시)
 # 13: scan_runs.root_mount·fs_source, directories.error_count, stats_journal·top_journal(통계 저널)
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14

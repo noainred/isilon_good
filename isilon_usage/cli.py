@@ -16,6 +16,7 @@
 from typing import List, Optional
 
 import argparse
+import json
 import os
 import shlex
 import signal
@@ -29,6 +30,7 @@ from . import db as dbmod
 from . import monitor as monmod
 from . import manager as mgrmod
 from . import settings as setmod
+from . import excludes as exclmod
 from .scanner import run_scan, partial_aggregate
 from .server import serve, build_status
 
@@ -49,6 +51,9 @@ def _add_scan_opts(p: argparse.ArgumentParser) -> None:
                    help="disk=실제 디스크 점유(du 기본), apparent=논리 파일 크기")
     p.add_argument("--one-file-system", "-x", action="store_true",
                    help="다른 파일시스템으로 넘어가지 않음(du -x 와 동일)")
+    p.add_argument("--exclude", action="append", default=None, metavar="DIR",
+                   help="스캔에서 뺄 디렉터리(여러 번 지정). '/' 로 시작하면 그 경로와 하위 전체, 이름만 쓰면 "
+                        "어디에 있든 그 이름의 폴더, '*'·'?' 패턴 가능. 뺀 폴더는 용량·파일 수에 없다")
     p.add_argument("--batch-size", type=int, default=500,
                    help="DB 커밋 배치 크기 (기본: %(default)s)")
     p.add_argument("--workers", type=int, default=4,
@@ -202,6 +207,7 @@ def _run_server(args, *, initial_path: Optional[str]) -> int:
         res = httpd.controller.start_scan(
             initial_path, backend=args.backend, size_mode=args.size_mode,
             one_file_system=args.one_file_system,
+            exclude=getattr(args, "exclude", None),   # 없으면 설정 scan_exclude
         )
         if res.get("ok"):
             print(f"  초기 스캔: {initial_path}  (scan #{res['scan_id']})")
@@ -264,18 +270,26 @@ def cmd_scan(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGINT, handle_sigint)
     signal.signal(signal.SIGTERM, handle_sigint)
 
+    _xbad = exclmod.validate(args.exclude or [])
+    if _xbad:
+        print("오류: " + _xbad, file=sys.stderr)
+        return 2
+    excl = exclmod.for_root(args.exclude or [], path)
     data_dir, db_path, manager_db, scan_id = _prepare_run(args, path)
     # 재개(서버 화면·resume 명령)가 같은 옵션으로 이어 가도록 스캔 행에 기록(서버 시작과 같은 규칙).
     _mc = dbmod.connect(manager_db)
     try:
         mgrmod.update_scan(_mc, scan_id, opt_one_fs=1 if args.one_file_system else 0,
                            opt_fold_depth=int(args.fold_depth or 0),
-                           opt_max_depth=int(args.max_depth or 0))
+                           opt_max_depth=int(args.max_depth or 0),
+                           opt_exclude=json.dumps(excl, ensure_ascii=False))
         _mc.commit()
     finally:
         _mc.close()
     print(f"스캔 시작: {path} (scan #{scan_id}, backend={args.backend})")
     print(f"  이번 DB: {db_path}")
+    if excl:
+        print("  제외: " + ", ".join(excl))
     t0 = time.time()
     run_scan(
         db_path, path,
@@ -290,6 +304,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         sample_interval=args.sample_interval,
         stop_event=stop, with_monitor=True,
         manager_db=manager_db, manager_scan_id=scan_id,
+        exclude=excl,
     )
     rc = _report_end(manager_db, scan_id, time.time() - t0)
     if rc == 0:
@@ -588,6 +603,10 @@ def cmd_resume(args: argparse.Namespace) -> int:
     def _opt(key, dflt):            # 시작 때 기록한 옵션 우선(없으면 현재 설정) — 서버 재개와 같은 규칙
         v = rd.get(key)
         return int(v) if v is not None else dflt
+    try:                            # 시작 때 제외 규칙으로 이어 간다
+        r_excl = json.loads(rd.get("opt_exclude") or "[]")
+    except (TypeError, ValueError):
+        r_excl = []
     run_scan(
         row["db_path"], dbmod.fs_text(row["root_path"]),
         backend=row["backend"], size_mode=row["size_mode"],
@@ -601,6 +620,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
         sample_interval=s["sample_interval"], resume=True,
         stop_event=stop, with_monitor=True,
         manager_db=mgrmod.manager_db_path(data_dir), manager_scan_id=args.scan,
+        exclude=r_excl,
     )
     return _report_end(mgrmod.manager_db_path(data_dir), args.scan, time.time() - t0)
 
@@ -877,11 +897,16 @@ def cmd_pscan(args: argparse.Namespace) -> int:
     def _prog(p):
         sys.stdout.write("\r  진행: %d/%d 단위  (%.1fs)" % (p["done"], p["units"], p["elapsed"]))
         sys.stdout.flush()
+    _xbad = exclmod.validate(getattr(args, "exclude", None) or [])
+    if _xbad:
+        print("오류: " + _xbad, file=sys.stderr)
+        return 2
     res = psmod.parallel_scan(root, processes=args.processes, size_mode=args.size_mode,
                               node_mounts=node_mounts, threads_per_proc=args.threads,
                               on_progress=_prog,
                               one_file_system=bool(getattr(args, "one_file_system", False)),
-                              hardlink_dedup=not getattr(args, "no_hardlink_dedup", False))
+                              hardlink_dedup=not getattr(args, "no_hardlink_dedup", False),
+                              exclude=exclmod.for_root(getattr(args, "exclude", None) or [], root))
     print()
     if not res.get("ok"):
         print("  실패: %s" % res.get("error"), file=sys.stderr)
@@ -1253,6 +1278,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="다른 파일시스템(하위 마운트)으로 넘어가지 않음(native 의 -x 와 같음)")
     pps.add_argument("--no-hardlink-dedup", action="store_true",
                      help="하드링크를 링크마다 용량에 셈(기본은 inode 당 한 번 — native 와 같음)")
+    pps.add_argument("--exclude", action="append", default=None, metavar="DIR",
+                     help="스캔에서 뺄 디렉터리(여러 번 지정, scan 과 같은 규칙)")
     pps.add_argument("--compare", action="store_true",
                      help="프로세스 1·2·4·8 로 확장성(처리량) 비교")
     pps.add_argument("--json", action="store_true", help="결과를 JSON 으로 출력")

@@ -1316,15 +1316,15 @@ def main() -> int:
         assert dl["ok"], dl
         assert c.get("/api/scans")["scans"] == []
 
-        # pscan 중지 정직성: pscan 은 자식 프로세스가 끝까지 돌아 중간 중지가 안 되므로
-        # ok:True 로 거짓 성공을 주지 말고 ok:False+engine 으로 사실대로 알려야 한다.
+        # pscan 중지(1.99.50): 단위별 결과를 저장하므로 멈출 수 있다 — 중지 신호가 실제로 걸리고 안내가 붙는다
+        # (예전엔 멈출 수 없어 ok:False 로 거절했다).
         ctrl = httpd.controller
         ev_ps = threading.Event()
         ctrl._scans[9991] = {"engine": "pscan", "stop": ev_ps, "thread": None, "path": root}
         rp = c.post("/api/scan/stop", {"scan_id": 9991})
-        assert rp["ok"] is False and rp.get("engine") == "pscan", rp
-        assert "멈출 수 없" in rp["reason"], rp
-        assert not ev_ps.is_set(), "pscan 은 멈추지 못하므로 stop 이벤트도 건드리지 않는다"
+        assert rp["ok"] is True and rp.get("engine") == "pscan", rp
+        assert "재개" in rp.get("note", ""), rp
+        assert ev_ps.is_set(), "pscan 중지 신호가 걸려야 한다"
         ctrl._scans.pop(9991, None)
         # threads 스캔은 중지 신호가 실제로 먹는다(ok:True + stop 이벤트 set)
         ev_th = threading.Event()
