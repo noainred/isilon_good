@@ -263,7 +263,8 @@ def check_e_progress() -> None:
     assert M.files_progress(686_692_262, 401_026_576) == 58.4                                   # E2
     assert M.files_progress(100, 150) is None and M.files_progress(None, 5) is None
     dh = _read("dashboard.html")
-    assert 'const pc = isPs ? (r.progress_pct != null' in dh and "작업 단위 ${fmtNum(p)} / ${fmtNum(t)}" in dh   # E3
+    assert 'const pc = isPs ? (r.progress_pct != null' in dh and '<dt>${isPs ? "작업 단위" : "폴더"}</dt>' in dh \
+        and "${fmtNum(p)} / ${fmtNum(t)}</span>" in dh   # E3(1.99.52 진행 카드: 작업 단위는 정보 칸 — 진행률 아님)
     print("[E1~E3] OK  pscan 남은 시간·진행률은 파일 기준(현장 98%·3시간 → 약 58%·118시간)·화면")
 
 

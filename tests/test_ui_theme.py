@@ -20,7 +20,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 HERE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "isilon_usage")
-INK_OK = {"#111827", "#1F2937", "#0F172A", "#000000"}   # 진한 글자색(배경 아님)
+INK_OK = {"#111827", "#1F2937", "#0F172A", "#000000", "#141413"}   # 진한 글자색(배경 아님) — #141413 = 1.99.52 Slate 글자
 
 
 def _read(name):
@@ -36,7 +36,7 @@ def _strip_theme(s):
 def check_shared_theme_link() -> None:
     from tools import sync_theme as st
     css = _read("theme.css")
-    assert "--bg:#F4F5F7" in css and "#sidebar" in css and ".portal " in css
+    assert "--bg:#FAF9F5" in css and "#sidebar" in css and ".portal " in css
     blk = st.block()
     for page in ("dashboard.html", "portal.html"):
         s = _read(page)
@@ -95,7 +95,7 @@ def check_theme_served_and_bundled() -> None:
             threading.Thread(target=h.serve_forever, daemon=True).start()
             r = urllib.request.urlopen("http://127.0.0.1:%d/theme.css" % h.server_address[1])
             assert r.status == 200 and r.headers["Content-Type"].startswith("text/css")
-            assert b"--bg:#F4F5F7" in r.read()
+            assert b"--bg:#FAF9F5" in r.read()
     finally:
         for h in servers:
             h.shutdown()

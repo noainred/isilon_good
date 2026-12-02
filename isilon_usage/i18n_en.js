@@ -184,6 +184,11 @@
     "지금 얼마나 찼는지, 무엇이 돌고 있는지, 무엇을 봐야 하는지 순서대로 보여 줍니다.": "How full it is, what is running, and what needs a look — in that order.",
     "조사된 용량": "Scanned capacity", "파일시스템 사용률": "Filesystem usage",
     "진행 중인 스캔": "Running scans", "스캔 화면으로": "Go to Scans", "확인이 필요한 항목": "Needs attention",
+    // 1.99.52 시안 적용 — 진행 카드·오래 걸린 폴더·포탈 확인 카드의 고정 라벨
+    "지금까지": "So far", "최근 1시간": "Last hour", "작업 단위": "Work units", "폴더": "Folder",
+    "폴더 찾는 중": "Finding folders", "진행 중": "Running", "이 폴더를 제외 규칙에 추가": "Exclude this folder",
+    "제외 규칙에 추가": "Add to exclusion rules", "오래 걸린 폴더": "Slow folders", "확인이 필요한 엣지": "Edges needing attention",
+    "노드·설정에서 보기": "View in Nodes & Settings", "엣지 화면 열기 ↗": "Open edge ↗",
     "모두 정상입니다": "All clear", "여유 공간 부족·멈춘 스캔·오류가 없습니다.": "No low space, stopped scans or errors.",
     "저장소별 현황": "Storage overview", "— 용량은 각 저장소의 마지막 완료 스캔 값입니다": "— capacity is each root's last completed scan",
     "새 스캔": "New scan", "어디를 조사할까요?": "What should be scanned?", "어떤 방식으로 할까요?": "How should it scan?",

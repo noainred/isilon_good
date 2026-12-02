@@ -941,6 +941,42 @@ def list_top_dirs(conn, run_id, *, under_id=None, rel_depth=None,
             "under_depth": under_depth, "sort": sort, "order": order_sql.lower()}
 
 
+_SLOW_CACHE: dict = {}      # (db 경로, run_id, 파일 mtime) → 결과 — 끝난 스캔만(값이 안 바뀐다)
+_SLOW_CACHE_MAX = 16
+
+
+def slow_dirs(conn, run_id: int, *, limit: int = 5, cand: int = 300, dominate: float = 0.6) -> dict:
+    """오래 걸린 폴더 — 훑는 데 든 시간(하위 포함 작업 시간)이 긴 폴더. 시간이 한 줄기로 몰리면(루트→NFS→airflow→logs)
+    위쪽은 모두 같은 원인이라, 하위 폴더 하나가 그 시간의 dominate 이상을 차지하면 위 폴더는 빼고 그 하위를 보인다
+    → '원인 폴더'만 남는다. 이미 보인 폴더의 하위도 다시 보이지 않는다. 스캔 루트는 뺀다.
+    옛 DB(소요 시간 칸 없음)는 supported=False."""
+    if not _dir_extra_cols(conn):
+        return {"ok": True, "rows": [], "supported": False}
+    _s = "COALESCE(total_scan_secs, scan_secs, 0)"
+    rows = [dict(r) for r in conn.execute(
+        "SELECT id, parent_id, path, depth, own_bytes, total_bytes, file_count, total_files, status, "
+        + _s + " AS secs FROM directories WHERE run_id=? AND parent_id IS NOT NULL AND " + _s + " > 0 "
+        "ORDER BY secs DESC, id ASC LIMIT ?", (run_id, int(cand))).fetchall()]
+    by_id = {r["id"]: r for r in rows}
+    explained = set()
+    for r in rows:
+        p = by_id.get(r["parent_id"])
+        if p is not None and p["secs"] > 0 and r["secs"] >= dominate * p["secs"]:
+            explained.add(p["id"])
+    out: list = []
+    for r in rows:                      # 시간 많은 순 — 이미 보인 폴더의 하위는 그 안에 든 시간이라 또 보이지 않는다
+        if r["id"] in explained:
+            continue
+        if any(r["path"].startswith(k["path"].rstrip("/") + "/") for k in out):
+            continue
+        out.append(r)
+        if len(out) >= max(1, int(limit)):
+            break
+    root = conn.execute("SELECT " + _s + " FROM directories WHERE run_id=? AND parent_id IS NULL "
+                        "ORDER BY depth ASC, id ASC LIMIT 1", (run_id,)).fetchone()
+    return {"ok": True, "supported": True, "rows": out, "root_secs": float(root[0] or 0) if root else 0.0}
+
+
 def search_dirs(pconn, run_id: int, q: str, *, limit: int = 200) -> dict:
     # 완료된 스캔은 total_bytes 가 다 채워져 있어 그 인덱스 순서로 훑다가 limit 개에서 멈출 수 있다 — 화면 크기 식(CASE)
     # 정렬은 인덱스를 못 써 일치하는 모든 행을 정렬해 흔한 검색어가 1ms → 100ms 로 느려졌다(24회차 성능 점검).
@@ -972,6 +1008,20 @@ def list_errors(pconn, run_id: int, *, limit: int = 1000) -> dict:
         out["total_count"] = int(pconn.execute("SELECT COUNT(*) FROM directories WHERE run_id=? AND error IS NOT NULL",
                                                (run_id,)).fetchone()[0])
     return out
+
+
+def overall_live(mconn, data_dir: str) -> dict:
+    """overall_capacity + 진행 중 스캔의 '느려짐'(최근 1시간 속도가 평균의 20% 미만) — 화면(/api/scans)과 포탈 복제
+    meta 가 같은 값을 쓰게 한 곳에서(단일 소스, 1.99.52: 홈 카드 '느려졌습니다'·포탈 '확인이 필요한 엣지')."""
+    overall = mgrmod.overall_capacity(mconn)
+    try:
+        from . import troubleshoot as _tb
+        for _r in overall["roots"]:
+            if _r.get("status") in ("discovering", "sizing"):
+                _r.update(_tb.slow_info(data_dir, _r))
+    except Exception:  # noqa: BLE001 — 표시용, 실패해도 값은 그대로
+        pass
+    return overall
 
 
 def list_excluded(pconn, run_id: int, mconn=None, *, limit: int = 1000) -> dict:
@@ -4042,7 +4092,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/scans":
                 ctrl = self.controller
-                overall = mgrmod.overall_capacity(mconn)
+                overall = overall_live(mconn, self.data_dir)
                 _scans_with_partial(overall["roots"], ctrl, key="scan_id")
                 self._send_json({
                     "ok": True,
@@ -4349,6 +4399,35 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         ))
                 except sqlite3.OperationalError:
                     self._send_json({"ok": True, "rows": []})  # 초기화 전 레이스 — 빈 목록
+                finally:
+                    pconn.close()
+                return
+
+            if path == "/api/slowdirs":   # 오래 걸린 폴더(디렉터리 분석 — 1.99.52)
+                scan_id, row = self._resolve_scan_db(mconn, self._query_int(qs, "scan"), analysis=True)
+                if row is None or not os.path.exists(row["db_path"]):
+                    self._send_json({"ok": True, "rows": [], "supported": True})
+                    return
+                done = (row["status"] == "done")
+                try:
+                    key = (row["db_path"], scan_id, os.path.getmtime(row["db_path"]))
+                except OSError:
+                    key = None
+                if done and key is not None and key in _SLOW_CACHE:
+                    self._send_json(_SLOW_CACHE[key])
+                    return
+                pconn = dbmod.connect(row["db_path"])
+                try:
+                    run_id = dbmod.latest_run_id(pconn)
+                    res = slow_dirs(pconn, run_id) if run_id is not None else {"ok": True, "rows": [], "supported": True}
+                    res["scan_id"] = scan_id
+                    if done and key is not None:
+                        if len(_SLOW_CACHE) >= _SLOW_CACHE_MAX:
+                            _SLOW_CACHE.pop(next(iter(_SLOW_CACHE)))
+                        _SLOW_CACHE[key] = res
+                    self._send_json(res)
+                except sqlite3.OperationalError:
+                    self._send_json({"ok": True, "rows": [], "supported": True})
                 finally:
                     pconn.close()
                 return
@@ -4771,7 +4850,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         """
         # 전부(기본 200개 제한이면 동기화 사이에 200개 넘게 끝난 스캔이 복제에서 영영 빠졌다 — 37회차 점검)
         scans = mgrmod.list_scans(mconn, limit=-1)
-        overall = mgrmod.overall_capacity(mconn)
+        overall = overall_live(mconn, self.data_dir)
         # 반복(완료 후 자동 재시작) 중인 루트를 표시해 포탈도 '반복 동작 중'을 알 수 있게 한다.
         if self.controller:
             _ar = set(self.controller.auto_restart_ids())
