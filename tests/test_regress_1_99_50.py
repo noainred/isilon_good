@@ -330,8 +330,39 @@ def check_g_ui_static() -> None:
     print("[G1~G3] OK  제외 칸·pscan 중지 안내·스키마 14")
 
 
+def check_h_review_a() -> None:
+    """H1 노드 마운트(node_mounts)를 써도 절대 경로·경로 패턴 제외가 맞는다 H2 중지 결과의 단위 수 이중 계산 없음
+    H3 '/' 가 든 상대 규칙은 거부 H4 활성 시간은 끝나는 단위가 없어도 주기 저장."""
+    d = tempfile.mkdtemp(prefix="iu50h_")
+    try:
+        root = _tree(os.path.join(d, "t"), small=20)
+        alias = os.path.join(d, "node2")
+        os.symlink(root, alias)
+        for rules in ([os.path.join(root, "airflow_logs", "dag03")], [os.path.join(root, "airflow_logs", "dag*", "run01")]):
+            plain = pscan.parallel_scan(root, processes=3, size_mode="apparent", exclude=rules, spill_secs=0)
+            nm = pscan.parallel_scan(root, processes=3, size_mode="apparent", exclude=rules, spill_secs=0,
+                                     node_mounts=[alias])      # 모든 단위를 다른 이름의 마운트로
+            assert _key(nm) == _key(plain) and nm["excluded_dirs"] == plain["excluded_dirs"] > 0, (
+                rules, _key(nm)[:3], _key(plain)[:3], nm["excluded_dirs"], plain["excluded_dirs"])     # H1
+        db = os.path.join(d, "s.db")
+        DB.init_db(db)
+        with _Slow(0.004):
+            ev = threading.Event()
+            threading.Timer(1.0, ev.set).start()
+            r = pscan.parallel_scan(root, processes=3, size_mode="apparent", spill_secs=0, stop_event=ev,
+                                    checkpoint={"db": db, "run_id": 1})
+        info = pscan.checkpoint_info(db, 1)
+        assert r["stopped"] and r["units"] == info["units"], (r["units"], info)                    # H2
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    assert excludes.validate(["big/d3"]) and "전체 경로" in excludes.validate(["big/d3"])          # H3
+    assert excludes.validate(["/a/b", "name", "*_tmp"]) is None
+    assert "now - self._last_flush >= 30.0" in _read("pscan.py")                                    # H4
+    print("[H1~H4] OK  노드 마운트에서도 절대 경로 제외·중지 단위 수·상대 경로 규칙 거부·활성 시간 주기 저장")
+
+
 SECTIONS = [check_a_spill, check_b_checkpoint, check_c_exclude, check_d_scan_secs, check_e_progress,
-            check_f_server, check_g_ui_static]
+            check_f_server, check_g_ui_static, check_h_review_a]
 
 
 def main() -> int:
