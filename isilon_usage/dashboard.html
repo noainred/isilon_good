@@ -9,66 +9,70 @@
 <!-- THEME:BEGIN (tools/sync_theme.py 가 isilon_usage/theme.css 에서 생성 — 직접 고치지 말 것) -->
 <style>
 /* ============================================================================
-   The Davinci NAS Management — 라이트 테마 (2026-11 재디자인 · 엣지/포탈 공통 토큰)
-   - 폐쇄망 운영이라 웹폰트를 쓰지 않는다(시스템 한글 글꼴 스택).
+   The Davinci NAS Management — 따뜻한 라이트 테마 (2026-12 재디자인 · 엣지/포탈 공통 토큰)
+   - 아이보리 바탕·먹색 글자·테라코타 강조 한 가지·명조 제목(시안: 디자인 캔버스 'NAS 관리 화면 재디자인 시안').
+   - 폐쇄망 운영이라 웹폰트를 내려받지 않는다 — 제목 명조·본문 고딕 모두 PC 에 설치된 글꼴 스택.
    - 마크업 id·클래스 이름은 그대로(기존 JS 호환), 모양만 새로 정의한다.
    ============================================================================ */
 :root{
-  --bg:#F4F5F7; --panel:#FFFFFF; --panel2:#F7F8FA; --line:#E3E6EB; --line-strong:#C9CED6;
-  --field:#8A93A0;
-  --text:#111827; --muted:#4B5563; --faint:#6B7280;
-  --accent:#1D4ED8; --accent-hover:#1E40AF; --accent-weak:#EEF3FF; --accent-ink:#1E3A8A;
-  --accent2:#2563EB; --cyan:#0E7490; --mint:#15803D; --purple:#6D28D9;
-  --ok:#166534; --ok-weak:#E8F5EC;
-  --warn:#B45309; --warn-ink:#8A3B00; --warn-weak:#FFF3E0; --warn-chip:#FFE8C7;
-  --danger:#B42318; --danger-weak:#FDECEA;
-  --side:#0F172A; --side-text:#CBD5E1; --side-hover:#1E293B;
+  --bg:#FAF9F5; --panel:#FFFFFF; --panel2:#F5F4ED; --line:#E8E6DC; --line-strong:#D1CFC5;
+  --field:#87867F;
+  --text:#141413; --muted:#5E5D59; --faint:#73726C;
+  --accent:#AE5335; --accent-hover:#8E4229; --accent-weak:#F6E7E0; --accent-ink:#8E4229;
+  --clay:#D97757; --oat:#E3DACC;
+  --accent2:#AE5335; --cyan:#2E7A7A; --mint:#4F6B37; --purple:#6B4D9E;
+  --ok:#3F6B2E; --ok-weak:#E6EEDF;
+  --warn:#8A5A0A; --warn-ink:#6E4708; --warn-weak:#F6EDDA; --warn-chip:#EFE0C2;
+  --danger:#A1302A; --danger-weak:#F6E1DE;
+  --focus:#2A78D6;
+  --side:#F0EEE6; --side-text:#4D4C48; --side-hover:#E8E6DC; --side-active:#FFFFFF; --side-active-text:#141413;
   --sans:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --serif:"Noto Serif KR","Noto Serif CJK KR","Nanum Myeongjo","AppleMyungjo","Batang","BatangChe",Georgia,"Times New Roman",serif;
   --mono-ui:ui-monospace,"D2Coding","SFMono-Regular",Menlo,Consolas,monospace;
   --radius:12px; --side-w:236px;
-  --elev:0 1px 2px rgba(15,23,42,.06);
+  --elev:0 1px 2px rgba(20,20,19,.05);
 }
 *{ box-sizing:border-box; }
 html{ background:var(--bg); }
 body{ margin:0; background:var(--bg); color:var(--text); font-family:var(--sans); font-size:14px; line-height:1.5;
   -webkit-font-smoothing:antialiased; padding-left:var(--side-w); }
-::selection{ background:rgba(29,78,216,.18); }
+::selection{ background:rgba(217,119,87,.25); }
 a{ color:var(--accent); } a:hover{ color:var(--accent-hover); }
-:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+:focus-visible{ outline:2px solid var(--focus); outline-offset:2px; }
 
 /* ── 사이드바 ── */
 #sidebar{ position:fixed; left:0; top:0; bottom:0; width:var(--side-w); background:var(--side); color:var(--side-text);
-  display:flex; flex-direction:column; gap:18px; padding:18px 12px; overflow-y:auto; z-index:30; }
+  border-right:1px solid var(--line); display:flex; flex-direction:column; gap:22px; padding:24px 14px; overflow-y:auto; z-index:30; }
 #sidebar .brand{ display:flex; align-items:center; gap:10px; padding:2px 8px; }
-#sidebar .brand-mark{ width:34px; height:34px; border-radius:9px; background:var(--accent); color:#fff; flex:none;
-  display:flex; align-items:center; justify-content:center; font-weight:800; font-size:16px; }
-#sidebar .brand-name{ color:#fff; font-weight:700; font-size:15px; line-height:1.25; }
+#sidebar .brand-mark{ width:34px; height:34px; border-radius:9px; background:var(--text); color:var(--bg); flex:none;
+  display:flex; align-items:center; justify-content:center; font-family:var(--serif); font-weight:600; font-size:17px; }
+#sidebar .brand-name{ color:var(--text); font-family:var(--serif); font-weight:500; font-size:19px; line-height:1.25; }
 #sidebar .brand-sub{ font-size:12px; color:var(--side-text); word-break:break-all; }
 #sidebar .side-nav{ display:flex; flex-direction:column; gap:3px; }
-#sidebar .sidebtn{ display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:0 12px; border-radius:8px;
+#sidebar .sidebtn{ display:flex; align-items:center; gap:12px; width:100%; min-height:44px; padding:0 12px; border-radius:10px;
   border:0; background:transparent; color:var(--side-text); font:inherit; font-weight:500; font-size:14.5px; cursor:pointer; text-align:left; }
 #sidebar .sidebtn svg{ flex:none; }
-#sidebar .sidebtn:hover{ background:var(--side-hover); color:#fff; }
-#sidebar .sidebtn.active{ background:var(--accent); color:#fff; font-weight:600; }
-#sidebar .sidebtn .cnt{ margin-left:auto; min-width:20px; padding:0 6px; border-radius:10px; background:var(--side-hover); color:#fff;
+#sidebar .sidebtn:hover{ background:var(--side-hover); color:var(--text); }
+#sidebar .sidebtn.active{ background:var(--side-active); color:var(--side-active-text); font-weight:600; box-shadow:0 0 0 1px rgba(31,30,29,.08); }
+#sidebar .sidebtn .cnt{ margin-left:auto; min-width:20px; padding:0 6px; border-radius:10px; background:var(--clay); color:#fff;
   font-size:12px; text-align:center; }
-#sidebar .sidebtn.active .cnt{ background:var(--accent-ink); }
+#sidebar .sidebtn.active .cnt{ background:var(--accent); }
 #sidebar .sidebtn .cnt:empty{ display:none; }
 #sidebar .side-foot{ margin-top:auto; display:flex; flex-direction:column; gap:3px; }
 #sidebar .side-ver{ padding:4px 12px 0; font-size:12px; color:var(--side-text); display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
-#sidebar .side-ver #dashVer{ color:#fff; font-weight:600; }
+#sidebar .side-ver #dashVer{ color:var(--text); font-weight:600; }
 
 /* ── 상단 바(헤더) ── */
 header#topbar{ position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap; align-items:center; gap:10px;
-  padding:10px 28px; background:var(--panel); border-bottom:1px solid var(--line); }
+  padding:12px 32px; background:var(--bg); border-bottom:1px solid var(--line); }
 #askBox{ position:relative; flex:1 1 360px; min-width:0; display:flex; gap:8px; align-items:center; }
-#askBox .askfield{ flex:1; min-width:0; display:flex; align-items:center; gap:8px; min-height:42px; padding:0 12px;
-  border:1px solid var(--field); border-radius:8px; background:var(--panel); color:var(--muted); }
-#askBox .askfield:focus-within{ border-color:var(--accent); box-shadow:0 0 0 3px rgba(29,78,216,.15); }
+#askBox .askfield{ flex:1; min-width:0; display:flex; align-items:center; gap:8px; min-height:44px; padding:0 16px;
+  border:1px solid var(--line-strong); border-radius:22px; background:var(--panel); color:var(--muted); }
+#askBox .askfield:focus-within{ border-color:var(--field); box-shadow:0 0 0 3px rgba(42,120,214,.15); }
 #askInput{ flex:1; min-width:0; border:0; outline:0; background:transparent; font:inherit; color:var(--text); padding:0; }
 #askOut{ position:absolute; left:0; right:0; top:calc(100% + 8px); z-index:40; max-height:60vh; overflow:auto;
   background:var(--panel); border:1px solid var(--line-strong); border-radius:10px; padding:14px 16px;
-  box-shadow:0 12px 32px rgba(15,23,42,.16); color:var(--text); line-height:1.6; }
+  box-shadow:0 12px 32px rgba(20,20,19,.16); color:var(--text); line-height:1.6; }
 #askOut:empty{ display:none; }
 #askClose{ float:right; margin:-6px -8px 0 8px; min-height:32px; }
 .tb-status{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
@@ -78,18 +82,18 @@ header#topbar{ position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap;
 #iuLangBtn{ min-height:36px; }
 
 /* ── 하위 탭 ── */
-#subnav{ display:flex; flex-wrap:wrap; gap:4px; padding:12px 28px 0; max-width:1380px; }
+#subnav{ display:flex; flex-wrap:wrap; gap:4px 24px; margin:16px 32px 0; max-width:1380px; border-bottom:1px solid var(--line); }
 #subnav:empty, #subnav.hidden{ display:none; }
-.navbtn{ min-height:40px; padding:0 14px; border-radius:8px; border:1px solid transparent; background:transparent;
+.navbtn{ min-height:44px; padding:0 2px; border-radius:0; border:0; border-bottom:2px solid transparent; background:transparent;
   color:var(--muted); font:inherit; font-weight:600; cursor:pointer; }
-.navbtn:hover{ background:#E9ECF1; color:var(--text); }
-.navbtn.active{ background:var(--panel); color:var(--accent-ink); border-color:var(--line-strong); box-shadow:var(--elev); }
+.navbtn:hover{ background:transparent; color:var(--text); }
+.navbtn.active{ background:transparent; color:var(--text); border-bottom-color:var(--clay); box-shadow:none; }
 .navbtn[hidden]{ display:none; }
 
 /* ── 레이아웃 기본 ── */
-.wrap{ max-width:1380px; margin:0; padding:20px 28px 64px; }
-.view > h2:first-child{ font-size:24px !important; font-weight:700; letter-spacing:-.01em; margin:0 0 6px !important; color:var(--text); }
-.page-title{ font-size:24px; font-weight:700; letter-spacing:-.01em; margin:0; }
+.wrap{ max-width:1380px; margin:0; padding:24px 32px 64px; }
+.view > h2:first-child{ font-family:var(--serif); font-size:28px !important; font-weight:500; letter-spacing:0; margin:0 0 6px !important; color:var(--text); }
+.page-title{ font-family:var(--serif); font-size:28px; font-weight:500; letter-spacing:0; margin:0; line-height:1.3; }
 .page-desc{ margin:4px 0 16px; color:var(--muted); }
 .spacer{ flex:1; }
 .grid{ display:grid; gap:16px; }
@@ -98,15 +102,15 @@ header#topbar{ position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap;
 @media (max-width:980px){ .cols-3,.cols-2{ grid-template-columns:1fr; } }
 
 /* ── 카드 ── */
-.card{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px; box-shadow:var(--elev); }
-.card h2{ font-size:16px; font-weight:600; color:var(--text); margin:0 0 12px; letter-spacing:0; text-transform:none; }
+.card{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:22px 24px; box-shadow:var(--elev); }
+.card h2{ font-family:var(--serif); font-size:19px; font-weight:500; color:var(--text); margin:0 0 14px; letter-spacing:0; text-transform:none; line-height:1.3; }
 .card h2 .sub{ font-weight:400; }
 details.card > summary{ cursor:pointer; font-weight:600; min-height:32px; }
-.kv{ display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:7px 0; border-bottom:1px solid #EEF0F3; }
+.kv{ display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:7px 0; border-bottom:1px solid var(--line); }
 .kv:last-child{ border-bottom:0; }
 .kv .k{ color:var(--muted); }
 .kv .v{ font-variant-numeric:tabular-nums; font-weight:600; text-align:right; }
-.big{ font-size:28px; font-weight:700; letter-spacing:-.01em; font-variant-numeric:tabular-nums; color:var(--text); line-height:1.25; }
+.big{ font-family:var(--serif); font-size:32px; font-weight:500; letter-spacing:0; font-variant-numeric:tabular-nums; color:var(--text); line-height:1.25; }
 .sub{ color:var(--muted); font-size:13px; margin-top:2px; }
 .mono{ font-family:var(--mono-ui); }
 .note{ color:var(--warn-ink); font-size:13px; }
@@ -117,40 +121,40 @@ pre.changelog{ white-space:pre-wrap; word-break:break-word; font-family:var(--mo
   color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:14px; max-height:70vh; overflow:auto; }
 
 /* ── 진행 막대 ── */
-.bar{ height:8px; background:#E3E6EB; border-radius:4px; overflow:hidden; border:0; }
-.bar > span{ display:block; height:100%; width:0%; background:var(--accent); border-radius:4px; transition:width .4s ease; }
-.bar.mem > span{ background:var(--accent); }
+.bar{ height:8px; background:var(--line); border-radius:4px; overflow:hidden; border:0; }
+.bar > span{ display:block; height:100%; width:0%; background:var(--clay); border-radius:4px; transition:width .4s ease; }
+.bar.mem > span{ background:var(--muted); }
 .bar.mem.high > span{ background:var(--warn); }
 .barlabel{ display:flex; justify-content:space-between; margin:0 0 6px; font-size:13px; }
 .barlabel b{ font-variant-numeric:tabular-nums; }
 
 /* ── 표 ── */
 table{ width:100%; border-collapse:collapse; font-size:13.5px; }
-th,td{ text-align:left; padding:10px 10px; border-bottom:1px solid #EEF0F3; }
-th{ color:var(--muted); font-weight:600; font-size:13px; border-bottom-color:var(--line); white-space:nowrap; }
+th,td{ text-align:left; padding:11px 10px; border-bottom:1px solid var(--line); }
+th{ color:var(--muted); font-weight:500; font-size:13px; border-bottom:1px solid var(--line-strong); white-space:nowrap; }
 th.sortable{ cursor:pointer; user-select:none; }
 th.sortable:hover{ color:var(--text); }
-tbody tr:hover{ background:#F8F9FB; }
+tbody tr:hover{ background:#FBFAF6; }
 td.num,th.num{ text-align:right; font-variant-numeric:tabular-nums; }
 td.path{ font-family:var(--mono-ui); color:var(--text); max-width:520px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 a.topdrill,a.topcrumb,a.piecell,a.piecrumb{ color:var(--accent); text-decoration:none; font-weight:500; }
 a.topdrill:hover,a.topcrumb:hover,a.piecell:hover,a.piecrumb:hover{ text-decoration:underline; }
 
 /* ── 버튼·입력 ── */
-button{ min-height:36px; background:var(--panel); color:var(--text); border:1px solid var(--field); border-radius:8px;
-  padding:0 14px; cursor:pointer; font:inherit; font-size:13.5px; font-weight:500; }
-button:hover{ background:#F3F4F6; border-color:#6B7280; }
+button{ min-height:40px; background:var(--panel); color:var(--text); border:1px solid var(--line-strong); border-radius:10px;
+  padding:0 16px; cursor:pointer; font:inherit; font-size:13.5px; font-weight:600; }
+button:hover{ background:var(--panel2); border-color:var(--field); }
 button:disabled{ opacity:.5; cursor:not-allowed; }
 button.primary{ background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600; }
 button.primary:hover{ background:var(--accent-hover); border-color:var(--accent-hover); }
-.stopbtn{ color:var(--danger); border-color:var(--field); }
+.stopbtn{ color:var(--danger); border-color:var(--line-strong); }
 #startBtn.scanning{ background:var(--danger-weak); border-color:var(--danger); color:var(--danger); cursor:default; }
 input[type=text],input[type=number],input[type=password],input[type=search],input:not([type]),select,textarea{
   font:inherit; color:var(--text); }
-.optsel,.setinput,.inp{ background:var(--panel); color:var(--text); border:1px solid var(--field); border-radius:8px;
-  padding:0 10px; min-height:38px; font-size:13.5px; }
-textarea.setinput{ padding:8px 10px; }
-.optsel:focus,.setinput:focus,.inp:focus{ outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(29,78,216,.15); }
+.optsel,.setinput,.inp{ background:var(--panel); color:var(--text); border:1px solid var(--field); border-radius:10px;
+  padding:0 12px; min-height:40px; font-size:13.5px; }
+textarea.setinput{ padding:8px 12px; }
+.optsel:focus,.setinput:focus,.inp:focus{ outline:none; border-color:var(--focus); box-shadow:0 0 0 3px rgba(42,120,214,.15); }
 input[type=checkbox],input[type=radio]{ accent-color:var(--accent); width:16px; height:16px; }
 .setgrid{ display:grid; grid-template-columns:repeat(auto-fit, minmax(200px,1fr)); gap:14px; }
 #settingsCard label{ display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--muted); }
@@ -161,17 +165,17 @@ input[type=checkbox],input[type=radio]{ accent-color:var(--accent); width:16px; 
 
 /* ── 탭·칩·필·배지 ── */
 .subtabs{ display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
-.stab,.rbtn{ min-height:38px; background:var(--panel); color:var(--muted); border:1px solid var(--line-strong); border-radius:8px;
+.stab,.rbtn{ min-height:40px; background:var(--panel); color:var(--muted); border:1px solid var(--line-strong); border-radius:10px;
   padding:0 14px; font-size:13.5px; font-weight:600; cursor:pointer; }
 .stab:hover,.rbtn:hover{ color:var(--text); }
-.stab.active,.rbtn.active{ background:var(--accent-weak); color:var(--accent-ink); border-color:var(--accent); }
+.stab.active,.rbtn.active{ background:var(--panel2); color:var(--text); border-color:var(--text); }
 .chip{ display:inline-flex; align-items:center; min-height:32px; background:var(--panel); border:1px solid var(--line-strong);
   border-radius:16px; padding:0 12px; cursor:pointer; font-size:13px; user-select:none; color:var(--text); }
-.chip.on{ background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.chip.on{ background:var(--text); border-color:var(--text); color:var(--bg); font-weight:600; }
 .pill{ font-size:12.5px; color:var(--muted); background:var(--panel2); border:1px solid var(--line); border-radius:999px; padding:2px 10px; }
-.badge{ display:inline-flex; align-items:center; gap:6px; padding:3px 11px; border-radius:999px; font-size:12.5px; font-weight:600;
-  border:1px solid transparent; white-space:nowrap; background:var(--panel2); color:var(--muted); }
-.badge.discovering,.badge.sizing,.b-scan{ background:var(--accent-weak); color:var(--accent-ink); }
+.badge{ display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:6px; font-size:12.5px; font-weight:500;
+  border:1px solid transparent; white-space:nowrap; background:var(--panel2); color:var(--text); }
+.badge.discovering,.badge.sizing,.b-scan{ background:#E4E3EE; color:#3A3863; }
 .badge.done,.b-online{ background:var(--ok-weak); color:var(--ok); }
 .badge.paused{ background:var(--warn-chip); color:var(--warn-ink); }
 .badge.error,.b-offline{ background:var(--danger-weak); color:var(--danger); }
@@ -186,12 +190,12 @@ canvas{ width:100%; height:90px; display:block; }
 
 /* ── 홈 KPI·목록(새 화면 요소) ── */
 .kpis{ display:grid; grid-template-columns:repeat(auto-fit, minmax(210px,1fr)); gap:16px; margin-bottom:16px; }
-.kpi{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; box-shadow:var(--elev); }
-.kpi .kl{ font-size:13px; color:var(--muted); }
-.kpi .kv2{ margin-top:2px; font-size:28px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+.kpi{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:20px 24px; box-shadow:var(--elev); }
+.kpi .kl{ font-size:14px; color:var(--muted); }
+.kpi .kv2{ margin-top:4px; font-family:var(--serif); font-size:36px; font-weight:400; font-variant-numeric:tabular-nums; letter-spacing:0; line-height:1.2; }
 .kpi .ks{ font-size:13px; color:var(--muted); }
 .kpi .bar{ margin-top:8px; }
-.attn-item{ display:flex; gap:12px; padding:12px 0; border-bottom:1px solid #EEF0F3; }
+.attn-item{ display:flex; gap:12px; padding:14px 0; border-bottom:1px solid var(--line); }
 .attn-item:last-child{ border-bottom:0; }
 .attn-ico{ flex:none; width:32px; height:32px; border-radius:8px; display:flex; align-items:center; justify-content:center; }
 .attn-ico.warn{ background:var(--warn-chip); color:var(--warn-ink); }
@@ -202,9 +206,28 @@ canvas{ width:100%; height:90px; display:block; }
 .attn-d{ font-size:13px; color:var(--muted); }
 .linkbtn{ background:transparent; border:0; color:var(--accent); font-weight:600; padding:0; min-height:36px; }
 .linkbtn:hover{ background:transparent; color:var(--accent-hover); text-decoration:underline; }
-.runcard{ padding:14px 16px; border:1px solid var(--line); border-radius:10px; display:flex; flex-direction:column; gap:10px; }
-.runcard + .runcard{ margin-top:10px; }
-.runcard.paused{ background:#FFF8EE; }
+.runcard{ padding:18px 20px; border:1px solid var(--line); border-radius:12px; display:flex; flex-direction:column; gap:12px; }
+.runcard + .runcard{ margin-top:12px; }
+.runcard.paused{ background:#FBF6EC; }
+.runcard .runpct{ font-family:var(--serif); font-size:28px; font-weight:500; line-height:1.3; }
+.runcard .rundl{ margin:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(150px,1fr)); gap:10px 24px; }
+.runcard .rundl dt{ font-size:13px; color:var(--muted); }
+.runcard .rundl dd{ margin:0; font-weight:600; font-variant-numeric:tabular-nums; }
+.slowbox{ display:flex; gap:12px; align-items:flex-start; padding:14px 16px; background:var(--panel2); border-radius:12px; }
+.slowbox svg{ flex:none; margin-top:2px; color:var(--warn); }
+.slowbox b{ display:block; }
+.bar.thin{ height:6px; }
+.bar.thin > span{ background:var(--muted); }
+.slowlist{ margin:0; padding:0; list-style:none; display:flex; flex-direction:column; }
+.slowlist li{ display:flex; flex-direction:column; gap:6px; padding:12px 0; border-bottom:1px solid var(--line); }
+.slowlist li:last-child{ border-bottom:0; }
+.slowlist .slowrow{ display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; justify-content:space-between; }
+.slowlist .linkbtn{ min-height:44px; }
+.attnlist{ margin:0; padding:0; list-style:none; display:flex; flex-direction:column; }
+.attnlist li{ display:flex; flex-direction:column; gap:4px; padding:12px 0; border-bottom:1px solid var(--line); }
+.attnlist li:first-child{ padding-top:0; }
+.attnlist li:last-child{ border-bottom:0; padding-bottom:0; }
+.attnlist .linkbtn, .attnlist .link{ min-height:44px; display:inline-flex; align-items:center; }
 .steps{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
 .steps .on{ padding:2px 10px; border-radius:12px; background:var(--accent-weak); color:var(--accent-ink); font-weight:600; }
 .steps .done{ color:var(--ok); font-weight:500; }
@@ -215,13 +238,13 @@ canvas{ width:100%; height:90px; display:block; }
 .about-hero-row{ display:flex; align-items:center; gap:18px; }
 .about-icon{ width:62px; height:62px; flex:0 0 62px; border-radius:14px; font-size:30px; display:flex; align-items:center;
   justify-content:center; background:var(--accent); color:#fff; }
-.about-title{ font-size:28px; font-weight:800; letter-spacing:-.01em; line-height:1.15; color:var(--text); }
+.about-title{ font-family:var(--serif); font-size:30px; font-weight:500; letter-spacing:0; line-height:1.2; color:var(--text); }
 .about-tagline{ color:var(--muted); font-size:14px; margin-top:4px; }
 .about-slogan{ margin:18px 0 15px; font-size:15px; color:var(--text); }
 .about-slogan i{ color:var(--accent); font-style:italic; }
 .about-badges{ display:flex; gap:10px; flex-wrap:wrap; }
 .about-badge{ padding:5px 14px; border-radius:10px; font-size:13px; font-weight:700; border:1px solid var(--line); background:var(--panel2); color:var(--text); }
-.about-badge.ver{ color:var(--accent-ink); background:var(--accent-weak); border-color:#C7D5FB; }
+.about-badge.ver{ color:var(--accent-ink); background:var(--accent-weak); border-color:#E9C9BB; }
 .about-2col{ display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px; }
 .about-label{ color:var(--muted); font-size:13px; font-weight:700; margin-bottom:12px; }
 .about-author-row{ display:flex; align-items:center; gap:14px; }
@@ -251,12 +274,22 @@ canvas{ width:100%; height:90px; display:block; }
   .about-2col,.about-grid{ grid-template-columns:1fr; }
 }
 ::-webkit-scrollbar{ width:10px; height:10px; }
-::-webkit-scrollbar-thumb{ background:#C9CED6; border-radius:6px; border:2px solid var(--bg); }
-.sec-title{ font-size:16px; font-weight:600; margin:22px 0 10px; color:var(--text); }
+::-webkit-scrollbar-thumb{ background:var(--line-strong); border-radius:6px; border:2px solid var(--bg); }
+.sec-title{ font-family:var(--serif); font-size:19px; font-weight:500; margin:24px 0 12px; color:var(--text); }
 .sec-title .sub{ font-weight:400; }
 @media (max-width:900px){ #backendPill,#psutilPill{ display:none !important; } }
 
 /* ── 포탈 전용(body.portal) — 엣지와 이름이 같은 클래스의 다른 쓰임은 여기서만 ── */
+/* 포탈은 어두운 먹색 사이드바(엣지와 한눈에 구분) */
+body.portal{ --side:#141413; --side-text:#DEDCD1; --side-hover:#262624; --side-active:#FAF9F5; --side-active-text:#141413; }
+body.portal #sidebar{ border-right:0; }
+body.portal #sidebar .brand-mark{ background:var(--bg); color:var(--text); }
+body.portal #sidebar .brand-name{ color:#FAF9F5; }
+body.portal #sidebar .brand-sub, body.portal #sidebar .side-ver{ color:#C2C0B6; }
+body.portal #sidebar .side-ver #dashVer{ color:#FAF9F5; }
+body.portal #sidebar .sidebtn:hover{ color:#FAF9F5; }
+.portal .grid.cols-4 > .card h2{ font-family:var(--sans); font-size:14px; font-weight:400; color:var(--muted); margin:0 0 4px; }
+.portal .grid.cols-4 > .card .big{ font-size:36px; font-weight:400; }
 .portal .grid{ gap:16px; } .portal .cols-4{ grid-template-columns:repeat(4, minmax(0,1fr)); }
 @media (max-width:980px){ .portal .cols-4{ grid-template-columns:1fr 1fr; } }
 .portal .view{ display:none; } .portal .view.active{ display:block; }
@@ -271,9 +304,9 @@ canvas{ width:100%; height:90px; display:block; }
 .portal .regcard:hover{ border-color:var(--line-strong); }
 .portal .regcard.active{ border-color:var(--accent); background:var(--accent-weak); }
 .portal .regcard .big{ font-size:22px !important; }
-.portal .capbar{ position:relative; height:16px; background:#E3E6EB; border:0; border-radius:8px; overflow:hidden; min-width:84px; }
+.portal .capbar{ position:relative; height:16px; background:var(--line); border:0; border-radius:8px; overflow:hidden; min-width:84px; }
 .portal .capbar > i{ position:absolute; top:0; bottom:0; left:0; border-radius:8px; transition:width .4s ease; }
-.portal .capbar > b{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:#111827; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
+.portal .capbar > b{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:#141413; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
 .portal .pill{ display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; border:1px solid var(--line); white-space:nowrap; }
 .portal .fresh-ok{ color:var(--ok); } .portal .fresh-warn{ color:var(--warn-ink); } .portal .fresh-old{ color:var(--danger); }
 .portal #clock{ color:var(--muted); }
@@ -292,14 +325,14 @@ canvas{ width:100%; height:90px; display:block; }
 /* 접는 단계(<summary>)는 펼침 표시 때문에 flex 가 아니라 gap 이 없다 — 번호 배지가 제목 글자에 붙었다(31회차 점검) */
 summary.step-title .stepno{ margin:0 8px 0 4px; vertical-align:middle; }
 details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px; display:list-item; }
-.stepno{ display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:11px; background:var(--text); color:#fff; font-size:12px; flex:none; }
+.stepno{ display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:11px; background:var(--text); color:var(--bg); font-size:12px; flex:none; }
 .methods{ display:grid; grid-template-columns:repeat(auto-fit, minmax(240px,1fr)); gap:10px; }
 .method{ display:flex; align-items:flex-start; gap:12px; text-align:left; min-height:72px; padding:12px 14px; border-radius:10px;
   border:1px solid var(--line-strong); background:var(--panel); color:var(--text); font-weight:400; }
 .method:hover{ background:var(--panel2); border-color:var(--field); }
-.method.on{ border:2px solid var(--accent); background:var(--accent-weak); padding:11px 13px; }
+.method.on{ border:2px solid var(--text); background:var(--panel2); padding:11px 13px; }
 .method .mdot{ flex:none; width:18px; height:18px; margin-top:2px; border-radius:9px; border:2px solid var(--field); background:#fff; box-sizing:border-box; }
-.method.on .mdot{ border:6px solid var(--accent); }
+.method.on .mdot{ border:6px solid var(--clay); }
 .method b{ font-weight:600; }
 .method .mtag{ color:var(--accent-ink); font-weight:600; margin-left:4px; }
 .method .mdesc{ display:block; margin-top:2px; font-size:13px; color:var(--muted); }
@@ -318,9 +351,9 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
 .portal .nitem .nst{ flex:none; min-width:52px; text-align:right; font-size:13px; font-weight:600; }
 .portal .nd-sec{ padding-top:18px; margin-top:18px; border-top:1px solid var(--line); }
 .portal .nd-sec h3{ margin:0 0 10px; font-size:15px; font-weight:600; }
-.portal .nd-alert{ display:flex; gap:12px; margin-top:16px; padding:12px 14px; border-radius:10px; background:var(--danger-weak); color:#7A1A12; }
+.portal .nd-alert{ display:flex; gap:12px; margin-top:16px; padding:12px 14px; border-radius:10px; background:var(--danger-weak); color:#7A231E; }
 .portal .add-main{ display:flex; flex-direction:column; gap:8px; padding:16px; border:2px solid var(--accent); border-radius:10px; background:var(--accent-weak); }
-.portal .cmdline{ flex:1 1 320px; min-width:0; box-sizing:border-box; padding:12px 14px; border-radius:8px; background:var(--side); color:#E2E8F0;
+.portal .cmdline{ flex:1 1 320px; min-width:0; box-sizing:border-box; padding:12px 14px; border-radius:8px; background:#141413; color:#F0EEE6;
   font-family:var(--mono-ui); font-size:13px; overflow-wrap:anywhere; }
 .portal .add-grid{ display:grid; grid-template-columns:repeat(auto-fit, minmax(200px,1fr)); gap:12px; margin-top:12px; }
 .portal .add-opt{ display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:14px; border:1px solid var(--line-strong); border-radius:10px; }
@@ -349,7 +382,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <nav class="side-nav" id="sideNav">
     <button type="button" class="sidebtn" data-group="home"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>홈</button>
     <button type="button" class="sidebtn" data-group="scan"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></svg>스캔<span class="cnt" id="scanCnt"></span></button>
-    <button type="button" class="sidebtn" data-group="explore"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>탐색</button>
+    <button type="button" class="sidebtn" data-group="explore"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>디렉터리 분석</button>
     <button type="button" class="sidebtn" data-group="report"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>리포트</button>
     <button type="button" class="sidebtn" data-group="tools"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>도구</button>
   </nav>
@@ -436,7 +469,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       <div class="sub" id="duRssNote">du 프로세스 RSS</div>
       <canvas id="rssChart" width="380" height="90" style="margin-top:12px;"></canvas>
       <div class="legend">
-        <span><span class="dot" style="background:#1D4ED8"></span>스캐너 프로세스</span>
+        <span><span class="dot" style="background:#AE5335"></span>스캐너 프로세스</span>
         <span><span class="dot" style="background:#15803D"></span>du 프로세스</span>
       </div>
       <div class="kv" style="margin-top:8px;"><span class="k" id="parWorkersK" style="white-space:nowrap;">⚡ Multi Scan Thread</span><span class="v" id="parWorkers" style="white-space:nowrap;">—</span></div>
@@ -487,7 +520,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <div class="card" id="secTreemap" style="margin-bottom:14px;">
     <h2>디스크 사용량 트리맵 — 면적이 곧 용량(클릭해 더 깊이)</h2>
     <div class="sub" style="margin-bottom:8px;">위 파이·아래 상위 디렉터리 표와 <b>같은 위치·같은 데이터</b>를 공유합니다(파이의 ‘🏠 루트/브레드크럼’으로 이동). 사각형을 클릭하면 그 디렉터리로 내려갑니다.</div>
-    <canvas id="tmChart" width="760" height="400" style="width:100%; height:auto; max-width:760px; cursor:pointer; background:#F4F5F7; border-radius:8px;"></canvas>
+    <canvas id="tmChart" width="760" height="400" style="width:100%; height:auto; max-width:760px; cursor:pointer; background:#FAF9F5; border-radius:8px;"></canvas>
     <div class="sub" id="tmNote" style="margin-top:8px;">색상은 디렉터리 구분용입니다. (디렉터리 단위 ‘나이’ 집계가 DB에 없어, 나이별 색상은 현재 데이터로 제공하지 않습니다.)</div>
   </div>
 
@@ -926,7 +959,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       </div>
       <div class="sub" id="serverInfo" data-scat="general" style="margin-top:12px; border-top:1px solid var(--line); padding-top:10px;"></div>
       <div style="margin-top:18px; padding-top:14px; border-top:1px solid var(--line); text-align:center; font-size:11.5px; color:var(--muted); letter-spacing:.4px;">
-        ✦ Crafted with care by <b style="color:#1E3A8A; font-weight:800; letter-spacing:.6px; text-shadow:0 0 10px rgba(124,196,255,.45);">JunHo&nbsp;Park</b> ✦ <span style="opacity:.6;">© 2026</span>
+        ✦ Crafted with care by <b style="color:#8E4229; font-weight:800; letter-spacing:.6px; text-shadow:0 0 10px rgba(124,196,255,.45);">JunHo&nbsp;Park</b> ✦ <span style="opacity:.6;">© 2026</span>
       </div>
     </div>
   </details>
@@ -958,13 +991,22 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <div class="sub" id="topNote" style="margin-top:8px;"></div>
   </div>
 
+  <!-- 오래 걸린 폴더 — 훑는 시간이 긴 '원인' 폴더(시간이 한 줄기로 몰리면 가장 깊은 곳만) + 제외 규칙에 추가(1.99.52) -->
+  <section class="card" id="slowCard" aria-labelledby="slowTitle" style="margin-top:14px; display:none;">
+    <h2 id="slowTitle">오래 걸린 폴더</h2>
+    <div class="sub" style="margin:-4px 0 10px;">훑는 데 시간이 오래 걸린 폴더입니다. 보통 작은 파일이 아주 많거나 NAS 응답이 느린 곳입니다.
+      시간은 작업 시간의 합이라 여러 프로세스가 동시에 훑었으면 실제 경과보다 큽니다.</div>
+    <ul id="slowList" class="slowlist"></ul>
+    <div class="sub" id="slowNote" style="margin-top:6px;"></div>
+  </section>
+
   <!-- 디렉터리 탐색(드릴다운) + 검색 -->
   <div class="card" id="secTree" style="margin-top:14px;">
     <h2>디렉터리 탐색 (드릴다운) · 검색</h2>
     <div style="display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap; align-items:center;">
       <button id="treeRoot">🏠 루트</button>
       <span id="treeCrumb" class="sub mono" style="flex:1; word-break:break-all;">—</span>
-      <input id="treeSearch" class="mono" style="background:#F7F8FA; color:#1F2937; border:1px solid var(--line); border-radius:7px; padding:6px 10px; min-width:200px;" placeholder="경로 검색 후 Enter" />
+      <input id="treeSearch" class="mono" style="background:#F5F4ED; color:#141413; border:1px solid var(--line); border-radius:7px; padding:6px 10px; min-width:200px;" placeholder="경로 검색 후 Enter" />
     </div>
     <table>
       <thead><tr><th>디렉터리</th><th class="num">재귀 용량</th><th class="num">비중</th><th class="num">파일(재귀)</th><th class="num">하위</th><th class="num" title="이 폴더(하위 포함)를 훑는 데 든 시간 — 작업 시간 합">스캔 소요</th><th></th></tr></thead>
@@ -993,7 +1035,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       <div style="margin-top:10px; border-top:1px solid var(--line); padding-top:8px;">
         <div class="sub" style="margin-bottom:6px;">📂 특정 폴더 변화 이력 — 경로를 입력(또는 위 표의 행 클릭)하면 스캔별 <b>크기·파일수</b> 변화를 보여줍니다.</div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px;">
-          <input id="fhPath" class="mono" style="flex:1; min-width:240px; background:#F7F8FA; color:#1F2937; border:1px solid var(--line); border-radius:7px; padding:6px 9px;" placeholder="예: /mnt/isilon/ifs/project" />
+          <input id="fhPath" class="mono" style="flex:1; min-width:240px; background:#F5F4ED; color:#141413; border:1px solid var(--line); border-radius:7px; padding:6px 9px;" placeholder="예: /mnt/isilon/ifs/project" />
           <button type="button" class="dirbtn" data-target="fhPath" title="폴더 탐색으로 선택" style="padding:6px 10px;">📁</button>
           <button id="fhRun">이력 보기</button>
         </div>
@@ -1118,7 +1160,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <div class="grid cols-2" id="progressRow" style="margin-bottom:14px;">
     <div class="card">
       <h2>현재 진행 상황</h2>
-      <div class="sub" id="progNotice" style="display:none; margin-bottom:8px; color:#1E3A8A;">
+      <div class="sub" id="progNotice" style="display:none; margin-bottom:8px; color:#8E4229;">
         🔎 탐색 단계 — 모든 디렉터리를 먼저 찾은 뒤, 집계(재귀 용량 계산)가 시작됩니다. 그때까지 ‘집계 완료/ETA’는 0/—로 표시됩니다.
       </div>
       <div class="sub" style="margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
@@ -1295,7 +1337,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     </label>
 
     <!-- ★ 샘플 수집 시간(시간/분/초): 디렉터리가 너무 많아도 이 시간만 보고 멈춤 -->
-    <div class="card" style="margin-top:12px; border-color:var(--accent2); background:#E9F2F5;">
+    <div class="card" style="margin-top:12px; border-color:var(--accent2); background:#F0EEE6;">
       <div style="font-weight:700; margin-bottom:8px;">⏱ 샘플 수집 시간 — 이 시간 동안만 측정하고 그 데이터로 분석</div>
       <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
         <label>시간 <input id="depH" type="number" min="0" max="999" value="0" class="setinput" style="width:80px;" /></label>
@@ -1394,7 +1436,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       <div id="tsRates" class="mono" style="line-height:1.9; margin-top:8px;"></div>
       <div style="margin-top:8px;">
         <div class="sub" id="tsRateLegend" style="margin-bottom:4px;">디렉터리 읽기 속도 변화 — <b>자동</b>을 켜면 누적됩니다.</div>
-        <canvas id="tsRateChart" width="1040" height="150" style="width:100%; background:#F7F8FA; border-radius:6px;"></canvas>
+        <canvas id="tsRateChart" width="1040" height="150" style="width:100%; background:#F5F4ED; border-radius:6px;"></canvas>
       </div>
     </div>
 
@@ -1486,20 +1528,20 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <div class="card" style="margin-top:14px;">
     <h3 style="margin:0 0 6px;">처리 용량 (버킷당, TB/GB)</h3>
     <div class="sub" id="tpBytesLegend" style="margin-bottom:4px;">—</div>
-    <canvas id="tpBytesChart" width="1040" height="130" style="width:100%; background:#F7F8FA; border-radius:6px;"></canvas>
+    <canvas id="tpBytesChart" width="1040" height="130" style="width:100%; background:#F5F4ED; border-radius:6px;"></canvas>
   </div>
   <div class="card" style="margin-top:14px;">
     <h3 style="margin:0 0 6px;">처리 파일 수 (버킷당)</h3>
     <div class="sub" id="tpFilesLegend" style="margin-bottom:4px;">—</div>
-    <canvas id="tpFilesChart" width="1040" height="130" style="width:100%; background:#F7F8FA; border-radius:6px;"></canvas>
+    <canvas id="tpFilesChart" width="1040" height="130" style="width:100%; background:#F5F4ED; border-radius:6px;"></canvas>
   </div>
   <div class="card" style="margin-top:14px;">
     <h3 style="margin:0 0 6px;">처리 디렉터리 수 (버킷당)</h3>
     <div class="sub" id="tpDirsLegend" style="margin-bottom:4px;">—</div>
-    <canvas id="tpDirsChart" width="1040" height="130" style="width:100%; background:#F7F8FA; border-radius:6px;"></canvas>
+    <canvas id="tpDirsChart" width="1040" height="130" style="width:100%; background:#F5F4ED; border-radius:6px;"></canvas>
   </div>
   <div id="tpTooltip" style="display:none; position:fixed; z-index:1000; pointer-events:none;
-       background:#F7F8FA; border:1px solid var(--line); border-radius:6px; padding:6px 10px;
+       background:#F5F4ED; border:1px solid var(--line); border-radius:6px; padding:6px 10px;
        font-size:12px; line-height:1.6; color:var(--text); box-shadow:0 2px 10px rgba(0,0,0,.55);"></div>
 </div>
 
@@ -1607,7 +1649,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       <span id="upgMsg" class="sub"></span>
     </div>
     <div id="upgLog" class="sub mono" style="display:none; max-height:170px; overflow:auto;
-      background:#F7F8FA; border:1px solid var(--line); border-radius:8px; padding:8px; white-space:pre-wrap;"></div>
+      background:#F5F4ED; border:1px solid var(--line); border-radius:8px; padding:8px; white-space:pre-wrap;"></div>
   </div>
   <div class="card">
     <h2>버전 기록 (Version History)</h2>
@@ -1682,13 +1724,13 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap;">
         <button id="browseUp" type="button" title="상위 폴더">⬆ 위로</button>
         <input id="browsePath" class="mono"
-               style="flex:1; min-width:240px; background:#F7F8FA; color:#1F2937; border:1px solid var(--line); border-radius:7px; padding:7px 10px;"
+               style="flex:1; min-width:240px; background:#F5F4ED; color:#141413; border:1px solid var(--line); border-radius:7px; padding:7px 10px;"
                placeholder="/mnt/isilon/ifs" />
         <button id="browseGo" type="button">탐색</button>
         <button id="browsePick" type="button" class="primary" style="border-color:var(--accent2);">이 디렉터리 선택 ↓</button>
       </div>
       <div id="browseList"
-           style="max-height:300px; overflow:auto; border:1px solid var(--line); border-radius:8px; background:#F7F8FA; padding:6px; margin-bottom:8px;">
+           style="max-height:300px; overflow:auto; border:1px solid var(--line); border-radius:8px; background:#F5F4ED; padding:6px; margin-bottom:8px;">
         <span class="sub">상단에 경로를 입력하고 “탐색”을 누르세요.</span>
       </div>
       <div class="sub err" id="browseErr"></div>
@@ -1730,7 +1772,7 @@ function showToast(msg, ms) {
     t = document.createElement("div");
     t.id = "opToast";
     t.style.cssText = "position:fixed; top:16px; left:50%; transform:translateX(-50%);"
-      + "background:#DCEBF7; color:#0F3A8A; border:1px solid #1D4ED8; padding:10px 18px;"
+      + "background:#F6E7E0; color:#8E4229; border:1px solid #AE5335; padding:10px 18px;"
       + "border-radius:10px; z-index:9999; font-weight:700; box-shadow:0 8px 28px rgba(0,0,0,.45);";
     document.body.appendChild(t);
   }
@@ -1812,11 +1854,11 @@ function passwordPrompt(msg) {
     const ov = document.createElement("div");
     ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:center;justify-content:center;";
     const box = document.createElement("div");
-    box.style.cssText = "background:#EEF3FF;border:1px solid #DEE3EE;border-radius:10px;padding:18px;min-width:300px;box-shadow:0 12px 40px rgba(0,0,0,.55);";
+    box.style.cssText = "background:#F6E7E0;border:1px solid #E8E6DC;border-radius:10px;padding:18px;min-width:300px;box-shadow:0 12px 40px rgba(0,0,0,.55);";
     const lbl = document.createElement("div"); lbl.textContent = msg || "비밀번호를 입력하세요:";
-    lbl.style.cssText = "margin-bottom:10px;font-size:14px;color:#111827;";
+    lbl.style.cssText = "margin-bottom:10px;font-size:14px;color:#141413;";
     const inp = document.createElement("input"); inp.type = "password"; inp.autocomplete = "current-password";
-    inp.style.cssText = "width:100%;box-sizing:border-box;padding:8px 10px;border-radius:7px;border:1px solid #DEE3EE;background:#E8EEF5;color:#111827;font:inherit;";
+    inp.style.cssText = "width:100%;box-sizing:border-box;padding:8px 10px;border-radius:7px;border:1px solid #E8E6DC;background:#F0EEE6;color:#141413;font:inherit;";
     const btns = document.createElement("div"); btns.style.cssText = "margin-top:12px;display:flex;gap:8px;justify-content:flex-end;";
     const cancel = document.createElement("button"); cancel.textContent = "취소"; cancel.type = "button";
     const ok = document.createElement("button"); ok.textContent = "로그인"; ok.type = "button";
@@ -1868,11 +1910,11 @@ function showTempPasswordNotice(force) {
   const ov = document.createElement("div");
   ov.id = "opTempNotice";
   ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99998;display:flex;align-items:center;justify-content:center;";
-  ov.innerHTML = '<div style="background:#EEF3FF;border:1px solid #966608;border-radius:10px;padding:18px 20px;max-width:560px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#111827;">'
+  ov.innerHTML = '<div style="background:#F6E7E0;border:1px solid #966608;border-radius:10px;padding:18px 20px;max-width:560px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#141413;">'
     + '<div style="font-weight:700;font-size:15px;margin-bottom:8px;">🔑 임시 관리자 비밀번호가 만들어졌습니다</div>'
     + '<div style="font-size:13.5px;line-height:1.6;">설정과 되돌릴 수 없는 작업(삭제·정리·업그레이드 설치)에는 비밀번호가 필요합니다.<br>'
     + '서버의 아래 파일에서 임시 비밀번호를 확인하세요:<br>'
-    + '<code style="display:inline-block;margin:6px 0;padding:4px 8px;background:#E8EEF5;border-radius:6px;word-break:break-all;">' + escHtml(_opInfoPath || "실행 폴더/info.MD") + '</code><br>'
+    + '<code style="display:inline-block;margin:6px 0;padding:4px 8px;background:#F0EEE6;border-radius:6px;word-break:break-all;">' + escHtml(_opInfoPath || "실행 폴더/info.MD") + '</code><br>'
     + '로그인 후 <b>설정 → 작업 보호</b>에서 새 비밀번호로 바꾸면 이 안내가 사라집니다.<br>'
     + '<span class="sub">잊었을 때(서버에서): <code>python3 -m isilon_usage reset-password --data-dir &lt;데이터 폴더&gt;</code></span></div>'
     + '<div style="margin-top:12px;text-align:right;"><button type="button" id="opTempNoticeOk">확인</button></div></div>';
@@ -2019,7 +2061,7 @@ function drawSeries(canvas, points, opts) {
   const W = canvas.width, H = canvas.height;
   ctx.clearRect(0, 0, W, H);
   // 격자
-  ctx.strokeStyle = "#E5EAEF"; ctx.lineWidth = 1;
+  ctx.strokeStyle = "#E8E6DC"; ctx.lineWidth = 1;
   for (let g = 0; g <= 4; g++) {
     const y = (H - 2) * g / 4 + 1;
     ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
@@ -2073,7 +2115,7 @@ function renderCurrentDir() {
     $("currentDir").innerHTML =
       `<div class="sub" style="margin-bottom:5px;">⚡ ${wd.length}개 워커가 동시에 탐색 중` +
       `${all ? "" : ` · 상위 ${shown.length}개 표시${more > 0 ? `, 외 ${more}개` : ""}`}</div>` +
-      shown.map(p => `<div style="font-size:12px; color:#1F2937; word-break:break-all; padding:1px 0;">• ${escHtml(p)}</div>`).join("");
+      shown.map(p => `<div style="font-size:12px; color:#141413; word-break:break-all; padding:1px 0;">• ${escHtml(p)}</div>`).join("");
   } else {
     $("currentDir").textContent = (wd[0] || _lastCur) || (_lastStatus === "done" ? "✅ 스캔 완료" : "—");
   }
@@ -2584,7 +2626,7 @@ function tsRender(j) {
   let aggHtml = "";
   if (j.aggregating) {     // 집계(용량 합산) 단계 — 탐색 워커가 없어 속도/워커가 0인 게 정상
     const pct = Math.round(j.agg_pct || 0);
-    aggHtml = '<div style="margin:0 0 8px; padding:8px 10px; border:1px solid var(--accent2); border-radius:6px; background:#E9F2F5;">'
+    aggHtml = '<div style="margin:0 0 8px; padding:8px 10px; border:1px solid var(--accent2); border-radius:6px; background:#F0EEE6;">'
       + '<b>📦 집계(용량 합산) 단계 — ' + pct + '%</b> '
       + '<span class="sub">' + fmtNum(j.agg_done || 0) + ' / ' + fmtNum(j.agg_total || 0) + ' 디렉터리 · ' + (Math.round((j.rate_agg || 0) * 10) / 10) + '/초</span>'
       + '<div class="bar" style="height:10px; margin-top:6px;"><span style="width:' + pct + '%"></span></div>'
@@ -2652,7 +2694,7 @@ function tsDrawRateChart() {
   const pts = (_tsWindowSec <= 600) ? tsWindowed()
             : _tsServerSamples.filter(p => p.t >= Date.now() / 1000 - _tsWindowSec);
   drawSeries(cv, pts, {lines: [
-    {get: p => p.rd, color: "#1D4ED8"},   // 디렉터리/초 (주) — dataviz 검증 쌍
+    {get: p => p.rd, color: "#AE5335"},   // 디렉터리/초 (주) — dataviz 검증 쌍
     {get: p => p.rf, color: "#15803D"},   // 파일/초 (보조)
   ]});
   const last = pts[pts.length - 1] || {rd: 0, rf: 0};
@@ -2662,7 +2704,7 @@ function tsDrawRateChart() {
               : (_tsWindowSec >= 60 ? (_tsWindowSec / 60) + "분" : _tsWindowSec + "초");
   const src = _tsWindowSec > 600 ? "서버 저장(metrics.db)" : "라이브";
   if ($("tsRateLegend")) $("tsRateLegend").innerHTML =
-    '<span style="color:#1D4ED8">●</span> 디렉터리 <b>' + Math.round(last.rd) + '</b>/s (피크 ' + Math.round(peakD) + ') · '
+    '<span style="color:#AE5335">●</span> 디렉터리 <b>' + Math.round(last.rd) + '</b>/s (피크 ' + Math.round(peakD) + ') · '
     + '<span style="color:#15803D">●</span> 파일 <b>' + Math.round(last.rf) + '</b>/s (피크 ' + Math.round(peakF) + ')'
     + ' <span class="sub">— 최근 ' + wlabel + ' · ' + pts.length + '표본 · ' + src + '</span>';
 }
@@ -2720,7 +2762,7 @@ if ($("tsHistClear")) $("tsHistClear").addEventListener("click", tsHistClear);
 // ---- 처리량 추이(버킷별 처리 용량/파일/디렉터리) ----
 let _tpBucket = 60, _tpAutoTimer = null, _tpBuckets = [];
 const TP_CHARTS = [
-  {cv: "tpBytesChart", get: b => b.bytes, color: "#1D4ED8"},
+  {cv: "tpBytesChart", get: b => b.bytes, color: "#AE5335"},
   {cv: "tpFilesChart", get: b => b.files, color: "#15803D"},
   {cv: "tpDirsChart", get: b => b.dirs, color: "#B45309"},
 ];
@@ -2738,7 +2780,7 @@ function tpDrawCharts(markIdx) {
     if (markIdx != null && n && _tpBuckets[markIdx]) {     // 호버 위치 세로선 + 점
       const ctx = cv.getContext("2d");
       const x = n === 1 ? cv.width : cv.width * markIdx / (n - 1);
-      ctx.strokeStyle = "rgba(15,23,42,.35)"; ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(20,20,19,.35)"; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, cv.height); ctx.stroke();
       const vals = _tpBuckets.map(c.get), max = Math.max(1, ...vals);
       const y = cv.height - 2 - (cv.height - 4) * Math.min(c.get(_tpBuckets[markIdx]), max) / max;
@@ -2757,7 +2799,7 @@ function tpHoverAt(ev, cv) {
   tpDrawCharts(i);
   const tip = $("tpTooltip"); if (!tip) return;
   tip.innerHTML = '<b>' + tpFmtTime(b.t) + '</b> <span class="sub">(' + tpLabel() + ' 버킷)</span><br>'
-    + '<span style="color:#1D4ED8">●</span> 용량 ' + fmtBytes(b.bytes) + '<br>'
+    + '<span style="color:#AE5335">●</span> 용량 ' + fmtBytes(b.bytes) + '<br>'
     + '<span style="color:#15803D">●</span> 파일 ' + fmtNum(Math.round(b.files)) + '<br>'
     + '<span style="color:#B45309">● 디렉터리 ' + fmtNum(Math.round(b.dirs)) + '</span>';
   tip.style.display = "block";
@@ -2794,7 +2836,7 @@ function tpRender(j) {
   tpDrawCharts(null);
   const last = bks[bks.length - 1] || {bytes: 0, files: 0, dirs: 0};
   const pk = k => Math.max(0, ...bks.map(p => p[k]));
-  $("tpBytesLegend").innerHTML = '<span style="color:#1D4ED8">●</span> 최근 ' + lab + ': <b>' + fmtBytes(last.bytes) + '</b> · 최대 ' + fmtBytes(pk("bytes")) + ' / 버킷';
+  $("tpBytesLegend").innerHTML = '<span style="color:#AE5335">●</span> 최근 ' + lab + ': <b>' + fmtBytes(last.bytes) + '</b> · 최대 ' + fmtBytes(pk("bytes")) + ' / 버킷';
   $("tpFilesLegend").innerHTML = '<span style="color:#15803D">●</span> 최근 ' + lab + ': <b>' + fmtNum(Math.round(last.files)) + '</b> 파일 · 최대 ' + fmtNum(Math.round(pk("files")));
   $("tpDirsLegend").innerHTML = '최근 ' + lab + ': <b style="color:#B45309">' + fmtNum(Math.round(last.dirs)) + '</b> 디렉터리 · 최대 ' + fmtNum(Math.round(pk("dirs")));
 }
@@ -3411,10 +3453,10 @@ const PIE_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4",
                     "#008300", "#6250d6", "#e34948"];
 function _inkOn(hex) {   // 칸 색 위에 올릴 글자색: 밝은 칸엔 진한 글자, 어두운 칸엔 흰 글자(대비 큰 쪽)
   const h = String(hex || "").replace("#", "");
-  if (h.length !== 6) return "#111827";
+  if (h.length !== 6) return "#141413";
   const c = [0, 2, 4].map(i => { const v = parseInt(h.substr(i, 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
   const L = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-  return (1.05 / (L + 0.05)) >= ((L + 0.05) / 0.05) ? "#FFFFFF" : "#111827";
+  return (1.05 / (L + 0.05)) >= ((L + 0.05) / 0.05) ? "#FFFFFF" : "#141413";
 }
 
 // /api/topdirs 요청 공유: 파이(loadPie)와 상위 디렉터리(loadTopDirs)가 같은 조건이면 한 요청을 같이 쓰고,
@@ -3448,7 +3490,7 @@ async function loadPie() {
 function renderPieCrumb(sizeBytes) {
   const el = $("pieCrumb");
   const szTxt = sizeBytes > 0
-    ? ` · <b style="color:#1F2937" title="현재 위치의 재귀 사용 용량">${fmtBytes(sizeBytes)}</b>` : "";
+    ? ` · <b style="color:#141413" title="현재 위치의 재귀 사용 용량">${fmtBytes(sizeBytes)}</b>` : "";
   if (!piePath.length) { el.innerHTML = "(루트)" + szTxt; return; }
   el.innerHTML = "🏠 / " + piePath.map((c, i) =>
     `<a href="#" class="piecrumb" data-i="${i}" translate="no">${escHtml(c.name)}</a>`).join(" / ") + szTxt;
@@ -3466,7 +3508,7 @@ function drawPie(canvas, slices, denom) {
   ctx.clearRect(0, 0, W, H);
   pieHit = [];
   if (!slices.length) {
-    ctx.strokeStyle = "#E2E7ED"; ctx.lineWidth = 2;
+    ctx.strokeStyle = "#E8E6DC"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, 2 * Math.PI); ctx.stroke();
     return;
   }
@@ -3475,7 +3517,7 @@ function drawPie(canvas, slices, denom) {
     const a1 = a0 + (s.bytes / denom) * 2 * Math.PI;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a0, a1); ctx.closePath();
     ctx.fillStyle = s.color; ctx.fill();
-    ctx.strokeStyle = "#F4F5F7"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.strokeStyle = "#FAF9F5"; ctx.lineWidth = 1.5; ctx.stroke();
     pieHit.push({a0: a0, a1: a1, slice: s});
     a0 = a1;
   });
@@ -3498,8 +3540,8 @@ function renderPie(j) {
     const shownChild = slices.reduce((a, s) => a + s.bytes, 0);
     const others = Math.max(0, (total - ownB) - shownChild);
     const restCount = Math.max(0, subCount - slices.length);
-    if (others > 0) slices.push({label: `기타(하위 ${fmtNum(restCount)}개)`, bytes: others, drill: false, color: "#64748B"});
-    if (ownB > 0) slices.push({label: "(이 폴더의 파일)", bytes: ownB, drill: false, color: "#DEE3E9"});
+    if (others > 0) slices.push({label: `기타(하위 ${fmtNum(restCount)}개)`, bytes: others, drill: false, color: "#73726C"});
+    if (ownB > 0) slices.push({label: "(이 폴더의 파일)", bytes: ownB, drill: false, color: "#E8E6DC"});
   }
   const denom = slices.reduce((a, s) => a + s.bytes, 0) || 1;
   $("pieSummary").textContent = parent
@@ -3579,7 +3621,7 @@ function tmSquarify(items, X, Y, W, H) {   // Bruls/Huizing/van Wijk squarified 
 function drawTreemap(canvas, slices, denom) {
   const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height;
   ctx.clearRect(0, 0, W, H); tmHit = [];
-  if (!slices.length) { ctx.strokeStyle = "#E2E7ED"; ctx.strokeRect(1, 1, W - 2, H - 2); return; }
+  if (!slices.length) { ctx.strokeStyle = "#E8E6DC"; ctx.strokeRect(1, 1, W - 2, H - 2); return; }
   tmSquarify(slices, 0, 0, W, H).forEach(rc => {
     const s = rc.s;
     ctx.fillStyle = s.color; ctx.fillRect(rc.x, rc.y, rc.w, rc.h);
@@ -3639,7 +3681,7 @@ function renderTopCrumb(sizeBytes) {
   const el = $("topCrumb");
   // 현재 위치(루트 또는 드릴 위치)의 재귀 사용 용량을 경로 뒤에 표시
   const szTxt = sizeBytes > 0
-    ? ` · <b style="color:#1F2937" title="현재 위치의 재귀 사용 용량">${fmtBytes(sizeBytes)}</b>` : "";
+    ? ` · <b style="color:#141413" title="현재 위치의 재귀 사용 용량">${fmtBytes(sizeBytes)}</b>` : "";
   if (!topPath.length) { el.innerHTML = "(루트)" + szTxt; return; }
   el.innerHTML = "🏠 / " + topPath.map((c, i) =>
     `<a href="#" class="topcrumb" data-i="${i}" translate="no">${escHtml(c.name)}</a>`).join(" / ") + szTxt;
@@ -3718,6 +3760,7 @@ function refreshTreeInPlace() {
   }
   if (typeof loadErrors === "function") loadErrors();
   if (typeof loadExcluded === "function") loadExcluded();
+  if (typeof loadSlowDirs === "function") loadSlowDirs();
 }
 // 트리·검색 응답 순서 표시 — 늦게 온 옛 응답이 새 화면을 덮지 않게(파이의 _pieSeq 와 같은 방식).
 // 예전엔 느린 폴더 응답이 그 사이 누른 '루트'를 덮어 경로는 '(루트)'인데 행은 하위 폴더였다(25회차 점검)
@@ -4176,6 +4219,54 @@ $("exclApply").addEventListener("click", () => {
   exclClose();
   showToast("제외 규칙 " + _exclRules.length + "개 — " + (_exclTarget === "setExclude" ? "'설정 저장'을 눌러야 저장됩니다." : "이번 스캔에 적용됩니다."), 5000);
 });
+// 진행 카드·'오래 걸린 폴더'의 '제외 규칙에 추가' — 설정의 기본 제외 규칙 창을 그 경로로 채워 연다(같은 창·같은 검사 — 단일 소스).
+// 바로 저장하지 않는다: 사용자가 확인하고 '추가'·'적용'·'설정 저장'을 눌러야 다음 스캔부터 빠진다.
+async function exclAddFromPath(path) {
+  if (!path) return;
+  if (!_opLoggedIn() && !(await ensureSettingsAuth())) { showToast("🔒 설정은 로그인 후 사용할 수 있습니다", 2500); return; }
+  showView("settings");
+  if (typeof setShowCat === "function") setShowCat("scan");
+  const btn = document.querySelector('.exclopen[data-target="setExclude"]');
+  exclOpen("setExclude", btn ? btn.dataset.scope : "");
+  exclSetKind("path");
+  $("exclInput").value = path;
+  $("exclHint").textContent = "경로를 확인하고 '추가'를 누르세요 — 이름이나 단어로 넣으려면 위에서 종류를 바꾸세요.";
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("button[data-exclfrom]");
+  if (b) exclAddFromPath(b.dataset.exclfrom);
+});
+
+// ---- 오래 걸린 폴더(1.99.52) — 스캔을 고를 때·값이 바뀔 때만(매 주기 아님: 큰 DB 는 1초 안팎) ----
+function _secsKo(x) {
+  x = Number(x) || 0;
+  if (x >= 3600) return (x / 3600 >= 100 ? fmtNum(Math.round(x / 3600)) : (x / 3600).toFixed(1)) + "시간";
+  if (x >= 60) return Math.round(x / 60) + "분";
+  return (x < 1 ? "1초 미만" : Math.round(x) + "초");
+}
+async function loadSlowDirs() {
+  if (selectedScan == null) return;
+  const sq = _seqNext("slow");
+  try {
+    const j = await (await fetch("/api/slowdirs?scan=" + selectedScan, {cache: "no-store"})).json();
+    if (!_seqIs("slow", sq)) return;
+    const rows = (j && j.rows) || [];
+    const card = $("slowCard");
+    if (!rows.length) { card.style.display = "none"; return; }
+    card.style.display = "";
+    const top = Math.max(1e-9, rows[0].secs || 0);
+    $("slowList").innerHTML = rows.map(r => {
+      const sz = (r.total_bytes > 0 ? r.total_bytes : r.own_bytes) || 0;
+      const nf = (r.total_files > 0 ? r.total_files : r.file_count) || 0;
+      const share = (j.root_secs > 0) ? " · 전체 소요의 " + Math.min(100, r.secs / j.root_secs * 100).toFixed(0) + "%" : "";
+      return `<li><span class="mono" style="overflow-wrap:anywhere;">${escHtml(r.path)}</span>
+        <div class="slowrow"><b>${_secsKo(r.secs)}</b><span class="sub">${fmtBytes(sz)} · 파일 ${fmtNum(nf)}개${share}</span></div>
+        <div class="bar thin" aria-hidden="true"><span style="width:${Math.max(1, (r.secs || 0) / top * 100).toFixed(1)}%"></span></div>
+        ${canMutate() ? `<div><button type="button" class="linkbtn" data-exclfrom="${escHtml(r.path)}">제외 규칙에 추가</button></div>` : ""}</li>`;
+    }).join("");
+    $("slowNote").textContent = "하위 폴더 하나가 시간의 대부분을 차지하면 그 하위 폴더만 보입니다. '제외 규칙에 추가'는 설정의 기본 제외 규칙 창을 엽니다(저장해야 다음 스캔부터 빠집니다).";
+  } catch (e) { /* 무시 */ }
+}
 
 // ---- 제외한 폴더(이 스캔이 뺀 폴더) + 이 폴더만 스캔 ----
 async function loadExcluded() {
@@ -4481,29 +4572,45 @@ function renderHome(o, j) {
                     : ((!disc && t) ? Math.min(100, p / t * 100) : null);
     // 활성 시간(일시정지 동안 제외) — 표·포탈과 같은 계산. 예전엔 시작부터라 30초 쉬고 재개한 스캔이 '35초 경과'(19회차 점검)
     const el = scanActiveSec(r, true);
+    const etaTxt = (r.eta_seconds != null)
+      ? `남은 시간 <b>약 ${fmtDur(r.eta_seconds)}</b> · 완료 예상 <b>${fmtEtaClock(r.eta_seconds)}</b>`
+        + (r.eta_basis === "prev_scan" ? ' · <span title="폴더 찾기 중 — 같은 경로의 지난 완료 스캔 폴더 수를 기준으로 추정">이전 스캔 기준 추정</span>' : "")
+        + (r.eta_basis === "prev_files" ? ' · <span title="같은 경로의 지난 완료 스캔 파일 수와 지금까지의 평균 속도로 추정 — 남은 영역이 느리면(작은 파일·느린 NAS) 더 걸립니다">지난 완료 스캔 파일 수 기준 추정</span>' : "")
+      : ((disc && !r.eta_prev_available) ? "완료 예상: 이 경로의 완료 스캔 기록이 없어 폴더를 다 찾은 뒤(2단계부터) 계산됩니다"
+        : ((isPs && pc == null) ? "진행률·남은 시간은 같은 경로의 지난 완료 스캔이 있어야 계산됩니다" : "완료 예상: 계산 중…"));
+    const unitDd = t ? (isPs ? `<span title="끝난 작업 단위 / 전체 단위 — 단위 크기가 제각각이라 진행률이 아닙니다. 큰 단위는 노는 프로세스가 생기면 다시 나눠 처리합니다">${fmtNum(p)} / ${fmtNum(t)}</span>`
+                               : `${fmtNum(p)} / ${fmtNum(t)}`) : "—";
+    const slowPct = (r.slow_ratio != null) ? Math.max(0, r.slow_ratio * 100) : null;
+    const slowHtml = r.slow ? `<div class="slowbox" role="status">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>
+        <div style="min-width:0;"><b>느려졌습니다 — 최근 1시간 속도가 평균의 ${slowPct != null ? (slowPct < 1 ? "1% 미만" : slowPct.toFixed(0) + "%") : "일부"}입니다.</b>
+          <span class="sub">한 폴더에 작은 파일이 아주 많거나 NAS 응답이 느린 곳일 수 있습니다. 그 폴더는 제외 규칙으로 빼고 나중에 따로 스캔할 수 있습니다.</span>
+          ${r.current_dir ? `<div class="mono sub" style="overflow-wrap:anywhere; color:var(--text);">${escHtml(r.current_dir)}</div>` : ""}</div></div>` : "";
     return `<div class="runcard">
       <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:baseline;">
-        <span class="mono" style="font-weight:600; overflow-wrap:anywhere;">${escHtml(r.root_path)}</span>
-        <span class="sub">#${r.scan_id} · ${_elapsedKo(el)} 경과</span>
+        <span class="mono" style="font-weight:600; font-size:15px; overflow-wrap:anywhere;">${escHtml(r.root_path)}</span>
+        <span class="sub">#${r.scan_id} · ${isPs ? "빠른 병렬 스캔" : "자세히 스캔"} · ${_elapsedKo(el)} 경과</span>
       </div>
-      ${isPs ? `<div class="steps">
-        <span class="on" title="여러 프로세스가 작업 단위(폴더 묶음)를 나눠 훑으며 용량을 바로 셉니다">빠른 병렬 스캔${pc != null ? " 약 " + pc.toFixed(0) + "%" : ""}</span><span class="sep"></span>
-        <span>완료</span>
-      </div>` : `<div class="steps">
+      ${isPs ? "" : `<div class="steps">
         <span class="${disc ? "on" : "done"}">1 폴더 찾기${disc ? " " + fmtNum(r.discovered_dirs || 0) + "개" : " ✓"}</span><span class="sep"></span>
-        <span class="${disc ? "" : "on"}">2 용량 집계${pc != null ? " " + pc.toFixed(0) + "%" : ""}</span><span class="sep"></span>
+        <span class="${disc ? "" : "on"}">2 용량 집계</span><span class="sep"></span>
         <span>3 완료</span>
       </div>`}
-      ${pc != null ? `<div class="bar" role="img" aria-label="진행률 ${pc.toFixed(0)}%"><span style="width:${pc.toFixed(1)}%"></span></div>` : ""}
-      <div class="sub">지금까지 ${fmtBytes(r.scanned_bytes)} · 파일 ${fmtNum(r.total_files || 0)}개${t ? (isPs
-        ? ` · <span title="끝난 작업 단위 / 전체 단위 — 단위 크기가 제각각이라 진행률이 아닙니다. 큰 단위는 노는 프로세스가 생기면 다시 나눠 처리합니다">작업 단위 ${fmtNum(p)} / ${fmtNum(t)}</span>`
-        : " · 폴더 " + fmtNum(p) + " / " + fmtNum(t)) : ""}${(isPs && pc == null) ? ' · <span title="같은 경로의 완료 스캔 기록이 없어 전체 양을 모릅니다">진행률은 지난 완료 스캔이 있어야 계산됩니다</span>' : ""}</div>
-      ${(isPs && r.current_dir) ? `<div class="sub mono" style="overflow-wrap:anywhere;" title="지금 훑는 폴더(가장 먼저 보고한 작업)">현재: ${escHtml(r.current_dir)}</div>` : ""}
+      <div style="display:flex; flex-wrap:wrap; gap:4px 16px; align-items:baseline; justify-content:space-between;">
+        <span class="runpct">${pc != null ? "약 " + pc.toFixed(0) + "%" : (disc ? "폴더 찾는 중" : "진행 중")}</span>
+        <span class="sub">${etaTxt}</span>
+      </div>
+      ${pc != null ? `<div class="bar" role="img" aria-label="진행률 약 ${pc.toFixed(0)}퍼센트"><span style="width:${pc.toFixed(1)}%"></span></div>` : ""}
+      <dl class="rundl">
+        <div><dt>지금까지</dt><dd>${fmtBytes(r.scanned_bytes)}</dd></div>
+        <div><dt>파일</dt><dd>${fmtNum(r.total_files || 0)}개</dd></div>
+        <div><dt>${isPs ? "작업 단위" : "폴더"}</dt><dd>${unitDd}</dd></div>
+        <div><dt>최근 1시간</dt><dd>${r.recent_hour_files != null ? "파일 " + fmtNum(r.recent_hour_files) + "개" : "—"}</dd></div>
+      </dl>
+      ${(!r.slow && isPs && r.current_dir) ? `<div class="sub mono" style="overflow-wrap:anywhere;" title="지금 훑는 폴더(가장 먼저 보고한 작업)">현재: ${escHtml(r.current_dir)}</div>` : ""}
+      ${slowHtml}
       ${_exclRulesLine(r)}
-      <div class="eta-line">${(r.eta_seconds != null)
-        ? `<span>남은 시간 <b>약 ${fmtDur(r.eta_seconds)}</b></span><span>완료 예상 <b>${fmtEtaClock(r.eta_seconds)}</b></span>${r.eta_basis === "prev_scan" ? '<span class="sub" title="폴더 찾기 중 — 같은 경로의 지난 완료 스캔 폴더 수를 기준으로 추정">이전 스캔 기준 추정</span>' : ""}${r.eta_basis === "prev_files" ? '<span class="sub" title="같은 경로의 지난 완료 스캔 파일 수와 지금까지의 평균 속도로 추정 — 남은 영역이 느리면(작은 파일·느린 NAS) 더 걸립니다">이전 스캔 파일 수 기준 추정</span>' : ""}`
-        : `<span class="sub">완료 예상: ${(disc && !r.eta_prev_available) ? "이 경로의 완료 스캔 기록이 없어 폴더를 다 찾은 뒤(2단계부터) 계산됩니다" : "계산 중…"}</span>`}</div>
-      ${canMutate() ? `<div><button class="stopbtn" data-hstop="${r.scan_id}">중지</button></div>` : ""}
+      ${canMutate() ? `<div style="display:flex; flex-wrap:wrap; gap:8px;"><button class="stopbtn" data-hstop="${r.scan_id}">중지</button>${r.current_dir ? `<button type="button" data-exclfrom="${escHtml(r.current_dir)}" title="이 폴더를 설정의 기본 제외 규칙에 넣습니다(다음 스캔부터 — 규칙 편집 창에서 고칠 수 있음)">이 폴더를 제외 규칙에 추가</button>` : ""}</div>` : ""}
     </div>`;
   }).join("");
   const pausedHtml = paused.map(r => {
@@ -4736,7 +4843,7 @@ function selectScan(id) {
 function renderArrayHtml(a) {
   if (!a || a.configured === false) return "";
   const label = a.label || (a.type === "powerstore" ? "Dell PowerStore" : "Isilon (OneFS)");
-  if (!a.ok) return `<div style="padding:8px 0; border-bottom:1px solid #EEF0F3;"><span class="sub">${escHtml(label)}</span> <span class="err">연결 실패: ${escHtml(a.error || "")}</span></div>`;
+  if (!a.ok) return `<div style="padding:8px 0; border-bottom:1px solid #E8E6DC;"><span class="sub">${escHtml(label)}</span> <span class="err">연결 실패: ${escHtml(a.error || "")}</span></div>`;
   const cap = a.capacity || {}, nd = a.nodes || {};
   const health = a.health === "ok" ? '<span class="badge done">정상</span>'
     : a.health === "critical" ? '<span class="badge" style="background:#F2DADA; color:#8A0F0F;">위험</span>'
@@ -4767,7 +4874,7 @@ function renderArrayHtml(a) {
       <div class="bar"><span style="width:${pct || 0}%"></span></div>
       <div class="sub">사용 ${fmtBytes(cap.used)} / 전체 ${fmtBytes(cap.total)} · 여유 ${fmtBytes(cap.avail)}</div></div>`;
   }
-  return `<div style="padding:8px 0; border-bottom:1px solid #EEF0F3;">
+  return `<div style="padding:8px 0; border-bottom:1px solid #E8E6DC;">
     <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
       <div><span class="sub">${escHtml(label)}</span> <b style="font-size:15px;">${escHtml(a.name || "?")}</b> <span class="sub">${escHtml(a.version || "")}</span> ${health}</div>
       <div class="sub">노드 ${onl} / ${tot}</div><div class="sub">미해결 이벤트/알림 ${ev}</div>
@@ -5356,7 +5463,7 @@ function render(d) {
     {max: 100, lines: [{get: s => s.mem_percent || 0, color: "#B45309"}]});
   drawSeries($("rssChart"), lastSeries,
     {lines: [
-      {get: s => s.scanner_rss || 0, color: "#1D4ED8"},
+      {get: s => s.scanner_rss || 0, color: "#AE5335"},
       {get: s => s.du_rss || 0, color: "#15803D"},
     ]});
 
@@ -5379,7 +5486,7 @@ function render(d) {
     treeStack = [];
     if ($("treeSearch")) $("treeSearch").value = "";   // 이전 스캔의 검색어가 남지 않게
     loadTree(null, []);
-    loadErrors(); loadExcluded();
+    loadErrors(); loadExcluded(); loadSlowDirs();
     populateDiff(currentRoot);
   }
 
@@ -5833,7 +5940,7 @@ function setShowCat(cat) {
   //  → 스캔 선택 카드를 파이 '위'에 둔다(어느 스캔을 보는지 먼저 고르고 파이를 본다).
   const va = $("view-analysis");
   if (va) {
-    ["scanSelectCard", "pieCard", "secTreemap", "secTopDirs", "secTree", "exclCard"].forEach(id => {   // 제외한 폴더는 트리 아래(1.99.51)
+    ["scanSelectCard", "pieCard", "secTreemap", "secTopDirs", "slowCard", "secTree", "exclCard"].forEach(id => {   // 제외한 폴더는 트리 아래(1.99.51), 오래 걸린 폴더는 상위 표 아래(1.99.52)
       const el = $(id);
       if (el) va.appendChild(el);
     });
@@ -5904,7 +6011,7 @@ function showView(name) {
     b.classList.toggle("active", on);
     if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
-  // 하위 탭이 하나뿐인 메뉴(홈·탐색·설정)는 탭 줄을 숨긴다.
+  // 하위 탭이 하나뿐인 메뉴(홈·디렉터리 분석·설정)는 탭 줄을 숨긴다.
   const sn = $("subnav");
   if (sn) sn.classList.toggle("hidden", Object.keys(VIEW_GROUP).filter(v => VIEW_GROUP[v] === grp).length < 2);
   window.scrollTo(0, 0);
@@ -6073,14 +6180,14 @@ function showUpdatePopup(ver, notes) {
   const ov = document.createElement("div");
   ov.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;";
   const box = document.createElement("div");
-  box.style.cssText = "background:#EEF3FF;border:1px solid #DEE3EE;border-radius:12px;max-width:640px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 16px 50px rgba(0,0,0,.6);";
+  box.style.cssText = "background:#F6E7E0;border:1px solid #E8E6DC;border-radius:12px;max-width:640px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 16px 50px rgba(0,0,0,.6);";
   const hd = document.createElement("div");
-  hd.style.cssText = "padding:16px 20px;border-bottom:1px solid #DEE3EE;display:flex;align-items:center;gap:10px;";
-  hd.innerHTML = '<span style="font-size:22px;">🎉</span><b style="font-size:16px;color:#111827;">업데이트됨 — v' + ver + '</b><div style="flex:1"></div>';
+  hd.style.cssText = "padding:16px 20px;border-bottom:1px solid #E8E6DC;display:flex;align-items:center;gap:10px;";
+  hd.innerHTML = '<span style="font-size:22px;">🎉</span><b style="font-size:16px;color:#141413;">업데이트됨 — v' + ver + '</b><div style="flex:1"></div>';
   const close = document.createElement("button"); close.textContent = "닫기"; close.style.cssText = "padding:4px 14px;";
   hd.appendChild(close);
   const body = document.createElement("div");
-  body.style.cssText = "padding:14px 20px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.6;color:#244E75;font-family:ui-monospace,Menlo,monospace;";
+  body.style.cssText = "padding:14px 20px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.6;color:#3D3D3A;font-family:ui-monospace,Menlo,monospace;";
   body.textContent = notes || ("v" + ver + " 로 업데이트되었습니다. 자세한 변경 내용은 ‘📖 버전 기록’을 보세요.");
   box.appendChild(hd); box.appendChild(body); ov.appendChild(box); document.body.appendChild(ov);
   function done() { try { document.body.removeChild(ov); } catch (e) {} }

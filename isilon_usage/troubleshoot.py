@@ -730,6 +730,51 @@ def latest_progress(data_dir):
             "status": row["status"]}
 
 
+def recent_rate(data_dir, scan_id, seconds=3600):
+    """이 스캔의 최근 seconds 초 평균 처리 속도(파일/초·바이트/초)와 표본이 덮는 시간(초) — '느려짐' 판정용.
+    표본이 없으면 None. 표본은 서버가 10초마다 남긴다(metrics.db)."""
+    if not os.path.exists(metrics_db_path(data_dir)):
+        return None
+    try:
+        conn = _metrics_conn(data_dir)
+        try:
+            r = conn.execute("SELECT COUNT(*) AS n, AVG(rf) AS f, AVG(rb) AS b, MIN(ts) AS t0, MAX(ts) AS t1 "
+                             "FROM rate_samples WHERE scan_id=? AND ts >= ?",
+                             (int(scan_id), time.time() - max(60, int(seconds)))).fetchone()
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        return None
+    if not r or not r["n"]:
+        return None
+    return {"files_per_sec": float(r["f"] or 0), "bytes_per_sec": float(r["b"] or 0),
+            "covered_secs": float((r["t1"] or 0) - (r["t0"] or 0)), "samples": int(r["n"])}
+
+
+def slow_info(data_dir, root: dict, *, window=3600, ratio=0.2, min_active=2 * 3600) -> dict:
+    """진행 중 스캔의 최근 1시간 속도를 그 스캔 평균과 견준다 — 평균의 20% 미만이면 slow(화면 '느려졌습니다').
+    판정에 필요한 기록이 모자라면 slow=False 와 사유 없음. 평균 = 파일 수 / 활성 시간(일시정지 제외)."""
+    out = {"recent_files_per_sec": None, "avg_files_per_sec": None, "recent_hour_files": None, "slow": False}
+    try:
+        act = float(root.get("active_elapsed") or 0)
+        files = float(root.get("total_files") or 0)
+    except (TypeError, ValueError):
+        return out
+    if act <= 0 or root.get("status") not in ("discovering", "sizing"):
+        return out
+    avg = files / act
+    rr = recent_rate(data_dir, root.get("scan_id"), window)
+    out["avg_files_per_sec"] = avg
+    if not rr:
+        return out
+    out["recent_files_per_sec"] = rr["files_per_sec"]
+    out["recent_hour_files"] = int(rr["files_per_sec"] * min(window, max(rr["covered_secs"], 0)))
+    if act >= min_active and rr["covered_secs"] >= window * 0.5 and avg > 0:
+        out["slow_ratio"] = rr["files_per_sec"] / avg
+        out["slow"] = out["slow_ratio"] < ratio
+    return out
+
+
 def append_rate_sample(data_dir, t, rd, rf, rb=0, scan_id=None):
     try:
         conn = _metrics_conn(data_dir)

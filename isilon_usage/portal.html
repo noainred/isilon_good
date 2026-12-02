@@ -9,66 +9,70 @@
 <!-- THEME:BEGIN (tools/sync_theme.py 가 isilon_usage/theme.css 에서 생성 — 직접 고치지 말 것) -->
 <style>
 /* ============================================================================
-   The Davinci NAS Management — 라이트 테마 (2026-11 재디자인 · 엣지/포탈 공통 토큰)
-   - 폐쇄망 운영이라 웹폰트를 쓰지 않는다(시스템 한글 글꼴 스택).
+   The Davinci NAS Management — 따뜻한 라이트 테마 (2026-12 재디자인 · 엣지/포탈 공통 토큰)
+   - 아이보리 바탕·먹색 글자·테라코타 강조 한 가지·명조 제목(시안: 디자인 캔버스 'NAS 관리 화면 재디자인 시안').
+   - 폐쇄망 운영이라 웹폰트를 내려받지 않는다 — 제목 명조·본문 고딕 모두 PC 에 설치된 글꼴 스택.
    - 마크업 id·클래스 이름은 그대로(기존 JS 호환), 모양만 새로 정의한다.
    ============================================================================ */
 :root{
-  --bg:#F4F5F7; --panel:#FFFFFF; --panel2:#F7F8FA; --line:#E3E6EB; --line-strong:#C9CED6;
-  --field:#8A93A0;
-  --text:#111827; --muted:#4B5563; --faint:#6B7280;
-  --accent:#1D4ED8; --accent-hover:#1E40AF; --accent-weak:#EEF3FF; --accent-ink:#1E3A8A;
-  --accent2:#2563EB; --cyan:#0E7490; --mint:#15803D; --purple:#6D28D9;
-  --ok:#166534; --ok-weak:#E8F5EC;
-  --warn:#B45309; --warn-ink:#8A3B00; --warn-weak:#FFF3E0; --warn-chip:#FFE8C7;
-  --danger:#B42318; --danger-weak:#FDECEA;
-  --side:#0F172A; --side-text:#CBD5E1; --side-hover:#1E293B;
+  --bg:#FAF9F5; --panel:#FFFFFF; --panel2:#F5F4ED; --line:#E8E6DC; --line-strong:#D1CFC5;
+  --field:#87867F;
+  --text:#141413; --muted:#5E5D59; --faint:#73726C;
+  --accent:#AE5335; --accent-hover:#8E4229; --accent-weak:#F6E7E0; --accent-ink:#8E4229;
+  --clay:#D97757; --oat:#E3DACC;
+  --accent2:#AE5335; --cyan:#2E7A7A; --mint:#4F6B37; --purple:#6B4D9E;
+  --ok:#3F6B2E; --ok-weak:#E6EEDF;
+  --warn:#8A5A0A; --warn-ink:#6E4708; --warn-weak:#F6EDDA; --warn-chip:#EFE0C2;
+  --danger:#A1302A; --danger-weak:#F6E1DE;
+  --focus:#2A78D6;
+  --side:#F0EEE6; --side-text:#4D4C48; --side-hover:#E8E6DC; --side-active:#FFFFFF; --side-active-text:#141413;
   --sans:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --serif:"Noto Serif KR","Noto Serif CJK KR","Nanum Myeongjo","AppleMyungjo","Batang","BatangChe",Georgia,"Times New Roman",serif;
   --mono-ui:ui-monospace,"D2Coding","SFMono-Regular",Menlo,Consolas,monospace;
   --radius:12px; --side-w:236px;
-  --elev:0 1px 2px rgba(15,23,42,.06);
+  --elev:0 1px 2px rgba(20,20,19,.05);
 }
 *{ box-sizing:border-box; }
 html{ background:var(--bg); }
 body{ margin:0; background:var(--bg); color:var(--text); font-family:var(--sans); font-size:14px; line-height:1.5;
   -webkit-font-smoothing:antialiased; padding-left:var(--side-w); }
-::selection{ background:rgba(29,78,216,.18); }
+::selection{ background:rgba(217,119,87,.25); }
 a{ color:var(--accent); } a:hover{ color:var(--accent-hover); }
-:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+:focus-visible{ outline:2px solid var(--focus); outline-offset:2px; }
 
 /* ── 사이드바 ── */
 #sidebar{ position:fixed; left:0; top:0; bottom:0; width:var(--side-w); background:var(--side); color:var(--side-text);
-  display:flex; flex-direction:column; gap:18px; padding:18px 12px; overflow-y:auto; z-index:30; }
+  border-right:1px solid var(--line); display:flex; flex-direction:column; gap:22px; padding:24px 14px; overflow-y:auto; z-index:30; }
 #sidebar .brand{ display:flex; align-items:center; gap:10px; padding:2px 8px; }
-#sidebar .brand-mark{ width:34px; height:34px; border-radius:9px; background:var(--accent); color:#fff; flex:none;
-  display:flex; align-items:center; justify-content:center; font-weight:800; font-size:16px; }
-#sidebar .brand-name{ color:#fff; font-weight:700; font-size:15px; line-height:1.25; }
+#sidebar .brand-mark{ width:34px; height:34px; border-radius:9px; background:var(--text); color:var(--bg); flex:none;
+  display:flex; align-items:center; justify-content:center; font-family:var(--serif); font-weight:600; font-size:17px; }
+#sidebar .brand-name{ color:var(--text); font-family:var(--serif); font-weight:500; font-size:19px; line-height:1.25; }
 #sidebar .brand-sub{ font-size:12px; color:var(--side-text); word-break:break-all; }
 #sidebar .side-nav{ display:flex; flex-direction:column; gap:3px; }
-#sidebar .sidebtn{ display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:0 12px; border-radius:8px;
+#sidebar .sidebtn{ display:flex; align-items:center; gap:12px; width:100%; min-height:44px; padding:0 12px; border-radius:10px;
   border:0; background:transparent; color:var(--side-text); font:inherit; font-weight:500; font-size:14.5px; cursor:pointer; text-align:left; }
 #sidebar .sidebtn svg{ flex:none; }
-#sidebar .sidebtn:hover{ background:var(--side-hover); color:#fff; }
-#sidebar .sidebtn.active{ background:var(--accent); color:#fff; font-weight:600; }
-#sidebar .sidebtn .cnt{ margin-left:auto; min-width:20px; padding:0 6px; border-radius:10px; background:var(--side-hover); color:#fff;
+#sidebar .sidebtn:hover{ background:var(--side-hover); color:var(--text); }
+#sidebar .sidebtn.active{ background:var(--side-active); color:var(--side-active-text); font-weight:600; box-shadow:0 0 0 1px rgba(31,30,29,.08); }
+#sidebar .sidebtn .cnt{ margin-left:auto; min-width:20px; padding:0 6px; border-radius:10px; background:var(--clay); color:#fff;
   font-size:12px; text-align:center; }
-#sidebar .sidebtn.active .cnt{ background:var(--accent-ink); }
+#sidebar .sidebtn.active .cnt{ background:var(--accent); }
 #sidebar .sidebtn .cnt:empty{ display:none; }
 #sidebar .side-foot{ margin-top:auto; display:flex; flex-direction:column; gap:3px; }
 #sidebar .side-ver{ padding:4px 12px 0; font-size:12px; color:var(--side-text); display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
-#sidebar .side-ver #dashVer{ color:#fff; font-weight:600; }
+#sidebar .side-ver #dashVer{ color:var(--text); font-weight:600; }
 
 /* ── 상단 바(헤더) ── */
 header#topbar{ position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap; align-items:center; gap:10px;
-  padding:10px 28px; background:var(--panel); border-bottom:1px solid var(--line); }
+  padding:12px 32px; background:var(--bg); border-bottom:1px solid var(--line); }
 #askBox{ position:relative; flex:1 1 360px; min-width:0; display:flex; gap:8px; align-items:center; }
-#askBox .askfield{ flex:1; min-width:0; display:flex; align-items:center; gap:8px; min-height:42px; padding:0 12px;
-  border:1px solid var(--field); border-radius:8px; background:var(--panel); color:var(--muted); }
-#askBox .askfield:focus-within{ border-color:var(--accent); box-shadow:0 0 0 3px rgba(29,78,216,.15); }
+#askBox .askfield{ flex:1; min-width:0; display:flex; align-items:center; gap:8px; min-height:44px; padding:0 16px;
+  border:1px solid var(--line-strong); border-radius:22px; background:var(--panel); color:var(--muted); }
+#askBox .askfield:focus-within{ border-color:var(--field); box-shadow:0 0 0 3px rgba(42,120,214,.15); }
 #askInput{ flex:1; min-width:0; border:0; outline:0; background:transparent; font:inherit; color:var(--text); padding:0; }
 #askOut{ position:absolute; left:0; right:0; top:calc(100% + 8px); z-index:40; max-height:60vh; overflow:auto;
   background:var(--panel); border:1px solid var(--line-strong); border-radius:10px; padding:14px 16px;
-  box-shadow:0 12px 32px rgba(15,23,42,.16); color:var(--text); line-height:1.6; }
+  box-shadow:0 12px 32px rgba(20,20,19,.16); color:var(--text); line-height:1.6; }
 #askOut:empty{ display:none; }
 #askClose{ float:right; margin:-6px -8px 0 8px; min-height:32px; }
 .tb-status{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
@@ -78,18 +82,18 @@ header#topbar{ position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap;
 #iuLangBtn{ min-height:36px; }
 
 /* ── 하위 탭 ── */
-#subnav{ display:flex; flex-wrap:wrap; gap:4px; padding:12px 28px 0; max-width:1380px; }
+#subnav{ display:flex; flex-wrap:wrap; gap:4px 24px; margin:16px 32px 0; max-width:1380px; border-bottom:1px solid var(--line); }
 #subnav:empty, #subnav.hidden{ display:none; }
-.navbtn{ min-height:40px; padding:0 14px; border-radius:8px; border:1px solid transparent; background:transparent;
+.navbtn{ min-height:44px; padding:0 2px; border-radius:0; border:0; border-bottom:2px solid transparent; background:transparent;
   color:var(--muted); font:inherit; font-weight:600; cursor:pointer; }
-.navbtn:hover{ background:#E9ECF1; color:var(--text); }
-.navbtn.active{ background:var(--panel); color:var(--accent-ink); border-color:var(--line-strong); box-shadow:var(--elev); }
+.navbtn:hover{ background:transparent; color:var(--text); }
+.navbtn.active{ background:transparent; color:var(--text); border-bottom-color:var(--clay); box-shadow:none; }
 .navbtn[hidden]{ display:none; }
 
 /* ── 레이아웃 기본 ── */
-.wrap{ max-width:1380px; margin:0; padding:20px 28px 64px; }
-.view > h2:first-child{ font-size:24px !important; font-weight:700; letter-spacing:-.01em; margin:0 0 6px !important; color:var(--text); }
-.page-title{ font-size:24px; font-weight:700; letter-spacing:-.01em; margin:0; }
+.wrap{ max-width:1380px; margin:0; padding:24px 32px 64px; }
+.view > h2:first-child{ font-family:var(--serif); font-size:28px !important; font-weight:500; letter-spacing:0; margin:0 0 6px !important; color:var(--text); }
+.page-title{ font-family:var(--serif); font-size:28px; font-weight:500; letter-spacing:0; margin:0; line-height:1.3; }
 .page-desc{ margin:4px 0 16px; color:var(--muted); }
 .spacer{ flex:1; }
 .grid{ display:grid; gap:16px; }
@@ -98,15 +102,15 @@ header#topbar{ position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap;
 @media (max-width:980px){ .cols-3,.cols-2{ grid-template-columns:1fr; } }
 
 /* ── 카드 ── */
-.card{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:18px 20px; box-shadow:var(--elev); }
-.card h2{ font-size:16px; font-weight:600; color:var(--text); margin:0 0 12px; letter-spacing:0; text-transform:none; }
+.card{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:22px 24px; box-shadow:var(--elev); }
+.card h2{ font-family:var(--serif); font-size:19px; font-weight:500; color:var(--text); margin:0 0 14px; letter-spacing:0; text-transform:none; line-height:1.3; }
 .card h2 .sub{ font-weight:400; }
 details.card > summary{ cursor:pointer; font-weight:600; min-height:32px; }
-.kv{ display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:7px 0; border-bottom:1px solid #EEF0F3; }
+.kv{ display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:7px 0; border-bottom:1px solid var(--line); }
 .kv:last-child{ border-bottom:0; }
 .kv .k{ color:var(--muted); }
 .kv .v{ font-variant-numeric:tabular-nums; font-weight:600; text-align:right; }
-.big{ font-size:28px; font-weight:700; letter-spacing:-.01em; font-variant-numeric:tabular-nums; color:var(--text); line-height:1.25; }
+.big{ font-family:var(--serif); font-size:32px; font-weight:500; letter-spacing:0; font-variant-numeric:tabular-nums; color:var(--text); line-height:1.25; }
 .sub{ color:var(--muted); font-size:13px; margin-top:2px; }
 .mono{ font-family:var(--mono-ui); }
 .note{ color:var(--warn-ink); font-size:13px; }
@@ -117,40 +121,40 @@ pre.changelog{ white-space:pre-wrap; word-break:break-word; font-family:var(--mo
   color:var(--text); background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:14px; max-height:70vh; overflow:auto; }
 
 /* ── 진행 막대 ── */
-.bar{ height:8px; background:#E3E6EB; border-radius:4px; overflow:hidden; border:0; }
-.bar > span{ display:block; height:100%; width:0%; background:var(--accent); border-radius:4px; transition:width .4s ease; }
-.bar.mem > span{ background:var(--accent); }
+.bar{ height:8px; background:var(--line); border-radius:4px; overflow:hidden; border:0; }
+.bar > span{ display:block; height:100%; width:0%; background:var(--clay); border-radius:4px; transition:width .4s ease; }
+.bar.mem > span{ background:var(--muted); }
 .bar.mem.high > span{ background:var(--warn); }
 .barlabel{ display:flex; justify-content:space-between; margin:0 0 6px; font-size:13px; }
 .barlabel b{ font-variant-numeric:tabular-nums; }
 
 /* ── 표 ── */
 table{ width:100%; border-collapse:collapse; font-size:13.5px; }
-th,td{ text-align:left; padding:10px 10px; border-bottom:1px solid #EEF0F3; }
-th{ color:var(--muted); font-weight:600; font-size:13px; border-bottom-color:var(--line); white-space:nowrap; }
+th,td{ text-align:left; padding:11px 10px; border-bottom:1px solid var(--line); }
+th{ color:var(--muted); font-weight:500; font-size:13px; border-bottom:1px solid var(--line-strong); white-space:nowrap; }
 th.sortable{ cursor:pointer; user-select:none; }
 th.sortable:hover{ color:var(--text); }
-tbody tr:hover{ background:#F8F9FB; }
+tbody tr:hover{ background:#FBFAF6; }
 td.num,th.num{ text-align:right; font-variant-numeric:tabular-nums; }
 td.path{ font-family:var(--mono-ui); color:var(--text); max-width:520px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 a.topdrill,a.topcrumb,a.piecell,a.piecrumb{ color:var(--accent); text-decoration:none; font-weight:500; }
 a.topdrill:hover,a.topcrumb:hover,a.piecell:hover,a.piecrumb:hover{ text-decoration:underline; }
 
 /* ── 버튼·입력 ── */
-button{ min-height:36px; background:var(--panel); color:var(--text); border:1px solid var(--field); border-radius:8px;
-  padding:0 14px; cursor:pointer; font:inherit; font-size:13.5px; font-weight:500; }
-button:hover{ background:#F3F4F6; border-color:#6B7280; }
+button{ min-height:40px; background:var(--panel); color:var(--text); border:1px solid var(--line-strong); border-radius:10px;
+  padding:0 16px; cursor:pointer; font:inherit; font-size:13.5px; font-weight:600; }
+button:hover{ background:var(--panel2); border-color:var(--field); }
 button:disabled{ opacity:.5; cursor:not-allowed; }
 button.primary{ background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600; }
 button.primary:hover{ background:var(--accent-hover); border-color:var(--accent-hover); }
-.stopbtn{ color:var(--danger); border-color:var(--field); }
+.stopbtn{ color:var(--danger); border-color:var(--line-strong); }
 #startBtn.scanning{ background:var(--danger-weak); border-color:var(--danger); color:var(--danger); cursor:default; }
 input[type=text],input[type=number],input[type=password],input[type=search],input:not([type]),select,textarea{
   font:inherit; color:var(--text); }
-.optsel,.setinput,.inp{ background:var(--panel); color:var(--text); border:1px solid var(--field); border-radius:8px;
-  padding:0 10px; min-height:38px; font-size:13.5px; }
-textarea.setinput{ padding:8px 10px; }
-.optsel:focus,.setinput:focus,.inp:focus{ outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(29,78,216,.15); }
+.optsel,.setinput,.inp{ background:var(--panel); color:var(--text); border:1px solid var(--field); border-radius:10px;
+  padding:0 12px; min-height:40px; font-size:13.5px; }
+textarea.setinput{ padding:8px 12px; }
+.optsel:focus,.setinput:focus,.inp:focus{ outline:none; border-color:var(--focus); box-shadow:0 0 0 3px rgba(42,120,214,.15); }
 input[type=checkbox],input[type=radio]{ accent-color:var(--accent); width:16px; height:16px; }
 .setgrid{ display:grid; grid-template-columns:repeat(auto-fit, minmax(200px,1fr)); gap:14px; }
 #settingsCard label{ display:flex; flex-direction:column; gap:6px; font-size:13px; color:var(--muted); }
@@ -161,17 +165,17 @@ input[type=checkbox],input[type=radio]{ accent-color:var(--accent); width:16px; 
 
 /* ── 탭·칩·필·배지 ── */
 .subtabs{ display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px; }
-.stab,.rbtn{ min-height:38px; background:var(--panel); color:var(--muted); border:1px solid var(--line-strong); border-radius:8px;
+.stab,.rbtn{ min-height:40px; background:var(--panel); color:var(--muted); border:1px solid var(--line-strong); border-radius:10px;
   padding:0 14px; font-size:13.5px; font-weight:600; cursor:pointer; }
 .stab:hover,.rbtn:hover{ color:var(--text); }
-.stab.active,.rbtn.active{ background:var(--accent-weak); color:var(--accent-ink); border-color:var(--accent); }
+.stab.active,.rbtn.active{ background:var(--panel2); color:var(--text); border-color:var(--text); }
 .chip{ display:inline-flex; align-items:center; min-height:32px; background:var(--panel); border:1px solid var(--line-strong);
   border-radius:16px; padding:0 12px; cursor:pointer; font-size:13px; user-select:none; color:var(--text); }
-.chip.on{ background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+.chip.on{ background:var(--text); border-color:var(--text); color:var(--bg); font-weight:600; }
 .pill{ font-size:12.5px; color:var(--muted); background:var(--panel2); border:1px solid var(--line); border-radius:999px; padding:2px 10px; }
-.badge{ display:inline-flex; align-items:center; gap:6px; padding:3px 11px; border-radius:999px; font-size:12.5px; font-weight:600;
-  border:1px solid transparent; white-space:nowrap; background:var(--panel2); color:var(--muted); }
-.badge.discovering,.badge.sizing,.b-scan{ background:var(--accent-weak); color:var(--accent-ink); }
+.badge{ display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:6px; font-size:12.5px; font-weight:500;
+  border:1px solid transparent; white-space:nowrap; background:var(--panel2); color:var(--text); }
+.badge.discovering,.badge.sizing,.b-scan{ background:#E4E3EE; color:#3A3863; }
 .badge.done,.b-online{ background:var(--ok-weak); color:var(--ok); }
 .badge.paused{ background:var(--warn-chip); color:var(--warn-ink); }
 .badge.error,.b-offline{ background:var(--danger-weak); color:var(--danger); }
@@ -186,12 +190,12 @@ canvas{ width:100%; height:90px; display:block; }
 
 /* ── 홈 KPI·목록(새 화면 요소) ── */
 .kpis{ display:grid; grid-template-columns:repeat(auto-fit, minmax(210px,1fr)); gap:16px; margin-bottom:16px; }
-.kpi{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; box-shadow:var(--elev); }
-.kpi .kl{ font-size:13px; color:var(--muted); }
-.kpi .kv2{ margin-top:2px; font-size:28px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+.kpi{ background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:20px 24px; box-shadow:var(--elev); }
+.kpi .kl{ font-size:14px; color:var(--muted); }
+.kpi .kv2{ margin-top:4px; font-family:var(--serif); font-size:36px; font-weight:400; font-variant-numeric:tabular-nums; letter-spacing:0; line-height:1.2; }
 .kpi .ks{ font-size:13px; color:var(--muted); }
 .kpi .bar{ margin-top:8px; }
-.attn-item{ display:flex; gap:12px; padding:12px 0; border-bottom:1px solid #EEF0F3; }
+.attn-item{ display:flex; gap:12px; padding:14px 0; border-bottom:1px solid var(--line); }
 .attn-item:last-child{ border-bottom:0; }
 .attn-ico{ flex:none; width:32px; height:32px; border-radius:8px; display:flex; align-items:center; justify-content:center; }
 .attn-ico.warn{ background:var(--warn-chip); color:var(--warn-ink); }
@@ -202,9 +206,28 @@ canvas{ width:100%; height:90px; display:block; }
 .attn-d{ font-size:13px; color:var(--muted); }
 .linkbtn{ background:transparent; border:0; color:var(--accent); font-weight:600; padding:0; min-height:36px; }
 .linkbtn:hover{ background:transparent; color:var(--accent-hover); text-decoration:underline; }
-.runcard{ padding:14px 16px; border:1px solid var(--line); border-radius:10px; display:flex; flex-direction:column; gap:10px; }
-.runcard + .runcard{ margin-top:10px; }
-.runcard.paused{ background:#FFF8EE; }
+.runcard{ padding:18px 20px; border:1px solid var(--line); border-radius:12px; display:flex; flex-direction:column; gap:12px; }
+.runcard + .runcard{ margin-top:12px; }
+.runcard.paused{ background:#FBF6EC; }
+.runcard .runpct{ font-family:var(--serif); font-size:28px; font-weight:500; line-height:1.3; }
+.runcard .rundl{ margin:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(150px,1fr)); gap:10px 24px; }
+.runcard .rundl dt{ font-size:13px; color:var(--muted); }
+.runcard .rundl dd{ margin:0; font-weight:600; font-variant-numeric:tabular-nums; }
+.slowbox{ display:flex; gap:12px; align-items:flex-start; padding:14px 16px; background:var(--panel2); border-radius:12px; }
+.slowbox svg{ flex:none; margin-top:2px; color:var(--warn); }
+.slowbox b{ display:block; }
+.bar.thin{ height:6px; }
+.bar.thin > span{ background:var(--muted); }
+.slowlist{ margin:0; padding:0; list-style:none; display:flex; flex-direction:column; }
+.slowlist li{ display:flex; flex-direction:column; gap:6px; padding:12px 0; border-bottom:1px solid var(--line); }
+.slowlist li:last-child{ border-bottom:0; }
+.slowlist .slowrow{ display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; justify-content:space-between; }
+.slowlist .linkbtn{ min-height:44px; }
+.attnlist{ margin:0; padding:0; list-style:none; display:flex; flex-direction:column; }
+.attnlist li{ display:flex; flex-direction:column; gap:4px; padding:12px 0; border-bottom:1px solid var(--line); }
+.attnlist li:first-child{ padding-top:0; }
+.attnlist li:last-child{ border-bottom:0; padding-bottom:0; }
+.attnlist .linkbtn, .attnlist .link{ min-height:44px; display:inline-flex; align-items:center; }
 .steps{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
 .steps .on{ padding:2px 10px; border-radius:12px; background:var(--accent-weak); color:var(--accent-ink); font-weight:600; }
 .steps .done{ color:var(--ok); font-weight:500; }
@@ -215,13 +238,13 @@ canvas{ width:100%; height:90px; display:block; }
 .about-hero-row{ display:flex; align-items:center; gap:18px; }
 .about-icon{ width:62px; height:62px; flex:0 0 62px; border-radius:14px; font-size:30px; display:flex; align-items:center;
   justify-content:center; background:var(--accent); color:#fff; }
-.about-title{ font-size:28px; font-weight:800; letter-spacing:-.01em; line-height:1.15; color:var(--text); }
+.about-title{ font-family:var(--serif); font-size:30px; font-weight:500; letter-spacing:0; line-height:1.2; color:var(--text); }
 .about-tagline{ color:var(--muted); font-size:14px; margin-top:4px; }
 .about-slogan{ margin:18px 0 15px; font-size:15px; color:var(--text); }
 .about-slogan i{ color:var(--accent); font-style:italic; }
 .about-badges{ display:flex; gap:10px; flex-wrap:wrap; }
 .about-badge{ padding:5px 14px; border-radius:10px; font-size:13px; font-weight:700; border:1px solid var(--line); background:var(--panel2); color:var(--text); }
-.about-badge.ver{ color:var(--accent-ink); background:var(--accent-weak); border-color:#C7D5FB; }
+.about-badge.ver{ color:var(--accent-ink); background:var(--accent-weak); border-color:#E9C9BB; }
 .about-2col{ display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px; }
 .about-label{ color:var(--muted); font-size:13px; font-weight:700; margin-bottom:12px; }
 .about-author-row{ display:flex; align-items:center; gap:14px; }
@@ -251,12 +274,22 @@ canvas{ width:100%; height:90px; display:block; }
   .about-2col,.about-grid{ grid-template-columns:1fr; }
 }
 ::-webkit-scrollbar{ width:10px; height:10px; }
-::-webkit-scrollbar-thumb{ background:#C9CED6; border-radius:6px; border:2px solid var(--bg); }
-.sec-title{ font-size:16px; font-weight:600; margin:22px 0 10px; color:var(--text); }
+::-webkit-scrollbar-thumb{ background:var(--line-strong); border-radius:6px; border:2px solid var(--bg); }
+.sec-title{ font-family:var(--serif); font-size:19px; font-weight:500; margin:24px 0 12px; color:var(--text); }
 .sec-title .sub{ font-weight:400; }
 @media (max-width:900px){ #backendPill,#psutilPill{ display:none !important; } }
 
 /* ── 포탈 전용(body.portal) — 엣지와 이름이 같은 클래스의 다른 쓰임은 여기서만 ── */
+/* 포탈은 어두운 먹색 사이드바(엣지와 한눈에 구분) */
+body.portal{ --side:#141413; --side-text:#DEDCD1; --side-hover:#262624; --side-active:#FAF9F5; --side-active-text:#141413; }
+body.portal #sidebar{ border-right:0; }
+body.portal #sidebar .brand-mark{ background:var(--bg); color:var(--text); }
+body.portal #sidebar .brand-name{ color:#FAF9F5; }
+body.portal #sidebar .brand-sub, body.portal #sidebar .side-ver{ color:#C2C0B6; }
+body.portal #sidebar .side-ver #dashVer{ color:#FAF9F5; }
+body.portal #sidebar .sidebtn:hover{ color:#FAF9F5; }
+.portal .grid.cols-4 > .card h2{ font-family:var(--sans); font-size:14px; font-weight:400; color:var(--muted); margin:0 0 4px; }
+.portal .grid.cols-4 > .card .big{ font-size:36px; font-weight:400; }
 .portal .grid{ gap:16px; } .portal .cols-4{ grid-template-columns:repeat(4, minmax(0,1fr)); }
 @media (max-width:980px){ .portal .cols-4{ grid-template-columns:1fr 1fr; } }
 .portal .view{ display:none; } .portal .view.active{ display:block; }
@@ -271,9 +304,9 @@ canvas{ width:100%; height:90px; display:block; }
 .portal .regcard:hover{ border-color:var(--line-strong); }
 .portal .regcard.active{ border-color:var(--accent); background:var(--accent-weak); }
 .portal .regcard .big{ font-size:22px !important; }
-.portal .capbar{ position:relative; height:16px; background:#E3E6EB; border:0; border-radius:8px; overflow:hidden; min-width:84px; }
+.portal .capbar{ position:relative; height:16px; background:var(--line); border:0; border-radius:8px; overflow:hidden; min-width:84px; }
 .portal .capbar > i{ position:absolute; top:0; bottom:0; left:0; border-radius:8px; transition:width .4s ease; }
-.portal .capbar > b{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:#111827; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
+.portal .capbar > b{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:#141413; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
 .portal .pill{ display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; border:1px solid var(--line); white-space:nowrap; }
 .portal .fresh-ok{ color:var(--ok); } .portal .fresh-warn{ color:var(--warn-ink); } .portal .fresh-old{ color:var(--danger); }
 .portal #clock{ color:var(--muted); }
@@ -292,14 +325,14 @@ canvas{ width:100%; height:90px; display:block; }
 /* 접는 단계(<summary>)는 펼침 표시 때문에 flex 가 아니라 gap 이 없다 — 번호 배지가 제목 글자에 붙었다(31회차 점검) */
 summary.step-title .stepno{ margin:0 8px 0 4px; vertical-align:middle; }
 details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px; display:list-item; }
-.stepno{ display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:11px; background:var(--text); color:#fff; font-size:12px; flex:none; }
+.stepno{ display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:11px; background:var(--text); color:var(--bg); font-size:12px; flex:none; }
 .methods{ display:grid; grid-template-columns:repeat(auto-fit, minmax(240px,1fr)); gap:10px; }
 .method{ display:flex; align-items:flex-start; gap:12px; text-align:left; min-height:72px; padding:12px 14px; border-radius:10px;
   border:1px solid var(--line-strong); background:var(--panel); color:var(--text); font-weight:400; }
 .method:hover{ background:var(--panel2); border-color:var(--field); }
-.method.on{ border:2px solid var(--accent); background:var(--accent-weak); padding:11px 13px; }
+.method.on{ border:2px solid var(--text); background:var(--panel2); padding:11px 13px; }
 .method .mdot{ flex:none; width:18px; height:18px; margin-top:2px; border-radius:9px; border:2px solid var(--field); background:#fff; box-sizing:border-box; }
-.method.on .mdot{ border:6px solid var(--accent); }
+.method.on .mdot{ border:6px solid var(--clay); }
 .method b{ font-weight:600; }
 .method .mtag{ color:var(--accent-ink); font-weight:600; margin-left:4px; }
 .method .mdesc{ display:block; margin-top:2px; font-size:13px; color:var(--muted); }
@@ -318,9 +351,9 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
 .portal .nitem .nst{ flex:none; min-width:52px; text-align:right; font-size:13px; font-weight:600; }
 .portal .nd-sec{ padding-top:18px; margin-top:18px; border-top:1px solid var(--line); }
 .portal .nd-sec h3{ margin:0 0 10px; font-size:15px; font-weight:600; }
-.portal .nd-alert{ display:flex; gap:12px; margin-top:16px; padding:12px 14px; border-radius:10px; background:var(--danger-weak); color:#7A1A12; }
+.portal .nd-alert{ display:flex; gap:12px; margin-top:16px; padding:12px 14px; border-radius:10px; background:var(--danger-weak); color:#7A231E; }
 .portal .add-main{ display:flex; flex-direction:column; gap:8px; padding:16px; border:2px solid var(--accent); border-radius:10px; background:var(--accent-weak); }
-.portal .cmdline{ flex:1 1 320px; min-width:0; box-sizing:border-box; padding:12px 14px; border-radius:8px; background:var(--side); color:#E2E8F0;
+.portal .cmdline{ flex:1 1 320px; min-width:0; box-sizing:border-box; padding:12px 14px; border-radius:8px; background:#141413; color:#F0EEE6;
   font-family:var(--mono-ui); font-size:13px; overflow-wrap:anywhere; }
 .portal .add-grid{ display:grid; grid-template-columns:repeat(auto-fit, minmax(200px,1fr)); gap:12px; margin-top:12px; }
 .portal .add-opt{ display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:14px; border:1px solid var(--line-strong); border-radius:10px; }
@@ -391,6 +424,12 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <div class="card"><h2>진행 중 스캔</h2><div class="big" id="kActive">—</div><div class="sub" id="kActiveSub">전 노드 합계</div></div>
   </div>
 
+  <!-- 확인이 필요한 엣지 — 응답 없음·느려진 스캔·이전 버전(데이터로 확인되는 것만, 1.99.52) -->
+  <section class="card" id="attnCard" aria-labelledby="attnTitle" style="margin-bottom:14px; display:none;">
+    <h2 id="attnTitle">확인이 필요한 엣지 <span id="attnCount"></span></h2>
+    <ul id="attnList" class="attnlist"></ul>
+  </section>
+
   <!-- 전체 엣지의 진행 중 스캔 + 예상 종료 시각 -->
   <div class="card" id="runAllCard" style="margin-bottom:14px;">
     <div style="display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px;">
@@ -426,7 +465,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <h2>데이터센터별 사용량 — 행 클릭=스토리지 펼침 · 지역 카드=필터 · 머리글=정렬
       <span style="float:right; font-weight:400;"><button id="pingBtn" style="padding:3px 9px;">📡 Ping 체크</button> <span class="sub" id="updAt"></span></span></h2>
     <div class="sub" id="pingNote" style="margin:-4px 0 8px;"></div>
-    <div id="scanAllBar" style="display:flex; gap:10px 14px; align-items:center; flex-wrap:wrap; margin:0 0 10px; padding:8px 10px; background:#E7EBF2; border:1px solid #E2E6EE; border-radius:8px;">
+    <div id="scanAllBar" style="display:flex; gap:10px 14px; align-items:center; flex-wrap:wrap; margin:0 0 10px; padding:8px 10px; background:#F0EEE6; border:1px solid #E8E6DC; border-radius:8px;">
       <button id="scanAllBtn" class="primary" style="padding:6px 12px;">▶ 전체 노드 스캔 시작</button>
       <button id="stopAllBtn" style="padding:6px 12px; background:#F2E7E7; border:1px solid #EFDCDC; color:#B42318;"
               title="전체 노드의 진행 중 스캔을 모두 중단합니다(멈춘 스캔은 엣지에서 이어서 재개할 수 있습니다)">⏹ 전체 중단</button>
@@ -489,10 +528,10 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       </div>
       <button id="phRefresh">🔄 새로고침</button>
       <span class="sub" style="margin-left:auto;">
-        <span class="dot" style="background:#0070E3"></span> 정상
+        <span class="dot" style="background:#AE5335"></span> 정상
         <span class="dot" style="background:var(--warn);margin-left:12px;"></span> +20% 이상
         <span class="dot" style="background:var(--danger);margin-left:12px;"></span> +50% 이상
-        <span style="display:inline-block;width:18px;border-top:1px dashed #5B7796;vertical-align:middle;margin-left:12px;"></span> 중앙값
+        <span style="display:inline-block;width:18px;border-top:1px dashed #5E5D59;vertical-align:middle;margin-left:12px;"></span> 중앙값
       </span>
     </div>
     <div id="phGroups"><div class="sub" style="padding:14px 2px;">불러오는 중…</div></div>
@@ -567,7 +606,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <button id="pvCopy">📋 복사</button><span class="sub" id="pvCopyMsg"></span>
       </div>
     </div>
-    <div style="margin-top:14px; border-top:1px solid #DEE3EE; padding-top:12px;">
+    <div style="margin-top:14px; border-top:1px solid #E8E6DC; padding-top:12px;">
       <div class="sub" style="margin-bottom:6px;"><b>② SSH로 원격 자동 설치 + 등록</b> — 위 <b>IP</b>에 SSH로 접속해 엣지를 <b>설치·기동·포탈 등록까지 한 번에</b>. (계정/비번만 더 입력하면 끝)</div>
       <div class="note" style="margin:6px 0; border-color:#EDDCDC; color:#811818;">
         ⚠ 포탈이 SSH로 접속해 실행합니다. <b>비밀번호는 저장하지 않고 1회만</b> 씁니다(포탈 호스트에 <span class="mono">sshpass</span> 필요, 비번 인증 시). 신뢰망·키 인증 권장.
@@ -615,7 +654,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       <span id="nuMsg" class="sub"></span>
     </div>
     <div id="nuLog" class="sub mono" style="display:none; max-height:160px; overflow:auto;
-      background:#F7F8FA; border:1px solid var(--line); border-radius:8px; padding:8px; white-space:pre-wrap; margin-top:8px;"></div>
+      background:#F5F4ED; border:1px solid var(--line); border-radius:8px; padding:8px; white-space:pre-wrap; margin-top:8px;"></div>
   </div>
   <div class="card" style="margin-bottom:14px;">
     <h2>🔄 원격 버전 업그레이드 — 엣지를 HQ 최신 코드로</h2>
@@ -729,8 +768,8 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
 
   <!-- 업그레이드 기록 세부 모달 -->
   <div id="histModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.62); z-index:2000; align-items:center; justify-content:center;">
-    <div style="background:#E6E9F3; border:1px solid #DEE3EE; border-radius:12px; width:min(820px,95vw); max-height:90vh; display:flex; flex-direction:column; box-shadow:0 14px 44px rgba(0,0,0,.55);">
-      <div style="padding:13px 18px; border-bottom:1px solid #DEE3EE; display:flex; align-items:center; gap:10px;">
+    <div style="background:#E8E6DC; border:1px solid #E8E6DC; border-radius:12px; width:min(820px,95vw); max-height:90vh; display:flex; flex-direction:column; box-shadow:0 14px 44px rgba(0,0,0,.55);">
+      <div style="padding:13px 18px; border-bottom:1px solid #E8E6DC; display:flex; align-items:center; gap:10px;">
         <span style="font-size:18px;">📜</span><b style="font-size:15px;" id="histModalTitle">업그레이드 세부</b>
         <button id="histModalClose" style="margin-left:auto;">닫기</button>
       </div>
@@ -740,13 +779,13 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
 
   <!-- 업그레이드 진행 모달(단계별 라이브 로그) -->
   <div id="upgModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.62); z-index:2000; align-items:center; justify-content:center;">
-    <div style="background:#E6E9F3; border:1px solid #DEE3EE; border-radius:12px; width:min(760px,94vw); max-height:88vh; display:flex; flex-direction:column; box-shadow:0 14px 44px rgba(0,0,0,.55);">
-      <div style="padding:13px 18px; border-bottom:1px solid #DEE3EE; display:flex; align-items:center; gap:10px;">
+    <div style="background:#E8E6DC; border:1px solid #E8E6DC; border-radius:12px; width:min(760px,94vw); max-height:88vh; display:flex; flex-direction:column; box-shadow:0 14px 44px rgba(0,0,0,.55);">
+      <div style="padding:13px 18px; border-bottom:1px solid #E8E6DC; display:flex; align-items:center; gap:10px;">
         <span style="font-size:18px;">⬆️</span><b style="font-size:15px;">업그레이드 진행</b>
         <span id="upgModalStat" class="sub" style="margin-left:auto;"></span>
       </div>
       <pre id="upgModalLog" class="mono" style="margin:0; padding:14px 18px; overflow:auto; flex:1; min-height:240px; white-space:pre-wrap; word-break:break-all; font-size:12.5px; line-height:1.75;"></pre>
-      <div style="padding:10px 18px; border-top:1px solid #DEE3EE; display:flex; align-items:center; gap:10px;">
+      <div style="padding:10px 18px; border-top:1px solid #E8E6DC; display:flex; align-items:center; gap:10px;">
         <span class="sub">닫아도 업그레이드는 백그라운드로 계속됩니다.</span>
         <button id="upgModalClose" style="margin-left:auto;">닫기</button>
       </div>
@@ -755,18 +794,18 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
 
   <!-- 전 노드 업그레이드 — 노드별 라이브 상세 진행 팝업 -->
   <div id="pushModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.62); z-index:2000; align-items:center; justify-content:center;">
-    <div style="background:#E6E9F3; border:1px solid #DEE3EE; border-radius:12px; width:min(900px,96vw); max-height:90vh; display:flex; flex-direction:column; box-shadow:0 14px 44px rgba(0,0,0,.55);">
-      <div style="padding:13px 18px; border-bottom:1px solid #DEE3EE; display:flex; align-items:center; gap:10px;">
+    <div style="background:#E8E6DC; border:1px solid #E8E6DC; border-radius:12px; width:min(900px,96vw); max-height:90vh; display:flex; flex-direction:column; box-shadow:0 14px 44px rgba(0,0,0,.55);">
+      <div style="padding:13px 18px; border-bottom:1px solid #E8E6DC; display:flex; align-items:center; gap:10px;">
         <span style="font-size:18px;">⬆️</span><b style="font-size:15px;">전 노드 업그레이드 진행</b>
         <span id="pushModalStat" class="sub" style="margin-left:auto;"></span>
       </div>
-      <div style="padding:12px 18px; border-bottom:1px solid #DEE3EE;">
+      <div style="padding:12px 18px; border-bottom:1px solid #E8E6DC;">
         <div id="pushModalHead" class="sub" style="margin-bottom:7px;">시작하는 중…</div>
         <div class="capbar" style="height:18px; border-radius:9px;"><i id="pushBar" style="width:0"></i><b id="pushBarTxt">—</b></div>
       </div>
       <div style="overflow:auto; flex:1; min-height:260px;">
         <table style="width:100%; font-size:12.5px; border-collapse:collapse;">
-          <thead><tr style="position:sticky; top:0; background:#E6E9F3; z-index:1;">
+          <thead><tr style="position:sticky; top:0; background:#E8E6DC; z-index:1;">
             <th style="text-align:left; padding:7px 18px;">노드</th>
             <th style="text-align:left; padding:7px 8px;">지역</th>
             <th style="text-align:left; padding:7px 8px;">현재</th>
@@ -776,7 +815,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
           <tbody id="pushTbody"></tbody>
         </table>
       </div>
-      <div style="padding:10px 18px; border-top:1px solid #DEE3EE; display:flex; align-items:center; gap:10px;">
+      <div style="padding:10px 18px; border-top:1px solid #E8E6DC; display:flex; align-items:center; gap:10px;">
         <span class="sub">닫아도 전파는 백그라운드로 계속됩니다.</span>
         <button id="pushModalClose" style="margin-left:auto;">닫기</button>
       </div>
@@ -951,7 +990,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <div style="margin-top:8px;">
       <button id="pAuditBtn" style="padding:4px 10px;">🧾 감사 로그 보기</button>
       <span class="sub" id="pAuditMsg"></span>
-      <div id="pAuditBox" style="display:none; margin-top:6px; max-height:260px; overflow:auto; border:1px solid #DEE3EE; border-radius:8px;"></div>
+      <div id="pAuditBox" style="display:none; margin-top:6px; max-height:260px; overflow:auto; border:1px solid #E8E6DC; border-radius:8px;"></div>
     </div>
   </div>
   <div class="card" id="cardSessPrefs" style="margin-bottom:14px;">
@@ -1103,7 +1142,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   </div>
 
   <div style="margin-top:18px; padding-top:14px; border-top:1px solid var(--line); text-align:center; font-size:11.5px; color:var(--muted); letter-spacing:.4px;">
-    ✦ Crafted with care by <b style="color:#1E3A8A; font-weight:800; letter-spacing:.6px; text-shadow:0 0 10px rgba(124,196,255,.45);">JunHo&nbsp;Park</b> ✦ <span style="opacity:.6;">© 2026</span>
+    ✦ Crafted with care by <b style="color:#8E4229; font-weight:800; letter-spacing:.6px; text-shadow:0 0 10px rgba(124,196,255,.45);">JunHo&nbsp;Park</b> ✦ <span style="opacity:.6;">© 2026</span>
   </div>
 </div>
 
@@ -1190,14 +1229,14 @@ async function editPortalTitle(){
   const ov=document.createElement("div");
   ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:center;justify-content:center;";
   const box=document.createElement("div");
-  box.style.cssText="background:#EEF3FF;border:1px solid #DEE3EE;border-radius:10px;padding:18px;min-width:360px;box-shadow:0 12px 40px rgba(0,0,0,.55);";
+  box.style.cssText="background:#F6E7E0;border:1px solid #E8E6DC;border-radius:10px;padding:18px;min-width:360px;box-shadow:0 12px 40px rgba(0,0,0,.55);";
   const ttl=document.createElement("div"); ttl.textContent="🏷 관제센터 이름 변경";
-  ttl.style.cssText="font-size:14px;font-weight:700;color:#111827;margin-bottom:4px;";
+  ttl.style.cssText="font-size:14px;font-weight:700;color:#141413;margin-bottom:4px;";
   const hint=document.createElement("div"); hint.textContent="비우면 기본값을 씁니다.";
-  hint.style.cssText="font-size:12px;color:#5C7793;margin-bottom:10px;";
+  hint.style.cssText="font-size:12px;color:#5E5D59;margin-bottom:10px;";
   const i1=document.createElement("input"); i1.type="text"; i1.value=curT; i1.placeholder="제목 (예: 다빈치 글로벌 아이실론 관제센터)";
   const i2=document.createElement("input"); i2.type="text"; i2.value=curS; i2.placeholder="부제 (예: 한국 HQ) — 선택";
-  [i1,i2].forEach(i=>i.style.cssText="width:100%;box-sizing:border-box;padding:8px 10px;margin-bottom:8px;border-radius:7px;border:1px solid #DEE3EE;background:#E8EEF5;color:#111827;font:inherit;");
+  [i1,i2].forEach(i=>i.style.cssText="width:100%;box-sizing:border-box;padding:8px 10px;margin-bottom:8px;border-radius:7px;border:1px solid #E8E6DC;background:#F0EEE6;color:#141413;font:inherit;");
   const btns=document.createElement("div"); btns.style.cssText="margin-top:6px;display:flex;gap:8px;justify-content:flex-end;";
   const cancel=document.createElement("button"); cancel.textContent="취소"; cancel.type="button";
   const ok=document.createElement("button"); ok.textContent="저장"; ok.type="button"; ok.className="primary";
@@ -1289,14 +1328,14 @@ function showUpdatePopup(ver, notes){
   const ov=document.createElement("div");
   ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;";
   const box=document.createElement("div");
-  box.style.cssText="background:#EEF3FF;border:1px solid #DEE3EE;border-radius:12px;max-width:640px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 16px 50px rgba(0,0,0,.6);";
+  box.style.cssText="background:#F6E7E0;border:1px solid #E8E6DC;border-radius:12px;max-width:640px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 16px 50px rgba(0,0,0,.6);";
   const hd=document.createElement("div");
-  hd.style.cssText="padding:16px 20px;border-bottom:1px solid #DEE3EE;display:flex;align-items:center;gap:10px;";
-  hd.innerHTML='<span style="font-size:22px;">🎉</span><b style="font-size:16px;color:#111827;">업데이트됨 — v'+ver+'</b><div style="flex:1"></div>';
+  hd.style.cssText="padding:16px 20px;border-bottom:1px solid #E8E6DC;display:flex;align-items:center;gap:10px;";
+  hd.innerHTML='<span style="font-size:22px;">🎉</span><b style="font-size:16px;color:#141413;">업데이트됨 — v'+ver+'</b><div style="flex:1"></div>';
   const close=document.createElement("button"); close.textContent="닫기"; close.style.cssText="padding:4px 14px;";
   hd.appendChild(close);
   const body=document.createElement("div");
-  body.style.cssText="padding:14px 20px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.6;color:#244E75;font-family:ui-monospace,Menlo,monospace;";
+  body.style.cssText="padding:14px 20px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.6;color:#3D3D3A;font-family:ui-monospace,Menlo,monospace;";
   body.textContent=notes||("v"+ver+" 로 업데이트되었습니다.");
   box.appendChild(hd); box.appendChild(body); ov.appendChild(box); document.body.appendChild(ov);
   function done(){ try{document.body.removeChild(ov);}catch(e){} }
@@ -1316,11 +1355,11 @@ function passwordPrompt(msg){
     const ov=document.createElement("div");
     ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:center;justify-content:center;";
     const box=document.createElement("div");
-    box.style.cssText="background:#EEF3FF;border:1px solid #DEE3EE;border-radius:10px;padding:18px;min-width:300px;box-shadow:0 12px 40px rgba(0,0,0,.55);";
+    box.style.cssText="background:#F6E7E0;border:1px solid #E8E6DC;border-radius:10px;padding:18px;min-width:300px;box-shadow:0 12px 40px rgba(0,0,0,.55);";
     const lbl=document.createElement("div"); lbl.textContent=msg||"비밀번호를 입력하세요:";
-    lbl.style.cssText="margin-bottom:10px;font-size:14px;color:#111827;";
+    lbl.style.cssText="margin-bottom:10px;font-size:14px;color:#141413;";
     const inp=document.createElement("input"); inp.type="password"; inp.autocomplete="current-password";
-    inp.style.cssText="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:7px;border:1px solid #DEE3EE;background:#E8EEF5;color:#111827;font:inherit;";
+    inp.style.cssText="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:7px;border:1px solid #E8E6DC;background:#F0EEE6;color:#141413;font:inherit;";
     const btns=document.createElement("div"); btns.style.cssText="margin-top:12px;display:flex;gap:8px;justify-content:flex-end;";
     const cancel=document.createElement("button"); cancel.textContent="취소"; cancel.type="button";
     const ok=document.createElement("button"); ok.textContent="로그인"; ok.type="button"; ok.className="primary";
@@ -1339,11 +1378,11 @@ function showTempPasswordNotice(){
   if($("pOpTempNotice")) return;
   const ov=document.createElement("div"); ov.id="pOpTempNotice";
   ov.style.cssText="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99998;display:flex;align-items:center;justify-content:center;";
-  ov.innerHTML='<div style="background:#EEF3FF;border:1px solid #966608;border-radius:10px;padding:18px 20px;max-width:560px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#111827;">'
+  ov.innerHTML='<div style="background:#F6E7E0;border:1px solid #966608;border-radius:10px;padding:18px 20px;max-width:560px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#141413;">'
     +'<div style="font-weight:700;font-size:15px;margin-bottom:8px;">🔑 임시 관리자 비밀번호가 만들어졌습니다</div>'
     +'<div style="font-size:13.5px;line-height:1.6;">노드 설정과 되돌릴 수 없는 작업(노드 등록·삭제·업그레이드 설치 등)에는 비밀번호가 필요합니다.<br>'
     +'포탈 서버의 아래 파일에서 임시 비밀번호를 확인하세요:<br>'
-    +'<code style="display:inline-block;margin:6px 0;padding:4px 8px;background:#E8EEF5;border-radius:6px;word-break:break-all;">'+escAttr(_opInfoPath||"실행 폴더/portal_info.MD")+'</code><br>'
+    +'<code style="display:inline-block;margin:6px 0;padding:4px 8px;background:#F0EEE6;border-radius:6px;word-break:break-all;">'+escAttr(_opInfoPath||"실행 폴더/portal_info.MD")+'</code><br>'
     +'로그인 후 <b>설정 → 보안·감사 → 접속 보안</b>에서 새 비밀번호로 바꾸면 이 안내가 사라집니다.<br>'
     +'<span class="sub">잊었을 때(포탈 서버에서): <code>python3 -m isilon_usage reset-password --portal --data-dir &lt;포탈 데이터 폴더&gt;</code></span></div>'
     +'<div style="margin-top:12px;text-align:right;"><button type="button" id="pOpTempNoticeOk">확인</button></div></div>';
@@ -1469,14 +1508,14 @@ function fmtClock(ts){ if(!ts) return "—"; const d=new Date(ts*1000);
   return d.toLocaleString(_LOC,{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}); }
 function freshClass(ts){ if(!ts) return ""; const s=_nowSec()-ts;
   return s<120?"fresh-ok":(s<900?"fresh-warn":"fresh-old"); }
-function capColor(p){ return p>=85?"#B42318":(p>=70?"#B45309":"#1D4ED8"); }  // 보통 파랑 · 70%+ 주황(주의) · 85%+ 빨강 — 엣지 홈과 같은 기준
+function capColor(p){ return p>=85?"#B42318":(p>=70?"#B45309":"#AE5335"); }  // 보통 파랑 · 70%+ 주황(주의) · 85%+ 빨강 — 엣지 홈과 같은 기준
 // 원형 게이지(SVG, 외부 라이브러리 0) — 전체 사용률 표시용
 function donutGauge(pct, color, size){
   size = size || 104; pct = Math.max(0, Math.min(100, pct||0));
   const sw = 12, r = (size - sw) / 2, cx = size / 2, cy = size / 2, C = 2 * Math.PI * r;
   const off = (C * (1 - pct / 100)).toFixed(1);
   return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="display:block">
-    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(15,23,42,.08)" stroke-width="${sw}"/>
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(20,20,19,.08)" stroke-width="${sw}"/>
     <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round"
       stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${off}" transform="rotate(-90 ${cx} ${cy})"
       style="transition:stroke-dashoffset .6s ease"/>
@@ -1485,9 +1524,9 @@ function donutGauge(pct, color, size){
 }
 // 지역 스택 바/범례 색(카테고리) — 브랜드 계열 위주로 구분되게
 // 검증된 카테고리 팔레트(dataviz — CVD·대비 통과). 지역 구분용, 순서 고정.
-// 지역 카테고리 팔레트 — dataviz 검증 통과 순서(인접쌍 CVD ΔE≥8·정상시각 ΔE≥19, 표면 #F4F5F7).
+// 지역 카테고리 팔레트 — dataviz 검증 통과 순서(인접쌍 CVD ΔE≥8·정상시각 ΔE≥19, 표면 #FAF9F5).
 // 순서가 CVD 안전장치다 — 임의로 재배열하지 말 것(재배열 시 검증기 재실행).
-const REGION_PAL = ["#1D4ED8","#BF4E21","#15803D","#A06A00","#CF386F","#D2F9D2","#7162E3"];
+const REGION_PAL = ["#AE5335","#BF4E21","#15803D","#A06A00","#CF386F","#D2F9D2","#7162E3"];
 // 진행 중 스캔의 '집계(sizing)' 단계 진행률(%). 없으면(탐색 단계 등) null.
 function nodeScanPct(n){
   for(const r of ((n && n.roots) || [])){
@@ -1632,7 +1671,7 @@ function renderNetmon(nodes){
     const loss=h.length?Math.round(h.filter(x=>!x.up).length/h.length*100):0;
     const stat=n.disabled?'<span class="badge">⏸ 비활성</span>'
       :(n.online?'<span class="badge b-online">🟢 UP</span>':'<span class="badge b-offline">🔴 DOWN</span>');
-    const col=n.latency_ms==null?'#567696':(n.latency_ms<150?'#166534':(n.latency_ms<600?'#8A3B00':'#8A0F0F'));
+    const col=n.latency_ms==null?'#5E5D59':(n.latency_ms<150?'#166534':(n.latency_ms<600?'#8A3B00':'#8A0F0F'));
     const lat=n.latency_ms!=null?('<b style="color:'+col+'">'+n.latency_ms+' ms</b>'):'<span class="sub">—</span>';
     return '<tr><td>'+stat+'</td><td><b>'+_he(n.id)+'</b></td><td>'+_he(n.region||'—')+'</td><td class="mono sub">'+_he(_nmHost(n.url))+'</td>'
       +'<td class="num">'+lat+'</td><td class="num sub">'+mn+'/'+mx+'</td><td class="num sub">'+(n.disabled?'—':loss+'%')+'</td>'
@@ -1709,14 +1748,14 @@ function _drawSpark(cv, series, med, t0, range){
   if(!(ymax>0)) ymax=1;
   const xOf=t=>padL+Math.max(0,Math.min(1,(t-t0)/range))*plotW;
   const yOf=v=>padT+(1-Math.min(v,ymax)/ymax)*plotH;
-  ctx.strokeStyle="rgba(15,23,42,0.06)"; ctx.lineWidth=1;
+  ctx.strokeStyle="rgba(20,20,19,0.06)"; ctx.lineWidth=1;
   ctx.beginPath(); ctx.moveTo(padL,padT+plotH*0.5); ctx.lineTo(W-padR,padT+plotH*0.5); ctx.stroke();
-  if(med!=null){ const ym=yOf(med); ctx.save(); ctx.setLineDash([4,3]); ctx.strokeStyle="#5B7796"; ctx.lineWidth=1;
+  if(med!=null){ const ym=yOf(med); ctx.save(); ctx.setLineDash([4,3]); ctx.strokeStyle="#5E5D59"; ctx.lineWidth=1;
     ctx.beginPath(); ctx.moveTo(padL,ym); ctx.lineTo(W-padR,ym); ctx.stroke(); ctx.restore(); }
   if(vis.length>1){ ctx.strokeStyle="rgba(120,160,200,0.22)"; ctx.lineWidth=1; ctx.beginPath();
     vis.forEach((p,i)=>{ const x=xOf(p.t), y=yOf(p.ms); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.stroke(); }
   const rad=(H>200?3.2:2.2);
-  vis.forEach(p=>{ const x=xOf(p.t), y=yOf(p.ms); let c="#0070E3";
+  vis.forEach(p=>{ const x=xOf(p.t), y=yOf(p.ms); let c="#AE5335";
     if(med){ const d=p.ms/med; if(d>=1.5) c="#B42318"; else if(d>=1.2) c="#B45309"; }
     ctx.fillStyle=c; ctx.beginPath(); ctx.arc(x,y,rad,0,6.2832); ctx.fill(); });
   ctx.fillStyle="#66758D"; ctx.font="10px ui-monospace,Menlo,monospace"; ctx.textAlign="left";
@@ -1934,6 +1973,34 @@ function _verCmp(a,b){   // "1.99.10" 형식 버전 비교: 음수=a<b
   }
   return 0;
 }
+// 엣지 대시보드 새 창 주소 — 포탈의 노드명(예: WA)을 넘겨 새 창 제목이 호스트네임 대신 노드명으로 뜨게. http/https 만(javascript: 등 차단)
+function _edgeHref(n){
+  const u = /^https?:\/\//i.test((n&&n.url)||"") ? n.url : "";
+  return u ? (u + (u.includes("?")?"&":"?") + "node=" + encodeURIComponent(n.id)) : "#";
+}
+// 확인이 필요한 엣지 — 응답 없음 · 스캔 느려짐(엣지가 보낸 slow) · 이전 버전. 추측하지 않고 overview 값에서만 만든다.
+function renderAttn(j){
+  const card=$("attnCard"); if(!card) return;
+  const nodes=(j.nodes||[]).filter(n=>!n.duplicate_of), items=[];
+  nodes.filter(n=>n.enabled!==false && !n.online).forEach(n=>items.push(
+    `<li><b>${_he(n.id)} — 응답하지 않습니다</b>
+      <span class="sub">${n.last_ok?("마지막 응답 "+ago(n.last_ok)):"아직 응답한 적이 없습니다"}${n.last_error?(" · "+_he(String(n.last_error).slice(0,160))):""}</span>
+      <span><button type="button" class="linkbtn" data-attnnode="${escAttr(n.id)}">노드·설정에서 보기</button></span></li>`));
+  (j.running||[]).filter(r=>r.slow).forEach(r=>{
+    const n=nodes.find(x=>x.id===r.node), pct=(r.slow_ratio!=null)?r.slow_ratio*100:null;
+    items.push(`<li><b>${_he(r.node)} — 스캔이 느려졌습니다</b>
+      <span class="sub">최근 1시간 속도가 평균의 ${pct==null?"일부":(pct<1?"1% 미만":pct.toFixed(0)+"%")}입니다 · <span class="mono">${_he(r.root_path||"")}</span>${r.current_dir?(' · 지금 <span class="mono">'+_he(r.current_dir)+'</span>'):""}</span>
+      ${n?`<span><a class="link" href="${escAttr(_edgeHref(n))}" target="_blank" rel="noopener">엣지 화면 열기 ↗</a></span>`:""}</li>`);
+  });
+  const old=nodes.filter(n=>j.version && n.version && _verCmp(n.version, j.version)<0);
+  if(old.length) items.push(`<li><b>${old.length}대가 이전 버전입니다</b>
+      <span class="sub">포탈 v${_he(j.version)} · ${old.map(n=>_he(n.id)+" v"+_he(n.version)).join(", ")} — 자동 업그레이드가 켜져 있으면 스캔이 끝나거나 연결되면 올라갑니다.</span></li>`);
+  card.style.display = items.length ? "" : "none";
+  $("attnCount").textContent = items.length ? String(items.length) : "";
+  $("attnList").innerHTML = items.join("");
+  $("attnList").querySelectorAll("button[data-attnnode]").forEach(b=>b.addEventListener("click", async ()=>{
+    show("nodes"); await loadNodes(); selectNode(b.dataset.attnnode); }));
+}
 const _openNodeRows = new Set();   // 현황 표에서 펼친 노드(id) — 다시 그려도 유지
 const _scanPending=new Set();   // 개별 '▶ 스캔 시작' 요청 중인 노드 id
 function renderPortalDash(){
@@ -1952,6 +2019,7 @@ function renderPortalDash(){
     if(t.capacity_caveat) $("kUsedSub").innerHTML += ' <span style="color:var(--warn)">'+_he(t.capacity_caveat)+'</span>';   // 서버 공통 문구(29회차)
   }
   $("kNodes").textContent=(t.nodes_online||0)+" / "+(t.nodes_total||0); $("kActive").textContent=fmtNum(t.active_scans);
+  renderAttn(j);
   renderRunAll(j);
   // 전체 스토리지 용량 바(사용/전체 · %)
   const ft=t.fs_total_bytes||0, fu=t.fs_used_bytes||0, fp=ft?Math.min(100,fu/ft*100):0;
@@ -1965,7 +2033,7 @@ function renderPortalDash(){
     const regs=(j.regions||[]).filter(r=>(r.fs_used_bytes||0)>0);
     const tot=regs.reduce((s,r)=>s+(r.fs_used_bytes||0),0);
     $("capStack").innerHTML = (regs.length && tot) ? (
-      '<div style="display:flex; height:12px; border-radius:6px; overflow:hidden; background:rgba(15,23,42,.05);">'
+      '<div style="display:flex; height:12px; border-radius:6px; overflow:hidden; background:rgba(20,20,19,.05);">'
       + regs.map((r,i)=>`<div title="${escAttr(r.region)}: ${fmtBytes(r.fs_used_bytes)}" style="width:${(r.fs_used_bytes/tot*100).toFixed(2)}%; background:${REGION_PAL[i%REGION_PAL.length]}; box-shadow:inset -2px 0 0 var(--panel)"></div>`).join("")
       + '</div><div style="display:flex; gap:14px; flex-wrap:wrap; margin-top:9px;">'
       + regs.map((r,i)=>`<span class="sub" style="display:inline-flex; align-items:center; gap:6px;"><span style="width:9px; height:9px; border-radius:2px; background:${REGION_PAL[i%REGION_PAL.length]};"></span><span translate="no">${escAttr(r.region)}</span> <b style="color:var(--text)">${fmtBytes(r.fs_used_bytes)}</b> ${(r.fs_used_bytes/tot*100).toFixed(0)}%</span>`).join("")
@@ -2011,8 +2079,7 @@ function renderPortalDash(){
           ? ` <button class="ssbtn" data-id="${escAttr(n.id)}" disabled>시작 중…</button>`
           : ` <button class="ssbtn" data-id="${escAttr(n.id)}" title="마지막 스캔과 동일한 경로로 새 스캔 시작">▶ 스캔 시작</button>`);
     // 새창(엣지 대시보드)을 열 때 포탈의 노드명(예: WA)을 넘겨, 새창 제목이 호스트네임 대신 노드명으로 뜨게 한다
-    const _ou = /^https?:\/\//i.test(n.url||"") ? (n.url||"") : "#";   // http/https 만 링크(javascript: 등 차단)
-    const open = `<a class="link" href="${escAttr(_ou)}${_ou.includes("?")?"&":"?"}node=${encodeURIComponent(n.id)}" target="_blank" rel="noopener">열기 ↗</a>`;
+    const open = `<a class="link" href="${escAttr(_edgeHref(n))}" target="_blank" rel="noopener">열기 ↗</a>`;
     // 스토리지 어레이(아이실론/PowerStore) — storage 리스트, 없으면 isilon 단일로 폴백
     const arrays = (n.storage && n.storage.length) ? n.storage
                    : ((n.isilon && n.isilon.configured !== false) ? [n.isilon] : []);
@@ -2041,7 +2108,7 @@ function renderPortalDash(){
     }).join("");
     const outdated = j.version && n.version && _verCmp(n.version, j.version) < 0;   // 숫자 비교(1.99.9 < 1.99.10), 더 새 엣지는 구버전 아님
     const verBadge = n.version
-      ? ` <span class="pill" title="${outdated?('구버전 — 포탈 v'+escAttr(j.version)):'버전'}" style="color:${outdated?'#8A3B00':'#567696'};border-color:${outdated?'#F1EBD7':'var(--line)'}">v${_he(n.version)}${outdated?' ⬆':''}</span>`
+      ? ` <span class="pill" title="${outdated?('구버전 — 포탈 v'+escAttr(j.version)):'버전'}" style="color:${outdated?'#8A3B00':'#5E5D59'};border-color:${outdated?'#F1EBD7':'var(--line)'}">v${_he(n.version)}${outdated?' ⬆':''}</span>`
       : "";
     const pr=pingResults[n.id];
     const pingB = pr ? (pr.latency_ms!=null
@@ -2101,11 +2168,11 @@ function renderPortalDash(){
 let _nodeRows = [];        // 마지막으로 받은 노드 목록(/api/portal/nodes)
 let _selNode = undefined;  // 선택한 노드 id(null = 새 노드 입력 중, undefined = 아직 고르지 않음)
 function _nodeState(n){
-  if(!n.enabled) return {t:"사용 안 함", fg:"var(--muted)", dot:"#8A93A0", bg:"var(--panel2)"};
+  if(!n.enabled) return {t:"사용 안 함", fg:"var(--muted)", dot:"#87867F", bg:"var(--panel2)"};
   // 아직 한 번도 확인하지 않은(방금 등록한) 노드는 '끊김'이 아니다 — 예전엔 첫 폴링 전 1초쯤 끊김·오류로 보였다
-  if(!n.online && !n.last_poll && !n.last_error) return {t:"확인 중", fg:"var(--muted)", dot:"#8A93A0", bg:"var(--panel2)", pending:true};
+  if(!n.online && !n.last_poll && !n.last_error) return {t:"확인 중", fg:"var(--muted)", dot:"#87867F", bg:"var(--panel2)", pending:true};
   if(!n.online) return {t:"끊김", fg:"var(--danger)", dot:"#B42318", bg:"var(--danger-weak)"};
-  if(n.active_scans>0) return {t:"스캔 중", fg:"var(--accent-ink)", dot:"#1D4ED8", bg:"var(--accent-weak)"};
+  if(n.active_scans>0) return {t:"스캔 중", fg:"var(--accent-ink)", dot:"#AE5335", bg:"var(--accent-weak)"};
   return {t:"연결됨", fg:"var(--ok)", dot:"#166534", bg:"var(--ok-weak)"};
 }
 function _nodeAdvice(err){   // 오류 문구 → 사람이 할 일
@@ -3102,7 +3169,7 @@ function renderPush(p){
        : (same && !ok ? '<span class="sub">완료 — 모든 노드가 이미 최신입니다</span>' : '<span style="color:var(--ok)">✅ 모두 성공</span>'+(same?' <span class="sub">(이미 최신 '+same+'대)</span>':"")));
   if($("pushTbody")) $("pushTbody").innerHTML=(p.nodes||[]).map(n=>{
     const detail = n.state==="ok" ? ("→ v"+(n.version||"?")) : (n.reason||"");
-    return `<tr style="border-top:1px solid #E1E5F0">`
+    return `<tr style="border-top:1px solid #E8E6DC">`
       +`<td class="mono" style="padding:5px 18px">${esc(n.id)}</td>`
       +`<td class="sub" style="padding:5px 8px">${esc(n.region||"")}</td>`
       +`<td class="mono sub" style="padding:5px 8px">${n.current?("v"+esc(""+n.current)):"—"}</td>`
@@ -3170,7 +3237,7 @@ function renderHist(){
         const res=e.ok?'<span style="color:var(--ok)">✓ 성공</span>':'<span style="color:var(--danger)">✗ 실패</span>';
         const ver=(e.from?("v"+e.from+" → "):"")+(e.to?("v"+e.to):(e.bundle_version?("v"+e.bundle_version):"—"));
         const edges=(e.push_total!=null)?((e.push_ok||0)+"/"+e.push_total):"—";
-        return '<tr style="border-top:1px solid #E1E5F0">'
+        return '<tr style="border-top:1px solid #E8E6DC">'
           +'<td class="mono" style="padding:5px 8px;">'+new Date(e.ts*1000).toLocaleString(_LOC)+'</td>'
           +'<td style="padding:5px 8px;">'+esc(e.kind||"")+'</td>'
           +'<td class="mono" style="padding:5px 8px;">'+esc(ver)+'</td>'
@@ -3190,12 +3257,12 @@ function showHist(i){
   const ver=(e.from?("v"+e.from+" → "):"")+(e.to||e.bundle_version||"?");
   let html='<div class="sub" style="margin-bottom:8px;">버전 <b>'+esc(ver)+'</b>'+(e.error?(' · <span style="color:var(--danger)">'+esc(e.error)+'</span>'):'')+'</div>';
   const log=(e.log||[]);
-  if(log.length) html+='<div class="sub" style="margin-bottom:4px;">단계 로그</div><pre class="mono" style="background:#F7F8FA;border:1px solid var(--line);border-radius:8px;padding:10px;white-space:pre-wrap;max-height:240px;overflow:auto;font-size:12px;">'
+  if(log.length) html+='<div class="sub" style="margin-bottom:4px;">단계 로그</div><pre class="mono" style="background:#F5F4ED;border:1px solid var(--line);border-radius:8px;padding:10px;white-space:pre-wrap;max-height:240px;overflow:auto;font-size:12px;">'
     +log.map(l=>new Date(l.t*1000).toLocaleTimeString(_LOC)+"  "+esc(l.msg)).join("\n")+'</pre>';
   const nodes=(e.nodes||[]);
   if(nodes.length){ html+='<div class="sub" style="margin:8px 0 4px;">엣지별 결과 ('+(e.push_ok||0)+'/'+(e.push_total||nodes.length)+')</div>'
     +'<table style="width:100%;font-size:12px;border-collapse:collapse;"><tbody>'
-    +nodes.map(n=>'<tr style="border-top:1px solid #E1E5F0"><td class="mono" style="padding:4px 8px;">'+esc(n.id||"")+'</td>'
+    +nodes.map(n=>'<tr style="border-top:1px solid #E8E6DC"><td class="mono" style="padding:4px 8px;">'+esc(n.id||"")+'</td>'
       +'<td style="padding:4px 8px;">'+(n.ok?('<span style="color:var(--ok)">✓ v'+esc(n.version||"?")+'</span>'):('<span style="color:var(--danger)">✗ '+esc(n.reason||"실패")+'</span>'))+'</td></tr>').join("")
     +'</tbody></table>'; }
   $("histModalBody").innerHTML=html; m.style.display="flex";

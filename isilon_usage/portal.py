@@ -392,7 +392,8 @@ _ROOT_NUM_KEYS = ("capacity_bytes", "scanned_bytes", "fs_total_bytes", "fs_used_
                   "total_files", "finished_at", "updated_at", "started_at", "processed_dirs",
                   "total_dirs", "discovered_dirs", "files_per_sec", "bytes_per_sec", "scan_id",
                   "capacity_scan_id", "eta_seconds", "eta_at",
-                  "capacity_files", "capacity_finished_at", "capacity_depth_limit", "capacity_error_dirs")   # 새 칸도 숫자 검사(25회차 점검)
+                  "capacity_files", "capacity_finished_at", "capacity_depth_limit", "capacity_error_dirs",   # 새 칸도 숫자 검사(25회차 점검)
+                  "recent_files_per_sec", "avg_files_per_sec", "recent_hour_files", "slow_ratio")   # 느려짐(1.99.52)
 
 
 def _num(v):
@@ -429,9 +430,11 @@ def _sanitize_overall(ov) -> dict:
         for k in _ROOT_NUM_KEYS:
             if k in r:
                 r[k] = _num(r[k])
-        for k in ("root_path", "status", "phase", "fs_source", "eta_basis", "nested_in", "excluded_from"):
+        for k in ("root_path", "status", "phase", "fs_source", "eta_basis", "nested_in", "excluded_from", "current_dir"):
             if k in r and r[k] is not None and not isinstance(r[k], str):
                 r[k] = str(r[k])
+        if "slow" in r:
+            r["slow"] = r["slow"] is True       # 참/거짓만(다른 값은 거짓)
         roots.append(r)
     out["roots"] = roots
     return out
@@ -3057,6 +3060,9 @@ class PortalController:
                                 "started_at": rt.get("started_at"), "updated_at": rt.get("updated_at"),
                                 "eta_at": rt.get("eta_at"), "eta_by_portal": bool(rt.get("eta_by_portal")),
                                 "eta_basis": rt.get("eta_basis"),
+                                # 느려짐(엣지 troubleshoot.slow_info — 최근 1시간 속도가 평균보다 크게 낮음) — '확인이 필요한 엣지'
+                                "slow": rt.get("slow") is True, "slow_ratio": rt.get("slow_ratio"),
+                                "current_dir": rt.get("current_dir"),
                             })
                 last_scan = max([0] + [max(rt.get("finished_at") or 0, rt.get("updated_at") or 0)
                                        for rt in roots_l])     # 그 DC 가 마지막으로 스캔한 시각
