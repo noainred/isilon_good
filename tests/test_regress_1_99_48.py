@@ -2758,7 +2758,7 @@ def check_bm_round24_regress() -> None:
     finally:
         shutil.rmtree(d, ignore_errors=True)
     ps = _read("pscan.py")                                                                           # OO2
-    assert "except (RuntimeError, OSError) as exc:   # BrokenProcessPool" in ps
+    assert "except (RuntimeError, OSError) as exc_:   # BrokenProcessPool" in ps   # 1.99.50: 변수 이름만 바뀜
     print("[OO1~OO5] OK  백업 경로 특수 문자·pscan 풀 깨짐 부분 결과·토큰 공백·이름 바꾼 구성 논리 경로·du 대체 기록")
 
 
@@ -3900,7 +3900,8 @@ def check_cp_round34_edge() -> None:
     finally:
         shutil.rmtree(d, ignore_errors=True)
     dh = _read("dashboard.html")
-    assert "⚠ 읽기 오류" in dh and "(meta && meta.parent_total)" in dh
+    # 1.99.50: 중지한 pscan 의 미완료 폴더는 "부분 값", 그 밖은 "읽기 오류"
+    assert "\"부분 값\" : \"읽기 오류\"" in dh and "(meta && meta.parent_total)" in dh
     assert 'if (r.status === "paused" || r.status === "error") act += ` <button data-resume' in dh          # RRR2
     assert "일시정지된 스캔 #" in dh                                                                       # RRR4
     assert '"자동 선택(오토튜닝)"' in dh                                                                    # RRR5

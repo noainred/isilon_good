@@ -162,6 +162,40 @@ CREATE TABLE IF NOT EXISTS top_journal (
     atime   REAL,
     uid     INTEGER
 );
+-- pscan 단위별 결과(체크포인트) — 중지·비정상 종료 뒤 끝난 단위를 건너뛰고 이어서 훑는다(스키마 14)
+CREATE TABLE IF NOT EXISTS pscan_meta (
+    run_id        INTEGER PRIMARY KEY,
+    root_bytes    INTEGER NOT NULL DEFAULT 0,
+    root_files    INTEGER NOT NULL DEFAULT 0,
+    root_errors   INTEGER NOT NULL DEFAULT 0,
+    root_excluded INTEGER NOT NULL DEFAULT 0,
+    active_secs   REAL    NOT NULL DEFAULT 0,
+    hl_dup_bytes  INTEGER NOT NULL DEFAULT 0,
+    spilled       INTEGER NOT NULL DEFAULT 0,
+    updated_at    REAL
+);
+CREATE TABLE IF NOT EXISTS pscan_units (
+    id        INTEGER PRIMARY KEY,
+    run_id    INTEGER NOT NULL,
+    path      TEXT    NOT NULL,
+    top       TEXT    NOT NULL,
+    rec       INTEGER NOT NULL DEFAULT 1,
+    state     TEXT    NOT NULL DEFAULT 'pending',
+    bytes     INTEGER NOT NULL DEFAULT 0,
+    files     INTEGER NOT NULL DEFAULT 0,
+    dirs      INTEGER NOT NULL DEFAULT 0,
+    errors    INTEGER NOT NULL DEFAULT 0,
+    secs      REAL    NOT NULL DEFAULT 0,
+    excluded  INTEGER NOT NULL DEFAULT 0,
+    err       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pscan_units_run ON pscan_units(run_id, state);
+CREATE TABLE IF NOT EXISTS pscan_hl (
+    run_id INTEGER NOT NULL,
+    dev    INTEGER NOT NULL,
+    ino    INTEGER NOT NULL,
+    PRIMARY KEY (run_id, dev, ino)
+);
 """
 
 
@@ -287,6 +321,14 @@ def init_db(db_path: str) -> None:
         ensure_column(conn, "scan_runs", "fs_source", "TEXT")
         # 디렉터리 오류 수(fold 로 접힌 하위 폴더 오류 포함) — 재개 후에도 오류 수가 줄지 않게
         ensure_column(conn, "directories", "error_count", "INTEGER NOT NULL DEFAULT 0")
+        # 디렉터리별 스캔 소요 시간(초) — 자기 항목을 훑는 데 든 시간과 하위 포함 합계(스키마 14, 사용자 요청)
+        ensure_column(conn, "directories", "scan_secs", "REAL")
+        ensure_column(conn, "directories", "total_scan_secs", "REAL")
+        # 제외 규칙으로 뺀 하위 디렉터리 수(이 폴더 바로 아래) — 합계가 왜 작은지 화면에 알린다
+        ensure_column(conn, "directories", "excluded_count", "INTEGER NOT NULL DEFAULT 0")
+        # 스캔 활성 시간 누적(재개 합산)·제외 규칙(JSON) — 중지해도 소요 시간·조건이 남게
+        ensure_column(conn, "scan_runs", "exclude_rules", "TEXT")
+        ensure_column(conn, "scan_runs", "excluded_dirs", "INTEGER NOT NULL DEFAULT 0")
         conn.execute(f"PRAGMA user_version={int(SCHEMA_VERSION)}")
         conn.commit()
     finally:

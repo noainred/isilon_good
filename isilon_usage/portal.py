@@ -2965,7 +2965,7 @@ class PortalController:
                 st = up = 0.0
             if st > 0 and up > st:
                 eta = mgrmod.estimate_eta_seconds(rt.get("phase"), rt.get("processed_dirs"), rt.get("total_dirs"),
-                                                  rt.get("discovered_dirs"), up - st)
+                                                  rt.get("discovered_dirs"), up - st, backend=rt.get("backend"))
                 if eta is not None:
                     try:
                         lag = max(0.0, float(edge_now) - up) if edge_now else 0.0

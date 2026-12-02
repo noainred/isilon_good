@@ -129,6 +129,9 @@ def init_manager(data_dir: str) -> str:
         dbmod.ensure_column(conn, "scans", "opt_one_fs", "INTEGER")
         dbmod.ensure_column(conn, "scans", "opt_fold_depth", "INTEGER")
         dbmod.ensure_column(conn, "scans", "opt_max_depth", "INTEGER")
+        # 제외 디렉터리 규칙(JSON 목록)·제외한 수 — 재개가 같은 규칙으로 이어 가고, 화면이 '제외 N개'를 알린다
+        dbmod.ensure_column(conn, "scans", "opt_exclude", "TEXT")
+        dbmod.ensure_column(conn, "scans", "excluded_dirs", "INTEGER")
         # 멈춘 이유: 'orphan' = 실행 중 프로세스가 죽어 재기동 정리로 멈춤(예약 스캔은 이어서 재개)
         dbmod.ensure_column(conn, "scans", "paused_by", "TEXT")
         # 마운트 출처(포탈이 같은 파일시스템 식별 — 크기만 같은 다른 볼륨을 하나로 합치지 않게)
@@ -395,8 +398,19 @@ def prune_scans(data_dir: str, *, keep_per_root: Optional[int] = None,
     return {"ok": True, "deleted": deleted, "count": len(deleted)}
 
 
+def files_progress(prev_total_files, files_done):
+    """지난 완료 스캔 파일 수 대비 진행률(%) — 기준이 없거나 이미 넘었으면 None(트리가 커졌으면 모름)."""
+    try:
+        pf, fd = int(prev_total_files or 0), int(files_done or 0)
+    except (TypeError, ValueError):
+        return None
+    if pf <= 0 or fd < 0 or fd >= pf:
+        return None
+    return round(fd / pf * 100.0, 1)
+
+
 def estimate_eta_seconds(phase, processed, total_dirs, discovered, elapsed, prev_total_dirs=None, already=0,
-                         prev_total_files=None, files_done=None):
+                         prev_total_files=None, files_done=None, backend=None):
     """남은 시간(초) 추정 — 집계(sizing) 단계에서만: 지금까지의 처리 속도로 남은 디렉터리를 나눈다.
 
     대시보드 '요약'·홈 카드·포탈이 모두 이 함수 하나를 쓴다(단일 소스). 폴더 찾기(discovering) 단계는
@@ -407,6 +421,18 @@ def estimate_eta_seconds(phase, processed, total_dirs, discovered, elapsed, prev
         elapsed = float(elapsed or 0)
         total = int(total_dirs or 0) or int(discovered or 0)
     except (TypeError, ValueError):
+        return None
+    if backend == "pscan":
+        # pscan 의 processed/total 은 '작업 단위' 수다 — 단위 크기가 제각각이라 남은 시간에 쓰면 크게 틀린다(현장: 48/49 를
+        # '98% · 3시간 26분'으로 보였지만 남은 1개가 가장 큰 덩어리라 며칠째 끝나지 않았다). 같은 경로의 지난 완료 스캔
+        # 파일 수 대비 파일 기준만 쓰고, 기준이 없으면 추정하지 않는다.
+        try:
+            pf = int(prev_total_files or 0)
+            fd = int(files_done or 0)
+        except (TypeError, ValueError):
+            return None
+        if elapsed > 0 and 0 < fd < pf and fd >= max(100, pf * 0.005):
+            return (pf - fd) / (fd / elapsed)
         return None
     if phase == "discovering":
         # 1단계(폴더 찾기)는 전체 폴더 수를 아직 모른다. 같은 경로를 전에 끝까지 스캔했으면 그때의 전체 폴더 수를
@@ -613,11 +639,14 @@ def overall_capacity(conn) -> dict:
         prev_total = (int(cap.get("total_dirs") or 0) or None) if _prev_ok else None
         prev_files = (int(cap.get("total_files") or 0) or None) if _prev_ok else None
         _p, _e = sizing_window(s, active_elapsed(s, now_ts))
+        _is_ps = (s.get("backend") == "pscan")
         eta = (estimate_eta_seconds(s.get("phase"), _p, s.get("total_dirs"), s.get("discovered_dirs"), _e, prev_total,
                                     already=int(s.get("sizing_from_processed") or 0),
-                                    prev_total_files=prev_files, files_done=s.get("total_files"))
+                                    prev_total_files=prev_files, files_done=s.get("total_files"),
+                                    backend=s.get("backend"))
                if s["status"] in ("discovering", "sizing") else None)
-        eta_basis = (("prev_scan" if s.get("phase") == "discovering" else "rate") if eta is not None else None)
+        eta_basis = (("prev_files" if _is_ps else ("prev_scan" if s.get("phase") == "discovering" else "rate"))
+                     if eta is not None else None)
         eta_prev_available = bool(prev_total or prev_files)   # 지난 완료 스캔 있음 — 화면이 '기록 없음' 대신 '계산 중'(22회차 점검)
         total_scanned += s.get("scanned_bytes") or 0
         if rp not in nested:      # 다른 루트 안에 든 루트는 바깥 루트 용량에 이미 포함 — 두 번 세지 않는다
@@ -625,6 +654,13 @@ def overall_capacity(conn) -> dict:
         roots.append({
             "scan_id": s["id"],
             "root_path": rp,
+            "backend": s.get("backend"),
+            "current_dir": s.get("current_dir") if s["status"] in ("discovering", "sizing") else None,   # 진행 중 경로(홈 카드)
+            "excluded_dirs": s.get("excluded_dirs"),          # 제외 규칙으로 뺀 디렉터리 수
+            "opt_exclude": s.get("opt_exclude"),
+            # pscan 진행률은 작업 단위 수가 아니라 지난 완료 스캔 파일 수 대비(없으면 None — 화면은 % 를 안 보인다)
+            "progress_pct": (files_progress(prev_files, s.get("total_files"))
+                             if (_is_ps and s["status"] in ("discovering", "sizing")) else None),
             "hostname": s.get("hostname"),
             "status": s["status"],
             "phase": s["phase"],

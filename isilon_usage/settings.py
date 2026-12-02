@@ -107,6 +107,7 @@ DEFAULTS: dict = {
     "batch_size": 500,                  # DB 커밋 배치 크기
     "sample_interval": 2.0,             # 자원 샘플링 주기(초)
     "mount_bases": [],                  # 웹에서 스캔 허용할 경로 목록(빈 목록=전체 허용)
+    "scan_exclude": [],                 # 스캔에서 뺄 디렉터리(절대 경로·이름·패턴, excludes.py) — 모든 스캔의 기본값
     "top_n": 20,                        # 상위 디렉터리 표시 개수
     "refresh_ms": 1500,                 # 대시보드 자동 새로고침 주기(ms)
     "scan_workers": 4,                  # 동시 스캔 스레드 수(디렉터리 단위 병렬, NFS 가속, 더 올릴수록 빠름)
@@ -267,6 +268,9 @@ def sanitize(raw: dict) -> dict:
     if not isinstance(mb, (list, tuple)):     # 숫자 등 잘못된 값 → 빈 목록(예전엔 serve 가 기동하지 못했다)
         mb = []
     s["mount_bases"] = [os.path.abspath(x.strip()) for x in mb if isinstance(x, str) and x.strip()]
+
+    from . import excludes as _excl   # 제외 디렉터리 — 잘못된 값(숫자 등)은 빈 목록, 상한까지만
+    s["scan_exclude"] = _excl.normalize(s.get("scan_exclude"))[:_excl.MAX_RULES]
 
     s["schedules"] = _sanitize_schedules(s.get("schedules"))
     s["storage_arrays"] = _sanitize_storage_arrays(s.get("storage_arrays"))

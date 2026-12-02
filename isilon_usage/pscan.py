@@ -24,6 +24,8 @@ import os
 import time
 from typing import Callable, List, Optional
 
+from . import excludes as _excl
+
 
 def _entry_bytes(st, size_mode: str) -> int:
     if size_mode == "apparent":
@@ -39,6 +41,18 @@ def _entry_bytes(st, size_mode: str) -> int:
 # 현재 디렉터리) 를 보내, 부모가 워커별 진행/현재 경로를 화면에 배치로 반영한다.
 _PROG_Q = None
 _PROG_LAST = [0.0]
+# 노는 프로세스가 있고 넘겨줄 단위가 없으면 코디네이터가 켠다(fork 로 물려받음). 오래 도는 단위는 이걸 보고
+# 아직 열지 않은 하위 폴더를 돌려보내(spill) 다른 프로세스가 나눠 받게 한다 — 끝 무렵 거대 단위 하나를
+# 프로세스 1개가 혼자 처리하던 롱테일(현장: 49개 중 1개 남아 7개 프로세스가 놀며 초당 4파일) 대책.
+_HUNGRY = None
+
+
+def _hungry() -> bool:
+    ev = _HUNGRY
+    try:
+        return ev is not None and ev.is_set()
+    except Exception:  # noqa: BLE001
+        return False
 REPORT_FILES = 4096
 REPORT_SECS = 2.0
 
@@ -157,6 +171,12 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
     errors = 0
     acc = 0
     ref_dev = None
+    t_unit = time.time()
+    spill_after = float(_opt(opts, "spill_secs", 0) or 0)
+    next_chk = t_unit + spill_after
+    spilled: list = []
+    exc = _excl.Matcher(_opt(opts, "exclude", ()))
+    n_excl = 0
     try:                                       # 단위 기준 파일시스템(노드 마운트 치환 경로도 자기 기준)
         dst0 = os.stat(path, follow_symlinks=False)
         if _opt(opts, "one_fs", False):
@@ -167,6 +187,13 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
     while stack:
         if deadline and time.time() >= deadline:   # 시간상자 만료(오토튜닝)
             break
+        if spill_after and dirs:                   # 오래 도는 단위 + 노는 프로세스 → 안 연 하위 폴더를 돌려보낸다
+            _now = time.time()
+            if _now >= next_chk:
+                next_chk = _now + 0.5
+                if _hungry():
+                    spilled, stack = stack, []
+                    break
         d = stack.pop()
         dirs += 1
         if (dirs & 255) == 0:
@@ -185,7 +212,10 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
                     try:
                         if e.is_dir(follow_symlinks=False):
                             if not _other_fs(e, ref_dev):
-                                stack.append(e.path)
+                                if exc.active and exc(e.path):
+                                    n_excl += 1         # 제외 디렉터리 — 내려가지도 세지도 않는다
+                                else:
+                                    stack.append(e.path)
                         else:
                             st = e.stat(follow_symlinks=False)
                             eb = _entry_bytes(st, size_mode)
@@ -206,7 +236,7 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
             if not stat_failed:                # 같은 폴더를 두 번 세지 않는다(경로가 너무 긴 폴더 등 — 2026-11 점검)
                 errors += 1
     _maybe_report(path, files, total_bytes, path, force=True)
-    return (path, total_bytes, files, dirs, errors, hl.open())
+    return (path, total_bytes, files, dirs, errors, hl.open(), spilled, time.time() - t_unit, n_excl)
 
 
 def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
@@ -232,10 +262,18 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
     q.put(path)
     lock = threading.Lock()
     tot = {"b": 0, "f": 0, "d": 0, "e": 0, "pending": 1}
+    t_unit = time.time()
+    spill_after = float(_opt(opts, "spill_secs", 0) or 0)
+    sp_state = {"on": False, "next": t_unit + spill_after}
+    nthreads = max(2, int(threads))
+    exc = _excl.Matcher(_opt(opts, "exclude", ()))
+    tot["x"] = 0
 
     def worker():
         while True:
             if deadline and time.time() >= deadline:   # 시간상자 만료(오토튜닝)
+                return
+            if sp_state["on"]:                          # 남은 폴더는 돌려보낸다(아래에서 큐를 비워 반환)
                 return
             try:
                 d = q.get(timeout=0.1)
@@ -244,7 +282,9 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                     if tot["pending"] == 0:
                         return
                 continue
-            lb = lf = le = 0
+            if d is None:                               # 끝(할 일 0) 또는 돌려보내기 신호 — 바로 깬다
+                return
+            lb = lf = le = lx = 0
             subs = []
             links = []                          # (st, eb) — 하드링크는 공유 집합이라 락 안에서 판정
             stat_failed = False
@@ -260,7 +300,10 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                         try:
                             if e.is_dir(follow_symlinks=False):
                                 if not _other_fs(e, ref_dev):
-                                    subs.append(e.path)
+                                    if exc.active and exc(e.path):
+                                        lx += 1         # 제외 디렉터리
+                                    else:
+                                        subs.append(e.path)
                             else:
                                 st = e.stat(follow_symlinks=False)
                                 eb = _entry_bytes(st, size_mode)
@@ -286,21 +329,44 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                 tot["f"] += lf
                 tot["d"] += 1
                 tot["e"] += le
+                tot["x"] += lx
                 if (tot["d"] & 255) == 0:
                     _maybe_report(path, tot["f"], tot["b"], d)
                 for s_ in subs:
                     q.put(s_)
                     tot["pending"] += 1
                 tot["pending"] -= 1
+                if tot["pending"] == 0:
+                    # 기다리는 스레드를 즉시 깨운다 — 예전엔 0.1초 대기 시간이 지나야 끝나, 작은 단위 하나에도
+                    # 최소 0.1초가 들었다(롱테일 분할로 작은 단위가 많아지면 오히려 느려졌다)
+                    for _ in range(nthreads):
+                        q.put(None)
+                elif spill_after and not sp_state["on"]:
+                    _now = time.time()
+                    if _now >= sp_state["next"]:
+                        sp_state["next"] = _now + 0.5
+                        if not q.empty() and _hungry():
+                            sp_state["on"] = True
+                            for _ in range(nthreads):
+                                q.put(None)
 
     ts = [threading.Thread(target=worker, name="pscan-stat", daemon=True)
-          for _ in range(max(2, int(threads)))]
+          for _ in range(nthreads)]
     for t in ts:
         t.start()
     for t in ts:
         t.join()
+    spilled = []
+    if sp_state["on"]:                                  # 아직 열지 않은 폴더 — 다른 프로세스가 나눠 받는다
+        while True:
+            try:
+                _it = q.get_nowait()
+            except queue.Empty:
+                break
+            if _it is not None:                         # 깨우기 신호는 폴더가 아니다
+                spilled.append(_it)
     _maybe_report(path, tot["f"], tot["b"], path, force=True)
-    return (path, tot["b"], tot["f"], tot["d"], tot["e"], hl.open())
+    return (path, tot["b"], tot["f"], tot["d"], tot["e"], hl.open(), spilled, time.time() - t_unit, tot["x"])
 
 
 def _remap(child: str, root: str, node_mount: str) -> str:
@@ -317,6 +383,7 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
     세면 누락/중복이 없다. dirs=1(자기 자신). 반환은 scan_subtree 와 같은 6-튜플.
     """
     _bind_to_parent()
+    t_unit = time.time()
     dedup = _opt(opts, "hardlink_dedup", True)
     hl = _HardLinks()
     total_bytes = files = errors = 0
@@ -347,11 +414,11 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
     except OSError:
         if not stat_failed:                    # 같은 폴더를 두 번 세지 않는다
             errors += 1
-    return (path, total_bytes, files, 1, errors, hl.open())
+    return (path, total_bytes, files, 1, errors, hl.open(), [], time.time() - t_unit, 0)
 
 
 def _split_units(child_dirs: List[str], procs: int, target_factor: int = 4,
-                 deadline: float = 0.0, ref_dev=None) -> list:
+                 deadline: float = 0.0, ref_dev=None, exclude=None, counter=None) -> list:
     """1단계 자식이 프로세스 수보다 적으면 더 깊이 펼쳐 병렬 단위를 늘린다.
 
     반환: [(scan_path, top_label, recursive)]. 펼친 부모는 recursive=False(직속 파일만),
@@ -375,9 +442,15 @@ def _split_units(child_dirs: List[str], procs: int, target_factor: int = 4,
         if not rec:
             i += 1
             continue
+        subs = []
         try:
-            subs = [e.path for e in os.scandir(upath)
-                    if e.is_dir(follow_symlinks=False) and not _other_fs(e, ref_dev)]
+            for e in os.scandir(upath):
+                if e.is_dir(follow_symlinks=False) and not _other_fs(e, ref_dev):
+                    if exclude is not None and exclude.active and exclude(e.path):
+                        if counter is not None:
+                            counter[0] += 1      # 제외 디렉터리 수(안내용)
+                    else:
+                        subs.append(e.path)
         except OSError:
             subs = []
         if not subs:                 # 더 못 펼침(파일만 있는 잎 디렉터리)
@@ -390,16 +463,214 @@ def _split_units(child_dirs: List[str], procs: int, target_factor: int = 4,
     return units
 
 
+class _Checkpoint:
+    """단위별 결과 저장(per-run DB 의 pscan_units·pscan_hl·pscan_meta) — 중지·비정상 종료 뒤 끝난 단위는 건너뛰고
+    남은 단위만 이어서 훑는다. 예전엔 결과를 끝날 때 한 번에 써서, 멈추면 며칠치(현장 7일) 결과가 모두 사라졌다."""
+
+    def __init__(self, cfg: dict) -> None:
+        self.db = cfg["db"]
+        self.run_id = int(cfg["run_id"])
+        self.c = None
+        self.dirty = False
+
+    def _open(self):
+        if self.c is None:
+            from . import db as dbmod
+            dbmod.init_db(self.db)
+            self.c = dbmod.connect(self.db)
+        return self.c
+
+    def load(self) -> Optional[dict]:
+        from . import db as dbmod
+        c = self._open()
+        m = c.execute("SELECT * FROM pscan_meta WHERE run_id=?", (self.run_id,)).fetchone()
+        if m is None:
+            return None
+        units = []
+        for r in c.execute("SELECT id, path, top, rec, state, bytes, files, dirs, errors, secs, excluded "
+                           "FROM pscan_units WHERE run_id=? ORDER BY id", (self.run_id,)):
+            units.append({"id": int(r["id"]), "path": dbmod.fs_text(r["path"]), "top": dbmod.fs_text(r["top"]),
+                          "rec": bool(r["rec"]), "state": r["state"], "bytes": int(r["bytes"] or 0),
+                          "files": int(r["files"] or 0), "dirs": int(r["dirs"] or 0),
+                          "errors": int(r["errors"] or 0), "secs": float(r["secs"] or 0),
+                          "excluded": int(r["excluded"] or 0)})
+        hl = {(int(r[0]), int(r[1])) for r in c.execute(
+            "SELECT dev, ino FROM pscan_hl WHERE run_id=?", (self.run_id,))}
+        return {"root_bytes": int(m["root_bytes"] or 0), "root_files": int(m["root_files"] or 0),
+                "root_errors": int(m["root_errors"] or 0), "root_excluded": int(m["root_excluded"] or 0),
+                "active_secs": float(m["active_secs"] or 0), "hl_dup_bytes": int(m["hl_dup_bytes"] or 0),
+                "spilled": int(m["spilled"] or 0), "units": units, "hl": hl}
+
+    def init(self, root_b, root_f, root_e, root_x, hl_keys, units) -> list:
+        from . import db as dbmod
+        c = self._open()
+        c.execute("DELETE FROM pscan_units WHERE run_id=?", (self.run_id,))
+        c.execute("DELETE FROM pscan_hl WHERE run_id=?", (self.run_id,))
+        c.execute("INSERT OR REPLACE INTO pscan_meta(run_id, root_bytes, root_files, root_errors, root_excluded, "
+                  "active_secs, hl_dup_bytes, spilled, updated_at) VALUES (?,?,?,?,?,0,0,0,?)",
+                  (self.run_id, int(root_b), int(root_f), int(root_e), int(root_x), time.time()))
+        c.executemany("INSERT OR IGNORE INTO pscan_hl(run_id, dev, ino) VALUES (?,?,?)",
+                      [(self.run_id, int(k[0]), int(k[1])) for k in hl_keys])
+        ids = []
+        for path, top, rec in units:
+            cur = c.execute("INSERT INTO pscan_units(run_id, path, top, rec, state) VALUES (?,?,?,?, 'pending')",
+                            (self.run_id, dbmod.db_text(path), dbmod.db_text(top), 1 if rec else 0))
+            ids.append(int(cur.lastrowid))
+        c.commit()
+        return ids
+
+    def add(self, path, top, rec) -> int:
+        from . import db as dbmod
+        cur = self._open().execute(
+            "INSERT INTO pscan_units(run_id, path, top, rec, state) VALUES (?,?,?,?, 'pending')",
+            (self.run_id, dbmod.db_text(path), dbmod.db_text(top), 1 if rec else 0))
+        self.dirty = True
+        return int(cur.lastrowid)
+
+    def done(self, uid, b, f, d, e, secs, x, hl_keys) -> None:
+        c = self._open()
+        c.execute("UPDATE pscan_units SET state='done', bytes=?, files=?, dirs=?, errors=?, secs=?, excluded=?, "
+                  "err=NULL WHERE id=?", (int(b), int(f), int(d), int(e), float(secs), int(x), int(uid)))
+        if hl_keys:
+            c.executemany("INSERT OR IGNORE INTO pscan_hl(run_id, dev, ino) VALUES (?,?,?)",
+                          [(self.run_id, int(k[0]), int(k[1])) for k in hl_keys])
+        self.dirty = True
+
+    def fail(self, uid, err) -> None:
+        self._open().execute("UPDATE pscan_units SET state='failed', err=? WHERE id=?", (str(err)[:500], int(uid)))
+        self.dirty = True
+
+    def flush(self, active_secs, hl_dup_bytes, spilled, force=False) -> None:
+        if not (self.dirty or force):
+            return
+        c = self._open()
+        c.execute("UPDATE pscan_meta SET active_secs=?, hl_dup_bytes=?, spilled=?, updated_at=? WHERE run_id=?",
+                  (float(active_secs), int(hl_dup_bytes), int(spilled), time.time(), self.run_id))
+        c.commit()
+        self.dirty = False
+
+    def close(self) -> None:
+        if self.c is not None:
+            try:
+                self.c.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self.c = None
+
+
+def checkpoint_info(db_path: str, run_id: int) -> Optional[dict]:
+    """저장된 단위별 결과 요약(없으면 None) — 재개 가능 여부·멈춘 뒤 부분 결과 표시용."""
+    if not db_path or not os.path.exists(db_path):
+        return None
+    try:
+        ck = _Checkpoint({"db": db_path, "run_id": run_id})
+        try:
+            r = ck.load()
+        finally:
+            ck.close()
+    except Exception:  # noqa: BLE001
+        return None
+    if r is None:
+        return None
+    done = [u for u in r["units"] if u["state"] == "done"]
+    return {"units": len(r["units"]), "done": len(done),
+            "bytes": r["root_bytes"] + sum(u["bytes"] for u in done),
+            "files": r["root_files"] + sum(u["files"] for u in done),
+            "active_secs": r["active_secs"]}
+
+
+def partial_from_checkpoint(db_path: str) -> dict:
+    """멈춘(비정상 종료 포함) pscan 스캔의 저장된 단위별 결과로 루트 + 1단계 폴더 행을 만든다(하한값).
+
+    '멈춘 자료 집계'의 pscan 판 — 서버가 강제 종료돼 중지 처리를 못 하고 끝난 스캔도, 끝난 작업 단위까지의
+    용량·파일 수·소요 시간을 볼 수 있다. 실행 행의 상태(일시정지·오류)는 바꾸지 않는다."""
+    from . import db as dbmod
+    t0 = time.time()
+    c = dbmod.connect(db_path)
+    try:
+        rid = dbmod.latest_run_id(c)
+        run = dbmod.get_run(c, rid) if rid is not None else None
+    finally:
+        c.close()
+    if run is None:
+        return {"ok": False, "reason": "실행 기록이 없습니다."}
+    ck = _Checkpoint({"db": db_path, "run_id": rid})
+    try:
+        r = ck.load()
+    finally:
+        ck.close()
+    if r is None:
+        return {"ok": False, "reason": "이 스캔에는 작업 단위별 저장 결과가 없습니다(1.99.50 이전 pscan) — 재개하면 처음부터 다시 훑습니다."}
+    tops: dict = {}
+    tb, tf, td, te, tx = r["root_bytes"], r["root_files"], 1, r["root_errors"], r["root_excluded"]
+    for u in r["units"]:
+        a = tops.setdefault(u["top"], {"path": u["top"], "bytes": 0, "files": 0, "dirs": 0, "failed_units": 0,
+                                       "errors": 0, "scan_secs": 0.0, "pending_units": 0})
+        if u["state"] == "done":
+            a["bytes"] += u["bytes"]
+            a["files"] += u["files"]
+            a["dirs"] += u["dirs"]
+            a["errors"] += u["errors"]
+            a["scan_secs"] += u["secs"]
+            tb += u["bytes"]
+            tf += u["files"]
+            td += u["dirs"]
+            te += u["errors"]
+            tx += u["excluded"]
+        else:
+            a["pending_units"] += 1
+    try:
+        import json as _json
+        excl = _json.loads(dict(run).get("exclude_rules") or "[]")
+    except (TypeError, ValueError):
+        excl = []
+    res = {"total_bytes": tb, "total_files": tf, "total_dirs": td, "error_count": te, "per_top": list(tops.values()),
+           "failed_units": [], "stopped": True, "active_secs": r["active_secs"], "excluded_dirs": tx,
+           "exclude": excl, "processes": int(dict(run).get("workers") or 0)}
+    write_run_db(db_path, dbmod.fs_text(run["root_path"]), res, size_mode=run["size_mode"] or "disk",
+                 started=run["started_at"], run_id=rid, status=run["status"])
+    try:   # '부분 집계 값' 표시(화면 배지) — threads 엔진의 멈춘 자료 집계와 같은 칸
+        c = dbmod.connect(db_path)
+        try:
+            dbmod.update_run(c, rid, partial_agg_at=time.time(), total_files=tf, scanned_bytes=tb)
+            c.commit()
+        finally:
+            c.close()
+    except Exception:  # noqa: BLE001
+        pass
+    pend = sum(t["pending_units"] for t in tops.values())
+    return {"ok": True, "rows": 1 + len(tops), "elapsed": time.time() - t0, "bytes": tb, "files": tf,
+            "pending_units": pend, "total_bytes": tb, "total_files": tf}
+
+
+def _kill_pool(ex) -> None:
+    """돌고 있는 워커 프로세스를 끝낸다(중지). NFS 응답을 기다리는(D 상태 'killable') 워커도 SIGKILL 로 끝난다.
+    ProcessPoolExecutor 에 공개 종료 API 가 없어(3.6~) 내부 _processes 를 본다 — 없으면 아무것도 안 한다."""
+    import signal
+    for p in list((getattr(ex, "_processes", None) or {}).values()):
+        try:
+            os.kill(p.pid, signal.SIGKILL)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                   node_mounts: Optional[List[str]] = None,
                   threads_per_proc: int = 1, max_seconds: float = 0.0,
                   on_progress: Optional[Callable[[dict], None]] = None,
-                  one_file_system: bool = False, hardlink_dedup: bool = True) -> dict:
+                  one_file_system: bool = False, hardlink_dedup: bool = True,
+                  spill_secs: float = 20.0, exclude=None, stop_event=None,
+                  checkpoint: Optional[dict] = None) -> dict:
     """root 를 1단계 자식 단위로 쪼개 processes 개 프로세스로 병렬 스캔한다.
 
     threads_per_proc>1 이면 각 프로세스가 자기 단위를 다시 T 스레드로 훑어 **NFS 왕복
     지연을 은닉**한다(고지연 NAS 에서 프로세스×스레드 2단 병렬 = 동시 in-flight stat 을
     processes×T 로 키워 처리량을 끌어올림). 로컬 빠른 저장소에선 스레드가 이득 없으니 1 유지.
+    spill_secs: 이보다 오래 돈 단위는 노는 프로세스가 있으면 안 연 하위 폴더를 돌려보내 나눠 받게 한다(롱테일 분할).
+    exclude: 제외 디렉터리 규칙(excludes.py) — 내려가지도 세지도 않는다.
+    stop_event: 설정되면 새 단위를 넣지 않고 도는 워커를 끝내 '중지(부분)' 결과를 돌려준다.
+    checkpoint={"db", "run_id"}: 단위가 끝날 때마다 결과를 저장하고, 같은 run 의 저장분이 있으면 끝난 단위를 건너뛰고
+    남은 단위만 이어서 훑는다(중지·비정상 종료 뒤 재개). 도는 중이던 단위는 처음부터 다시 훑는다.
     """
     root = os.path.abspath(root)
     if not os.path.isdir(root):
@@ -407,77 +678,142 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
     t0 = time.time()
     tpp = max(1, int(threads_per_proc or 1))
     deadline = (t0 + max_seconds) if max_seconds else 0.0   # 오토튜닝 시간상자(0=무제한)
+    exc = _excl.Matcher(exclude or ())
 
-    # 루트 직속: 파일은 코디네이터가 직접 세고, 자식 디렉터리는 작업 단위로.
-    opts = {"one_fs": bool(one_file_system), "hardlink_dedup": bool(hardlink_dedup)}
+    opts = {"one_fs": bool(one_file_system), "hardlink_dedup": bool(hardlink_dedup),
+            # 롱테일 분할: 이 초보다 오래 돈 단위가 노는 프로세스를 보면 안 연 하위 폴더를 돌려보낸다.
+            # 오토튜닝(시간상자)에선 끈다 — 짧은 측정이 쪼개지면 처리량 비교가 흔들린다.
+            "spill_secs": 0.0 if deadline else max(0.0, float(spill_secs or 0)),
+            "exclude": _excl.normalize(exclude or [])}
     total_bytes = 0
     total_files = 0
     errors = 0
-    child_dirs: List[str] = []
-    root_dev = None
-    root_hl = _HardLinks()
-    try:
-        rst = os.stat(root)   # 루트가 심볼릭 링크면 대상 폴더 — 단위 스캔·threads 엔진과 같게(23회차 점검: 링크 자체 95B)
-        total_bytes += _entry_bytes(rst, size_mode)
-        if one_file_system:
-            root_dev = rst.st_dev
-    except OSError:
-        pass
-    try:
-        with os.scandir(root) as it:
-            for e in it:
-                try:
-                    if e.is_dir(follow_symlinks=False):
-                        if not _other_fs(e, root_dev):
-                            child_dirs.append(e.path)
-                    else:
-                        st = e.stat(follow_symlinks=False)
-                        eb = _entry_bytes(st, size_mode)
-                        if hardlink_dedup and st.st_nlink > 1:
-                            eb = root_hl.bytes_for(st, eb)
-                        total_bytes += eb
-                        total_files += 1
-                        if (total_files & 4095) == 0 and _expired(deadline):
-                            break                      # 루트 직속 파일이 거대해도 시간상자 준수
-                except OSError:
-                    errors += 1
-    except OSError as exc:
-        return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
-
     total_dirs = 1   # 루트 자신
+    n_excl = [0]     # 제외한 디렉터리 수(안내용)
     per_top = []
-    n_units = len(child_dirs)
     failed_units: list = []     # 워커 실패(예외) — 0바이트 성공으로 합치지 않고 따로 보고한다
     workers_live: dict = {}     # 단위 경로 → 마지막 진행 보고(파일/바이트/현재 경로/pid/시각)
-    # 단위 간 하드링크 중복 차감: 먼저 끝난 단위(또는 루트 직속 파일)가 용량을 갖고, 나중 단위는 차감한다.
-    hl_seen = set(root_hl.open().keys())
+    n_spilled = 0               # 롱테일 분할로 돌려받아 다시 나눈 폴더 수(진단용)
     hl_dup_bytes = 0
+    top_acc: dict = {}          # 1단계 폴더 → [bytes, files, dirs, 실패 단위, 오류, 작업 시간(초)]
+    top_pending: dict = {}      # 1단계 폴더 → 아직 끝나지 않은 단위 수(중지 시 '부분 값' 표시)
+    prior_secs = 0.0            # 이전 세션까지의 활성 시간(재개)
+    done_n = 0
+    ck = _Checkpoint(checkpoint) if checkpoint else None
+    resumed = None
+    try:
+        resumed = ck.load() if ck is not None else None
+    except Exception:  # noqa: BLE001 — 저장분을 못 읽으면 처음부터(정확성 우선)
+        resumed = None
 
-    if child_dirs:
+    def _acc(top):
+        return top_acc.setdefault(top, [0, 0, 0, 0, 0, 0.0])
+
+    units: list = []            # [(논리 경로, 1단계 폴더, 재귀 여부, 저장 id 또는 None)]
+    if resumed is not None:
+        total_bytes = resumed["root_bytes"]          # 단위 값은 단위 간 하드링크 중복을 뺀 뒤 저장했다
+        total_files = resumed["root_files"]
+        errors = resumed["root_errors"]
+        n_excl[0] = resumed["root_excluded"]
+        hl_dup_bytes = resumed["hl_dup_bytes"]
+        n_spilled = resumed["spilled"]
+        prior_secs = resumed["active_secs"]
+        hl_seen = set(resumed["hl"])
+        for u in resumed["units"]:
+            if u["state"] == "done":
+                total_bytes += u["bytes"]
+                total_files += u["files"]
+                total_dirs += u["dirs"]
+                errors += u["errors"]
+                n_excl[0] += u["excluded"]
+                a = _acc(u["top"])
+                a[0] += u["bytes"]
+                a[1] += u["files"]
+                a[2] += u["dirs"]
+                a[4] += u["errors"]
+                a[5] += u["secs"]
+                done_n += 1
+            else:                                      # pending·failed(다시 시도)
+                units.append((u["path"], u["top"], u["rec"], u["id"]))
+                top_pending[u["top"]] = top_pending.get(u["top"], 0) + 1
+                _acc(u["top"])
+    else:
+        child_dirs: List[str] = []
+        root_dev = None
+        root_hl = _HardLinks()
+        try:
+            rst = os.stat(root)   # 루트가 심볼릭 링크면 대상 폴더 — 단위 스캔·threads 엔진과 같게(23회차 점검: 링크 자체 95B)
+            total_bytes += _entry_bytes(rst, size_mode)
+            if one_file_system:
+                root_dev = rst.st_dev
+        except OSError:
+            pass
+        try:
+            with os.scandir(root) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            if not _other_fs(e, root_dev):
+                                if exc.active and exc(e.path):
+                                    n_excl[0] += 1
+                                else:
+                                    child_dirs.append(e.path)
+                        else:
+                            st = e.stat(follow_symlinks=False)
+                            eb = _entry_bytes(st, size_mode)
+                            if hardlink_dedup and st.st_nlink > 1:
+                                eb = root_hl.bytes_for(st, eb)
+                            total_bytes += eb
+                            total_files += 1
+                            if (total_files & 4095) == 0 and _expired(deadline):
+                                break                      # 루트 직속 파일이 거대해도 시간상자 준수
+                    except OSError:
+                        errors += 1
+        except OSError as exc_:
+            return {"ok": False, "error": "%s: %s" % (type(exc_).__name__, exc_)}
+        # 단위 간 하드링크 중복 차감: 먼저 끝난 단위(또는 루트 직속 파일)가 용량을 갖고, 나중 단위는 차감한다.
+        hl_seen = set(root_hl.open().keys())
+        if child_dirs:
+            # 적응형 깊이 분할: 1단계 자식이 프로세스보다 적으면 더 깊이 펼쳐 병렬 단위를
+            # 늘린다(자식 적은 영역의 작업 불균형 완화). 펼친 부모는 직속 파일만, 자식은
+            # 재귀로 스캔 → 누락/중복 없음. per_top 은 원래 1단계 자식(top)으로 합산.
+            # 목표는 요청한 프로세스 수 기준이다(예전엔 min(processes, 최초 자식 수) 로 묶어,
+            # 자식이 1~2개인 루트에선 목표 4~8 에서 펼치기를 멈춰 프로세스가 놀았다).
+            plan = _split_units(child_dirs, int(processes or 1), deadline=deadline, ref_dev=root_dev,
+                                exclude=exc, counter=n_excl)
+        else:
+            plan = []
+        ids = [None] * len(plan)
+        if ck is not None:
+            ids = ck.init(total_bytes, total_files, errors, n_excl[0], hl_seen, plan)
+        for (up, top, rec), uid in zip(plan, ids):
+            units.append((up, top, rec, uid))
+            top_pending[top] = top_pending.get(top, 0) + 1
+            _acc(top)
+
+    procs = max(1, min(int(processes or 1), len(units) or 1))
+    stopped = False
+
+    if units:
         import multiprocessing
         from concurrent.futures import ProcessPoolExecutor
-        # 적응형 깊이 분할: 1단계 자식이 프로세스보다 적으면 더 깊이 펼쳐 병렬 단위를
-        # 늘린다(자식 적은 영역의 작업 불균형 완화). 펼친 부모는 직속 파일만, 자식은
-        # 재귀로 스캔 → 누락/중복 없음. per_top 은 원래 1단계 자식(top)으로 합산.
-        # 목표는 요청한 프로세스 수 기준이다(예전엔 min(processes, 최초 자식 수) 로 묶어,
-        # 자식이 1~2개인 루트에선 목표 4~8 에서 펼치기를 멈춰 프로세스가 놀았다).
-        units = _split_units(child_dirs, int(processes or 1), deadline=deadline, ref_dev=root_dev)
-        n_units = len(units)
-        procs = max(1, min(int(processes or 1), n_units))
-        top_acc: dict = {}
-        global _PROG_Q
+        global _PROG_Q, _HUNGRY
         q = None
         ex = None
+        hungry = None
         try:
             ctx = multiprocessing.get_context("fork")
             q = ctx.Queue()
             _PROG_Q = q                       # fork 자식이 물려받는다
+            if opts["spill_secs"]:
+                hungry = _HUNGRY = ctx.Event()
             try:
                 ex = ProcessPoolExecutor(max_workers=procs, mp_context=ctx)
             except TypeError:                 # Python 3.6: mp_context 없음(리눅스 기본 fork)
                 ex = ProcessPoolExecutor(max_workers=procs)
         except (ValueError, AttributeError, OSError):   # fork 불가 환경 — 진행 보고 없이 진행
             _PROG_Q = None
+            _HUNGRY = hungry = None
             q = None
             ex = ProcessPoolExecutor(max_workers=procs)
         try:
@@ -492,28 +828,28 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
 
             def _submit_more():
                 nonlocal next_j
-                while next_j < n_units and len(futs) < window:
-                    upath, top, rec = units[next_j]
-                    sp = (_remap(upath, root, node_mounts[next_j % len(node_mounts)])
-                          if node_mounts else upath)
+                while next_j < len(units) and len(futs) < window:
+                    upath, top, rec, uid = units[next_j]
+                    nm = node_mounts[next_j % len(node_mounts)] if node_mounts else None
+                    sp = _remap(upath, root, nm) if nm else upath
                     try:
                         f = ex.submit(scan_subtree, sp, size_mode, 0, tpp if rec else 1, rec, deadline, opts)
-                    except (RuntimeError, OSError) as exc:   # BrokenProcessPool(워커가 죽음)도 RuntimeError
+                    except (RuntimeError, OSError) as exc_:   # BrokenProcessPool(워커가 죽음)도 RuntimeError
                         # 워커가 죽어 풀이 깨지면 남은 단위는 '실패'로 남기고 멈춘다 — 예전처럼 부분 결과를 돌려준다
                         # (창으로 바꾼 뒤 BrokenProcessPool 이 전체를 중단시켰다, 24회차 점검)
-                        while next_j < n_units:
-                            _u, _top, _r = units[next_j]
+                        while next_j < len(units):
+                            _u, _top, _r, _uid = units[next_j]
                             failed_units.append({"path": _u, "top": _top,
-                                                 "error": "%s: %s" % (type(exc).__name__, exc)})
-                            a = top_acc.setdefault(_top, [0, 0, 0, 0, 0])
-                            a[3] += 1
+                                                 "error": "%s: %s" % (type(exc_).__name__, exc_)})
+                            _acc(_top)[3] += 1
+                            if ck is not None and _uid is not None:
+                                ck.fail(_uid, "%s: %s" % (type(exc_).__name__, exc_))
                             next_j += 1
                         return
-                    futs[f] = (top, sp)
+                    futs[f] = (top, sp, nm, uid)
                     f.add_done_callback(doneq.put)
                     next_j += 1
-            _submit_more()
-            done_n = 0
+
             last_prog = 0.0
 
             def _drain():
@@ -526,7 +862,78 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         return
                     workers_live[unit] = {"pid": pid, "files": f, "bytes": b, "dir": cur, "ts": ts}
 
+            def _handle(fut):
+                nonlocal total_bytes, total_files, total_dirs, errors, hl_dup_bytes, n_spilled, done_n
+                top, sp, nm, uid = futs.pop(fut)
+                workers_live.pop(sp, None)
+                if fut.cancelled():
+                    return                     # 중지로 시작 못 한 단위 — 저장분엔 '미완료'로 남아 재개 때 훑는다
+                try:
+                    res_t = fut.result()
+                    _, b, f, d, e = res_t[:5]
+                    open_hl = res_t[5] if len(res_t) > 5 else {}
+                    spill = res_t[6] if len(res_t) > 6 else []
+                    usecs = float(res_t[7]) if len(res_t) > 7 else 0.0
+                    ux = int(res_t[8]) if len(res_t) > 8 else 0
+                except Exception as exc_:    # noqa: BLE001 — 한 단위 실패가 전체를 막지 않되, 성공으로 위장하지 않는다
+                    if stopped:
+                        return                 # 중지하며 끝낸 워커 — 실패가 아니라 미완료(재개 때 다시)
+                    failed_units.append({"path": sp, "top": top,
+                                         "error": "%s: %s" % (type(exc_).__name__, exc_)})
+                    _acc(top)[3] += 1
+                    top_pending[top] = max(0, top_pending.get(top, 1) - 1)
+                    if ck is not None and uid is not None:
+                        ck.fail(uid, "%s: %s" % (type(exc_).__name__, exc_))
+                    done_n += 1
+                    return
+                new_hl = []
+                for k, kb in open_hl.items():   # 다른 단위가 이미 센 inode 면 이 단위 몫에서 뺀다
+                    if k in hl_seen:
+                        b -= kb
+                        hl_dup_bytes += kb
+                    else:
+                        hl_seen.add(k)
+                        new_hl.append(k)
+                total_bytes += b
+                total_files += f
+                total_dirs += d
+                errors += e
+                n_excl[0] += ux
+                a = _acc(top)
+                a[0] += b
+                a[1] += f
+                a[2] += d
+                a[4] += e                  # 이 1단계 폴더 아래 읽기 오류 수(오류 목록에 이름이 보이게)
+                a[5] += usecs              # 이 1단계 폴더를 훑는 데 든 작업 시간(초, 단위 합)
+                if spill:                  # 돌려받은 안 연 폴더 → 같은 1단계 폴더 몫의 새 단위(논리 경로로)
+                    n_spilled += len(spill)
+                    for p_ in spill:
+                        lp = os.path.join(root, os.path.relpath(p_, nm)) if nm else p_
+                        nid = ck.add(lp, top, True) if ck is not None else None
+                        units.append((lp, top, True, nid))
+                        top_pending[top] = top_pending.get(top, 0) + 1
+                top_pending[top] = max(0, top_pending.get(top, 1) - 1)
+                if ck is not None and uid is not None:
+                    ck.done(uid, b, f, d, e, usecs, ux, new_hl)
+                done_n += 1
+
+            _submit_more()
             while futs:
+                if stop_event is not None and stop_event.is_set():
+                    stopped = True
+                    # 이미 끝난 결과는 받아 두고(저장), 시작 전 작업은 취소, 도는 워커는 끝낸다 — 그 단위들은
+                    # 저장분에 '미완료'로 남아 재개 때 처음부터 훑는다(부분 값을 섞지 않아 합계가 정확하다)
+                    try:
+                        while True:
+                            _handle(doneq.get_nowait())
+                    except _queue.Empty:
+                        pass
+                    # 취소(cancel)는 하지 않는다 — 워커를 끝내면 풀이 남은 작업에 '깨진 풀' 오류를 넣는데, 이미 취소된
+                    # 작업이면 파이썬 내부에서 InvalidStateError 가 났다(결과엔 영향 없지만 관리 스레드가 죽음)
+                    _kill_pool(ex)
+                    futs.clear()
+                    workers_live.clear()
+                    break
                 done = []
                 try:
                     done.append(doneq.get(timeout=0.5))
@@ -536,84 +943,79 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     pass
                 _drain()
                 for fut in done:
-                    top, sp = futs.pop(fut)
-                    workers_live.pop(sp, None)
-                    try:
-                        res_t = fut.result()
-                        _, b, f, d, e = res_t[:5]
-                        open_hl = res_t[5] if len(res_t) > 5 else {}
-                    except Exception as exc:    # noqa: BLE001 — 한 단위 실패가 전체를 막지 않되, 성공으로 위장하지 않는다
-                        failed_units.append({"path": sp, "top": top,
-                                             "error": "%s: %s" % (type(exc).__name__, exc)})
-                        a = top_acc.setdefault(top, [0, 0, 0, 0, 0])
-                        a[3] += 1
-                        done_n += 1
-                        continue
-                    for k, kb in open_hl.items():   # 다른 단위가 이미 센 inode 면 이 단위 몫에서 뺀다
-                        if k in hl_seen:
-                            b -= kb
-                            hl_dup_bytes += kb
-                        else:
-                            hl_seen.add(k)
-                    total_bytes += b
-                    total_files += f
-                    total_dirs += d
-                    errors += e
-                    a = top_acc.setdefault(top, [0, 0, 0, 0, 0])
-                    a[0] += b
-                    a[1] += f
-                    a[2] += d
-                    a[4] += e                  # 이 1단계 폴더 아래 읽기 오류 수(오류 목록에 이름이 보이게)
-                    done_n += 1
+                    if fut in futs:
+                        _handle(fut)
                 _submit_more()
+                if hungry is not None:         # 남은 단위가 없고 노는 프로세스가 있으면 '배고픔'
+                    if next_j >= len(units) and len(futs) < procs:
+                        hungry.set()
+                    else:
+                        hungry.clear()
                 now = time.time()
+                if ck is not None:
+                    ck.flush(prior_secs + (now - t0), hl_dup_bytes, n_spilled)
                 if on_progress and (done or (now - last_prog) >= 1.0):
                     last_prog = now
                     live = sorted(workers_live.values(), key=lambda w: w["pid"])
-                    on_progress({"done": done_n, "units": n_units,
-                                 "elapsed": now - t0,
+                    on_progress({"done": done_n, "units": done_n + (len(units) - next_j) + len(futs),
+                                 "elapsed": now - t0, "active_secs": prior_secs + (now - t0),
                                  "files": total_files + sum(w["files"] for w in live),
                                  "bytes": total_bytes + sum(w["bytes"] for w in live),
                                  "workers": [{"pid": w["pid"], "dir": w["dir"], "files": w["files"],
                                               "bytes": w["bytes"]} for w in live],
                                  "failed": len(failed_units)})
         finally:
-            ex.shutdown(wait=True)
+            try:
+                ex.shutdown(wait=not stopped)
+            except Exception:  # noqa: BLE001
+                pass
             _PROG_Q = None
+            _HUNGRY = None
             if q is not None:
                 try:
                     q.close()
                 except Exception:  # noqa: BLE001
                     pass
-        for top, v in top_acc.items():
-            per_top.append({"path": top, "bytes": v[0], "files": v[1], "dirs": v[2],
-                            "failed_units": v[3], "errors": v[4] if len(v) > 4 else 0})
-    else:
-        procs = 1
-
-    per_top.sort(key=lambda x: x["bytes"], reverse=True)
     elapsed = time.time() - t0
+    if ck is not None:
+        try:
+            ck.flush(prior_secs + elapsed, hl_dup_bytes, n_spilled, force=True)
+        finally:
+            ck.close()
+    for top, v in top_acc.items():
+        per_top.append({"path": top, "bytes": v[0], "files": v[1], "dirs": v[2],
+                        "failed_units": v[3], "errors": v[4],
+                        "scan_secs": round(v[5], 6),
+                        # 중지로 끝나지 않은 단위가 남은 1단계 폴더 — 값은 하한(재개하면 채워진다)
+                        "pending_units": top_pending.get(top, 0) if stopped else 0})
+    per_top.sort(key=lambda x: x["bytes"], reverse=True)
     return {
-        "ok": True, "root": root, "processes": procs, "units": n_units,
+        "ok": True, "root": root, "processes": procs, "units": done_n + (len(units) if stopped else 0),
         "threads_per_proc": tpp,
         "size_mode": size_mode, "node_mounts": list(node_mounts or []),
         "total_bytes": total_bytes, "total_files": total_files, "total_dirs": total_dirs,
         "error_count": errors, "elapsed": elapsed,
+        "active_secs": prior_secs + elapsed,         # 이전 세션 포함 실제로 훑은 시간(재개 합산)
+        "resumed": resumed is not None,
+        "stopped": stopped,
         "dirs_per_sec": (total_dirs / elapsed) if elapsed > 0 else 0,
         "files_per_sec": (total_files / elapsed) if elapsed > 0 else 0,
         "per_top": per_top,
         # 워커 실패(예외로 끝난 단위) — 합계에 들어가지 않은 부분. 비어 있지 않으면 결과는 '부분'이다.
         "failed_units": failed_units,
-        "complete": not failed_units,
+        "complete": not failed_units and not stopped,
         "one_file_system": bool(one_file_system),
         "hardlink_dedup": bool(hardlink_dedup),
         "hardlink_cross_unit_bytes": hl_dup_bytes,   # 단위 사이에서 중복이라 뺀 용량(진단용)
+        "spilled_dirs": n_spilled,                   # 롱테일 분할로 다시 나눈 폴더 수
+        "excluded_dirs": n_excl[0],                  # 제외 규칙으로 뺀 디렉터리 수
+        "exclude": opts["exclude"],
     }
 
 
 def write_run_db(db_path: str, root: str, result: dict, *,
                  size_mode: str = "disk", started: Optional[float] = None,
-                 run_id: Optional[int] = None) -> int:
+                 run_id: Optional[int] = None, status: Optional[str] = None) -> int:
     """parallel_scan 결과(루트 + 1단계 자식)를 표준 per-run DB 로 기록한다.
 
     pscan 은 깊은 트리를 만들지 않으므로 directories 에 **루트 + 1단계 자식만** 넣는다
@@ -646,11 +1048,16 @@ def write_run_db(db_path: str, root: str, result: dict, *,
 
     # 워커 실패가 있으면 '완료'가 아니라 'error'(부분 집계)로 저장한다 — 0바이트 성공으로 위장하지 않는다.
     failed = list(result.get("failed_units") or [])
-    status = "error" if failed else "done"
+    if status is None:
+        status = "paused" if result.get("stopped") else ("error" if failed else "done")
     err_text = None
     if failed:
         err_text = "워커 실패 %d개(부분 집계): " % len(failed) + "; ".join(
             "%s: %s" % (f.get("path"), f.get("error")) for f in failed[:3])
+    active_secs = float(result.get("active_secs") or result.get("elapsed") or 0)
+    sum_secs = sum(float(c.get("scan_secs") or 0) for c in per_top)
+    import json as _json
+    excl_rules = _json.dumps(list(result.get("exclude") or []), ensure_ascii=False) if result.get("exclude") else None
 
     # 비 UTF-8 이름(EUC-KR 등)도 저장되게 DB 경계 변환(단일 소스 db.db_text) — 예전엔 스캔이 다 끝난 뒤
     # 여기서 UnicodeEncodeError 로 결과 전체가 버려졌다.
@@ -685,6 +1092,11 @@ def write_run_db(db_path: str, root: str, result: dict, *,
                              (run_id,))
             except Exception:  # noqa: BLE001 — 옛 DB 에 칸이 없으면 무시
                 pass
+        try:   # 소요 시간(재개 합산 활성 시간)·제외 조건 — 중지해도 남는다(사용자 요청)
+            conn.execute("UPDATE scan_runs SET elapsed_accum=?, exclude_rules=?, excluded_dirs=? WHERE id=?",
+                         (active_secs, excl_rules, int(result.get("excluded_dirs") or 0), run_id))
+        except Exception:  # noqa: BLE001 — 옛 스키마
+            pass
         conn.execute(
             "INSERT INTO directories (%s) VALUES (%s)" % (_dcols, _ph),
             (run_id, None, root, os.path.basename(root.rstrip("/")) or root, 0, "done",
@@ -706,6 +1118,9 @@ def write_run_db(db_path: str, root: str, result: dict, *,
             nerr = int(c.get("errors", 0) or 0)
             unit_err += nerr
             msg = []
+            npend = int(c.get("pending_units", 0) or 0)
+            if npend:
+                msg.append("중지로 %d개 작업이 남음 — 부분 값(재개하면 채워짐)" % npend)
             if nfail:
                 msg.append("워커 실패 %d개 — 부분 집계(이 아래 일부 미포함)" % nfail)
             if nerr:
@@ -718,6 +1133,16 @@ def write_run_db(db_path: str, root: str, result: dict, *,
                  int(c.get("files", 0)), 0,
                  int(c.get("bytes", 0)), int(c.get("bytes", 0)), int(c.get("files", 0)), now,
                  " · ".join(msg) or None))
+            try:   # 이 1단계 폴더를 훑는 데 든 작업 시간(초) — 하위 폴더 행이 없어 자기분=합계
+                conn.execute("UPDATE directories SET scan_secs=?, total_scan_secs=? WHERE run_id=? AND path=? AND depth=1",
+                             (float(c.get("scan_secs") or 0), float(c.get("scan_secs") or 0), run_id, cp))
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            conn.execute("UPDATE directories SET total_scan_secs=?, excluded_count=? WHERE id=?",
+                         (sum_secs, int(result.get("excluded_dirs") or 0), root_id))
+        except Exception:  # noqa: BLE001
+            pass
         root_err = int(result.get("error_count", 0) or 0) - unit_err
         if root_err > 0:                       # 루트 자신(직속 파일·1단계 폴더 목록) 읽기 오류
             conn.execute("UPDATE directories SET error=? WHERE id=?",

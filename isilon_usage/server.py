@@ -48,6 +48,7 @@ from . import isilon_api as isilonmod
 from . import powerstore_api as powerstoremod
 from . import storage_status as storagemod
 from . import auth as authmod
+from . import excludes as exclmod
 from . import audit as auditmod
 from . import upgrade as upgrademod
 from . import ask as askmod
@@ -670,7 +671,11 @@ def build_status(conn, run_id: Optional[int], *, samples: int = 150, top: int = 
     eta = mgrmod.estimate_eta_seconds(r["phase"], _p, total_dirs, discovered, _e, prev_total_dirs,
                                       already=int(r.get("sizing_from_processed") or 0)
                                       if (r["phase"] == "sizing" and r.get("sizing_from_active") is not None) else 0,
-                                      prev_total_files=prev_total_files, files_done=r.get("total_files"))
+                                      prev_total_files=prev_total_files, files_done=r.get("total_files"),
+                                      backend=r.get("backend"))
+    if r.get("backend") == "pscan" and not finished:
+        # pscan 의 처리 수는 작업 단위 수 — 진행률(%)은 지난 완료 스캔 파일 수 대비로(없으면 표시 안 함)
+        dir_progress = mgrmod.files_progress(prev_total_files, r.get("total_files"))
 
     # 최신 자원 샘플 + 시계열(스파크라인용). 구버전 DB(scanner_cpu/du_cpu 없음) 호환.
     _cols = ("ts, mem_percent, mem_used, mem_total, swap_used, cpu_percent, "
@@ -798,11 +803,21 @@ def build_status(conn, run_id: Optional[int], *, samples: int = 150, top: int = 
     }
 
 
+def _dir_extra_cols(conn) -> str:
+    """디렉터리별 소요 시간·제외 수 칸(스키마 14) — 옛 per-run DB 에는 없으니 있을 때만 읽는다."""
+    try:
+        have = {r[1] for r in conn.execute("PRAGMA table_info(directories)")}
+    except Exception:  # noqa: BLE001
+        return ""
+    return (", scan_secs, total_scan_secs, excluded_count"
+            if {"scan_secs", "total_scan_secs", "excluded_count"} <= have else "")
+
+
 def list_children(conn, run_id: int, parent_id: Optional[int], *, limit: int = 200) -> dict:
     # 정렬은 화면에 보이는 크기(집계 전이면 own_bytes)로 — total_bytes 만 보면 집계 전 큰 폴더가 '나머지'로 숨었다
     _sz = "(CASE WHEN total_bytes>0 THEN total_bytes ELSE own_bytes END)"
-    _cols = ("SELECT id, path, name, depth, file_count, subdir_count, own_bytes, total_bytes, total_files, status, error "
-             "FROM directories WHERE run_id=? AND ")
+    _cols = ("SELECT id, path, name, depth, file_count, subdir_count, own_bytes, total_bytes, total_files, status, error"
+             + _dir_extra_cols(conn) + " FROM directories WHERE run_id=? AND ")
     if parent_id is None:
         rows = conn.execute(_cols + "parent_id IS NULL ORDER BY " + _sz + " DESC LIMIT ?", (run_id, limit + 1)).fetchall()
     else:
@@ -849,6 +864,8 @@ _TOP_SORT_COLS = {
     "subdirs": "subdir_count",
     "depth": "depth",
     "path": "path",
+    # 디렉터리별 스캔 소요 시간(하위 포함, 작업 시간) — 오래 걸린 폴더 찾기(사용자 요청)
+    "secs": "COALESCE(total_scan_secs, scan_secs, 0)",
 }
 
 
@@ -861,10 +878,13 @@ def list_top_dirs(conn, run_id, *, under_id=None, rel_depth=None,
                  0/None 이면 깊이 제한 없이 하위 전체.
     - sort/order: 정렬 컬럼(_TOP_SORT_COLS)과 방향(asc/desc).
     """
+    _extra = _dir_extra_cols(conn)
+    if str(sort) == "secs" and not _extra:
+        sort = "size"                       # 옛 DB(소요 시간 칸 없음)
     sort_expr = _TOP_SORT_COLS.get(str(sort), _TOP_SORT_COLS["size"])
     order_sql = "ASC" if str(order).lower() == "asc" else "DESC"
     _cols = ("id, path, name, depth, file_count, subdir_count, "
-             "own_bytes, total_bytes, total_files, status, error")   # 읽기 오류 표시(34회차 점검: '완료 0 B'로만 보임)
+             "own_bytes, total_bytes, total_files, status, error" + _extra)   # 읽기 오류 표시(34회차 점검: '완료 0 B'로만 보임)
 
     where = ["run_id=?"]
     params = [run_id]
@@ -932,7 +952,7 @@ def search_dirs(pconn, run_id: int, q: str, *, limit: int = 200) -> dict:
     _order = "total_bytes" if _done else "(CASE WHEN total_bytes>0 THEN total_bytes ELSE own_bytes END)"
     rows = pconn.execute(
         """SELECT id, path, name, depth, file_count, subdir_count,
-                  own_bytes, total_bytes, total_files, status
+                  own_bytes, total_bytes, total_files, status""" + _dir_extra_cols(pconn) + """
            FROM directories WHERE run_id=? AND path LIKE ? ESCAPE '\\'
            ORDER BY """ + _order + """ DESC LIMIT ?""",
         (run_id, "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%", limit + 1),
@@ -1788,6 +1808,10 @@ class ScanController:
         _merr = _unmask_settings(new, self.settings)
         if _merr:
             return {"ok": False, "_status": 400, "reason": _merr}
+        if "scan_exclude" in new:          # 제외 디렉터리 규칙 검사(모든 폴더를 빼는 '/'·'*' 등은 거부)
+            _xe = exclmod.validate(new.get("scan_exclude"))
+            if _xe:
+                return {"ok": False, "_status": 400, "reason": _xe}
         # 작업 보호 비밀번호: op_lock(체크) + op_password(새 비번)
         #  - op_lock 거짓 → 보호 해제(비밀번호 제거)
         #  - op_lock 참 + 새 비번 있음 → 설정/변경(+info.MD 기록)
@@ -2494,11 +2518,18 @@ class ScanController:
     def _start_scan_locked(self, path: str, *, backend=None, size_mode=None,
                            one_file_system=None, engine=None,
                            processes=None, threads=None, confirm_outside=False,
-                           auto_restart=False, fold_depth=None, allow_empty=False) -> dict:
+                           auto_restart=False, fold_depth=None, allow_empty=False, exclude=None) -> dict:
         path = os.path.abspath(path)
         ok, err = self.scan_path_check(path, confirm_outside)
         if not ok:
             return err
+        # 제외 디렉터리: 지정하지 않으면 설정(scan_exclude) — 예약·포탈·반복 스캔도 같은 규칙(단일 소스 excludes.py)
+        if exclude is None:
+            exclude = self.settings.get("scan_exclude") or []
+        _bad = exclmod.validate(exclude)
+        if _bad:
+            return {"ok": False, "reason": _bad}
+        exclude = exclmod.for_root(exclude, path)
         dup = self._active_scan_on(path)
         if dup is not None:
             self._log("scan start 거부: %s 는 이미 스캔 #%s 가 진행 중(중복 방지)" % (path, dup))
@@ -2547,7 +2578,7 @@ class ScanController:
                 self._auto_restart[scan_id] = {
                     "path": path, "backend": backend, "size_mode": size_mode,
                     "one_file_system": one_file_system, "engine": engine,
-                    "processes": processes, "threads": threads,
+                    "processes": processes, "threads": threads, "exclude": list(exclude),
                 }
             self._save_auto_restart()       # 재시작·업그레이드 후에도 반복이 살아남도록 디스크에 기록
         self._log("scan #%d start: %s (engine=%s, backend=%s, size=%s, x=%s, ro=%s, loop=%s)" % (
@@ -2566,6 +2597,7 @@ class ScanController:
                 "min_free_gb": int(self.settings.get("min_free_gb", 0) or 0),
                 "hardlink_dedup": bool(self.settings.get("hardlink_dedup", True)),
                 "check_readonly": bool(self.settings.get("check_readonly", True)),
+                "exclude": list(exclude),
                 "ts": time.time(),
             }
             self._save_settings(merged)
@@ -2574,17 +2606,17 @@ class ScanController:
         if engine == "pscan":
             self._launch_pscan(scan_id, db_path, path, size_mode,
                                processes=processes, threads=threads,
-                               one_file_system=one_file_system)
+                               one_file_system=one_file_system, exclude=exclude)
         else:
             self._launch(scan_id, db_path, path, backend, size_mode,
-                         one_file_system, resume=False, fold_depth=fold_depth)
+                         one_file_system, resume=False, fold_depth=fold_depth, exclude=exclude)
         return {"ok": True, "scan_id": scan_id, "db_path": db_path,
                 "root_path": path, "backend": backend, "size_mode": size_mode,
                 "engine": engine, "processes": processes, "threads": threads,
                 "mount_readonly": readonly}
 
     def _launch(self, scan_id, db_path, path, backend, size_mode,
-                one_file_system, *, resume: bool, fold_depth=None, max_depth=None) -> None:
+                one_file_system, *, resume: bool, fold_depth=None, max_depth=None, exclude=None) -> None:
         """워커 스레드에서 스캔을 실행하고, 끝나면 알림/보존 정리를 수행한다.
 
         fold_depth/max_depth: None 이면 설정값을, 값이 주어지면 이번 스캔만 그 값으로 오버라이드.
@@ -2597,7 +2629,8 @@ class ScanController:
             try:
                 mc = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
                 mgrmod.update_scan(mc, scan_id, opt_one_fs=1 if one_file_system else 0,
-                                   opt_fold_depth=eff_fold, opt_max_depth=eff_max)
+                                   opt_fold_depth=eff_fold, opt_max_depth=eff_max,
+                                   opt_exclude=json.dumps(list(exclude or []), ensure_ascii=False))
                 mc.commit(); mc.close()
             except Exception:  # noqa: BLE001 — 기록 실패가 스캔을 막지 않는다(재개 땐 설정값으로 폴백)
                 pass
@@ -2620,6 +2653,7 @@ class ScanController:
                     manager_db=mgrmod.manager_db_path(self.data_dir),
                     manager_scan_id=scan_id,
                     on_scanner=_reg_scanner,
+                    exclude=exclude,
                 )
             except Exception as exc:
                 try:
@@ -2668,7 +2702,7 @@ class ScanController:
         return None
 
     def _launch_pscan(self, scan_id, db_path, path, size_mode,
-                      processes=None, threads=None, one_file_system=False) -> None:
+                      processes=None, threads=None, one_file_system=False, resume=False, exclude=None) -> None:
         """멀티프로세스(pscan) 엔진으로 '빠른 용량' 스캔을 실행한다.
 
         GIL 우회로 스레드 대비 처리량이 크게 오른다(측정 4워커 5.48배). 깊은 트리는
@@ -2677,12 +2711,14 @@ class ScanController:
         """
         from . import pscan as pscanmod
         stop = threading.Event()
-        try:   # 시작 옵션 기록(재개=재스캔 때도 같은 -x 로)
-            mc = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
-            mgrmod.update_scan(mc, scan_id, opt_one_fs=1 if one_file_system else 0)
-            mc.commit(); mc.close()
-        except Exception:  # noqa: BLE001
-            pass
+        if not resume:
+            try:   # 시작 옵션 기록(재개 때도 같은 -x·제외 규칙으로)
+                mc = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
+                mgrmod.update_scan(mc, scan_id, opt_one_fs=1 if one_file_system else 0,
+                                   opt_exclude=json.dumps(list(exclude or []), ensure_ascii=False))
+                mc.commit(); mc.close()
+            except Exception:  # noqa: BLE001
+                pass
         hl_dedup = bool(self.settings.get("hardlink_dedup", True))
         procs = max(1, int(processes or self.settings.get("scan_workers", 4) or 4))
         # 프로세스당 stat 스레드(고지연 NAS 왕복 은닉). 오토튜닝 값이 있으면 그것, 없으면 설정.
@@ -2702,14 +2738,27 @@ class ScanController:
                 import socket as _sock
                 dbmod.init_db(db_path)
                 pc0 = dbmod.connect(db_path)
-                pc0.execute(
-                    "INSERT INTO scan_runs (root_path,status,phase,backend,size_mode,"
-                    "started_at,updated_at,scanner_pid,hostname,app_version) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                    (dbmod.db_text(os.path.abspath(path)), "sizing", "sizing", "pscan", size_mode,   # 비 UTF-8 경로(33회차)
-                     started, started, os.getpid(), _sock.gethostname(), __version__))
-                run_id = pc0.execute(
-                    "SELECT id FROM scan_runs ORDER BY id DESC LIMIT 1").fetchone()[0]
+                run_id = None
+                if resume:   # 저장된 단위별 결과가 있는 run 이면 그 run 으로 이어서(끝난 단위는 건너뜀)
+                    _lr = dbmod.latest_run_id(pc0)
+                    if _lr is not None and pc0.execute("SELECT 1 FROM pscan_meta WHERE run_id=?",
+                                                       (_lr,)).fetchone():
+                        run_id = _lr
+                        pc0.execute("UPDATE scan_runs SET status='sizing', phase='sizing', finished_at=NULL, "
+                                    "scanner_pid=?, app_version=?, updated_at=? WHERE id=?",
+                                    (os.getpid(), __version__, time.time(), run_id))
+                        _sr = pc0.execute("SELECT started_at FROM scan_runs WHERE id=?", (run_id,)).fetchone()
+                        if _sr and _sr[0]:
+                            started = float(_sr[0])
+                if run_id is None:
+                    pc0.execute(
+                        "INSERT INTO scan_runs (root_path,status,phase,backend,size_mode,"
+                        "started_at,updated_at,scanner_pid,hostname,app_version) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (dbmod.db_text(os.path.abspath(path)), "sizing", "sizing", "pscan", size_mode,   # 비 UTF-8 경로(33회차)
+                         started, started, os.getpid(), _sock.gethostname(), __version__))
+                    run_id = pc0.execute(
+                        "SELECT id FROM scan_runs ORDER BY id DESC LIMIT 1").fetchone()[0]
                 pc0.commit(); pc0.close()
                 mon_stop = threading.Event()
                 monmod.ResourceMonitor(db_path, run_id, os.getpid(),
@@ -2728,6 +2777,8 @@ class ScanController:
                                            discovered_dirs=int(p.get("units", 0)),
                                            total_files=int(p.get("files", 0) or 0),
                                            scanned_bytes=int(p.get("bytes", 0) or 0),
+                                           # 활성 시간(재개 합산) — 중지·비정상 종료해도 소요 시간이 남는다
+                                           active_elapsed=float(p.get("active_secs") or 0),
                                            current_dir=(wdirs[0] if wdirs else None))
                         c.commit(); c.close()
                     except Exception:  # noqa: BLE001
@@ -2738,6 +2789,7 @@ class ScanController:
                                          scanned_bytes=int(p.get("bytes", 0) or 0),
                                          processed_dirs=int(p.get("done", 0)),
                                          total_dirs=int(p.get("units", 0)),
+                                         elapsed_accum=float(p.get("active_secs") or 0),
                                          active_workers=len(wl),
                                          worker_dirs=json.dumps(wdirs, ensure_ascii=False),
                                          current_dir=(wdirs[0] if wdirs else None))
@@ -2749,7 +2801,10 @@ class ScanController:
                 res = pscanmod.parallel_scan(path, processes=procs, threads_per_proc=tpp,
                                              size_mode=size_mode, on_progress=_prog,
                                              one_file_system=bool(one_file_system),
-                                             hardlink_dedup=hl_dedup)
+                                             hardlink_dedup=hl_dedup, exclude=exclude,
+                                             stop_event=stop,
+                                             # 단위별 결과 저장 — 중지·재시작 뒤 끝난 단위는 건너뛴다
+                                             checkpoint={"db": db_path, "run_id": run_id})
                 if not res.get("ok"):
                     raise RuntimeError(res.get("error") or "pscan 실패")
                 pscanmod.write_run_db(db_path, path, res, size_mode=size_mode,
@@ -2764,7 +2819,7 @@ class ScanController:
                     pass
                 # 워커 실패(예외)가 있으면 부분 집계 → 'error' 로 끝낸다(0바이트 성공으로 합치지 않음)
                 failed = list(res.get("failed_units") or [])
-                fin_status = "error" if failed else "done"
+                fin_status = "paused" if res.get("stopped") else ("error" if failed else "done")
                 fin_err = (("워커 실패 %d개(부분 집계): " % len(failed)) + "; ".join(
                     "%s: %s" % (f.get("path"), f.get("error")) for f in failed[:3])) if failed else None
                 try:   # 마운트 출처(포탈이 같은 파일시스템을 식별 — 크기만 같은 다른 볼륨을 합치지 않게)
@@ -2785,7 +2840,9 @@ class ScanController:
                                    discovered_dirs=int(res["total_dirs"]),
                                    error_dirs=int(res.get("error_count", 0)),
                                    fs_total_bytes=fs_total, fs_used_bytes=fs_used,
-                                   fs_free_bytes=fs_free, finished_at=time.time())
+                                   fs_free_bytes=fs_free, finished_at=time.time(),
+                                   active_elapsed=float(res.get("active_secs") or 0),
+                                   excluded_dirs=int(res.get("excluded_dirs") or 0))
                 c.commit(); c.close()
                 try:   # 진행 화면은 per-run 기록을 읽는다 — 디스크 사용량도 같은 값으로(예전엔 '사용 0 B')
                     pc = dbmod.connect(db_path)
@@ -2794,8 +2851,10 @@ class ScanController:
                     pc.commit(); pc.close()
                 except Exception:  # noqa: BLE001
                     pass
-                self._log("pscan #%d done: %s (%d procs, %.0f files/s)" % (
-                    scan_id, path, res.get("processes", 0), res.get("files_per_sec", 0)))
+                self._log("pscan #%d %s: %s (%d procs, %.0f files/s, 활성 %.0f초, 다시 나눈 폴더 %d, 제외 %d)" % (
+                    scan_id, "중지(끝난 단위 저장 — 재개하면 이어서)" if res.get("stopped") else fin_status, path,
+                    res.get("processes", 0), res.get("files_per_sec", 0), res.get("active_secs", 0),
+                    res.get("spilled_dirs", 0), res.get("excluded_dirs", 0)))
             except Exception as exc:  # noqa: BLE001
                 try:
                     c = dbmod.connect(mdb)
@@ -2870,7 +2929,7 @@ class ScanController:
                                 one_file_system=ar_cfg["one_file_system"],
                                 engine=ar_cfg["engine"], processes=ar_cfg["processes"],
                                 threads=ar_cfg["threads"], confirm_outside=True,
-                                auto_restart=True)
+                                auto_restart=True, exclude=ar_cfg.get("exclude"))
             from . import notify as notifymod
             webhook = self.settings.get("notify_webhook", "")
             if webhook:
@@ -3024,13 +3083,33 @@ class ScanController:
             mc.commit(); mc.close()
         except Exception:
             pass
-        if is_pscan:                            # pscan 은 부분 재개가 없으므로 전체 재스캔
+        _rx = dict(row).get("opt_exclude")
+        try:
+            r_excl = json.loads(_rx) if _rx else []
+        except (TypeError, ValueError):
+            r_excl = []
+        if is_pscan:
+            # 단위별 결과가 저장된 run 이면 끝난 단위는 건너뛰고 이어서(1.99.50). 저장분이 없는 옛 스캔만 처음부터.
+            _ck = False
             try:
-                os.remove(row["db_path"])       # 깨끗한 per-run DB 로 다시 기록(혼선 방지)
-            except OSError:
-                pass
+                from . import pscan as _ps
+                _pc = dbmod.connect(row["db_path"]) if os.path.exists(row["db_path"]) else None
+                if _pc is not None:
+                    try:
+                        _lr = dbmod.latest_run_id(_pc)
+                    finally:
+                        _pc.close()
+                    _ck = _lr is not None and _ps.checkpoint_info(row["db_path"], _lr) is not None
+            except Exception:  # noqa: BLE001
+                _ck = False
+            if not _ck:
+                try:
+                    os.remove(row["db_path"])   # 깨끗한 per-run DB 로 다시 기록(혼선 방지)
+                except OSError:
+                    pass
             self._launch_pscan(scan_id, row["db_path"], dbmod.fs_text(row["root_path"]), row["size_mode"],
-                               one_file_system=bool(dict(row).get("opt_one_fs") or 0))
+                               one_file_system=bool(dict(row).get("opt_one_fs") or 0),
+                               resume=_ck, exclude=r_excl)
         else:
             # 시작 때 옵션으로 이어 간다(예전엔 one_file_system 이 항상 False → 재개분이 하위 마운트로 넘어가
             # 과대 계상, fold/max_depth 는 현재 설정값). 옛 스캔(opt_* 없음)은 기존처럼 설정값.
@@ -3038,7 +3117,8 @@ class ScanController:
             _ofs = _r.get("opt_one_fs")
             self._launch(scan_id, _r["db_path"], dbmod.fs_text(_r["root_path"]), _r["backend"],
                          _r["size_mode"], bool(_ofs) if _ofs is not None else False, resume=True,
-                         fold_depth=_r.get("opt_fold_depth"), max_depth=_r.get("opt_max_depth"))
+                         fold_depth=_r.get("opt_fold_depth"), max_depth=_r.get("opt_max_depth"),
+                         exclude=r_excl)
         return {"ok": True, "scan_id": scan_id}
 
     # ----- 삭제 / 정리 -----
@@ -3097,11 +3177,25 @@ class ScanController:
         job = {"stop": stop, "progress": prog, "started": time.time(), "result": None, "thread": None}
         db_path = row["db_path"]
 
+        is_pscan = (row["backend"] == "pscan")
+
         def _run():
             try:
-                res = partial_aggregate(db_path, stop_event=stop, on_progress=prog.update,
-                                        manager_db=mgrmod.manager_db_path(self.data_dir),
-                                        manager_scan_id=scan_id)
+                if is_pscan:   # pscan: 저장된 작업 단위별 결과로 1단계 폴더 행을 만든다(1.99.50)
+                    from . import pscan as _ps
+                    res = _ps.partial_from_checkpoint(db_path)
+                    if res.get("ok"):
+                        try:
+                            _mc = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
+                            mgrmod.update_scan(_mc, scan_id, partial_agg_at=time.time(),
+                                               total_files=int(res["total_files"]), scanned_bytes=int(res["total_bytes"]))
+                            _mc.commit(); _mc.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+                else:
+                    res = partial_aggregate(db_path, stop_event=stop, on_progress=prog.update,
+                                            manager_db=mgrmod.manager_db_path(self.data_dir),
+                                            manager_scan_id=scan_id)
             except Exception as exc:  # noqa: BLE001
                 res = {"ok": False, "reason": "%s: %s" % (type(exc).__name__, exc)}
             job["result"] = res
@@ -3304,14 +3398,11 @@ class ScanController:
             rec = self._scans.get(scan_id)
         if not rec:
             return {"ok": False, "reason": "실행 중인 스캔이 아닙니다(이미 끝났을 수 있음)."}
-        # pscan(멀티프로세스)은 자식 프로세스가 끝까지 돌고 결과를 마지막에 한 번에
-        # 기록한다 — stop 이벤트를 parallel_scan 이 보지 않으므로 중간 중지가 안 된다.
-        # ok:True 로 거짓 성공을 알리지 말고 사실대로 알려준다(2026-06-15).
-        if rec.get("engine") == "pscan":
-            return {"ok": False, "engine": "pscan", "reason":
-                    "pscan(멀티프로세스)은 시작하면 중간에 멈출 수 없습니다. "
-                    "끝날 때까지 기다리거나, 다음 스캔부터 threads(스레드) 엔진을 쓰세요."}
         rec["stop"].set()
+        if rec.get("engine") == "pscan":
+            # pscan 도 멈출 수 있다 — 끝난 작업 단위의 결과는 저장돼 있고, 도는 중이던 단위만 재개 때 다시 훑는다
+            return {"ok": True, "scan_id": scan_id, "engine": "pscan",
+                    "note": "끝난 작업 단위의 용량·소요 시간은 저장했습니다. 재개하면 남은 단위만 이어서 훑습니다."}
         return {"ok": True, "scan_id": scan_id}
 
     def running_ids(self) -> list:
@@ -4861,6 +4952,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     auto_restart=_truthy(body.get("auto_restart")),
                     fold_depth=body.get("fold_depth"),   # None 이면 노드 설정값 사용
                     allow_empty=_truthy(body.get("allow_empty")),   # 이전 데이터가 있던 경로가 정말 비었을 때
+                    exclude=body.get("exclude"),         # 제외 디렉터리(None 이면 설정 scan_exclude)
                 )
                 self._send_json(result, status=200 if result.get("ok") else 400)
                 return

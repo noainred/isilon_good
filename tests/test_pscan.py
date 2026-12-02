@@ -76,7 +76,7 @@ def run_threads_per_proc() -> None:
         sub = os.path.join(base, "t0")
         s_serial = pscan.scan_subtree(sub, "apparent", 0, 1)
         s_thread = pscan.scan_subtree(sub, "apparent", 0, 8)
-        assert s_serial[1:] == s_thread[1:], (s_serial, s_thread)
+        assert s_serial[1:7] == s_thread[1:7], (s_serial, s_thread)   # [7] 은 소요 시간(초) — 다를 수 있다
         # parallel_scan: tpp 1/4/8 모두 레퍼런스와 일치(프로세스 수와 무관)
         for p in (1, 4):
             for tpp in (1, 4, 8):

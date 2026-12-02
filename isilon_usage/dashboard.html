@@ -814,6 +814,12 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <textarea id="setMounts" rows="3" class="setinput mono" style="width:100%; resize:vertical;"
                   placeholder="/mnt/isilon"></textarea>
       </label></div>
+      <div data-scat="scan"><label style="display:block; margin-top:12px;">스캔에서 제외할 디렉터리(기본값) — 한 줄에 하나
+        <textarea id="setExclude" rows="3" class="setinput mono" style="width:100%; resize:vertical;"
+                  placeholder="/mnt/hadoop/NFS/airflow/airflow_cluster_logs&#10;.snapshot&#10;*_tmp"></textarea>
+        <span class="sub">'/' 로 시작하면 그 경로(와 하위 전체), 이름만 쓰면 어디에 있든 그 이름의 폴더, '*'·'?' 패턴 가능.
+          제외한 폴더는 내려가지도 세지도 않아 용량·파일 수에 들어가지 않습니다. 예약·포탈·반복 스캔에도 적용되고, 새 스캔 화면에서 이번 스캔만 바꿀 수 있습니다.</span>
+      </label></div>
 
       <div data-scat="alert" style="margin-top:14px; border-top:1px solid var(--line); padding-top:10px;">
         <div class="sub" style="margin-bottom:6px;">예약 스캔(반복) — 기존에 스캔한 루트를 골라 “시작 + 반복주기”로 자동 스캔</div>
@@ -943,9 +949,10 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <th class="num sortable" data-topsort="own" data-label="직접 용량">직접 용량</th>
         <th class="num sortable" data-topsort="files" data-label="파일 수(재귀)">파일 수(재귀)</th>
         <th class="num sortable" data-topsort="subdirs" data-label="하위디렉터리">하위디렉터리</th>
+        <th class="num sortable" data-topsort="secs" data-label="스캔 소요" title="이 폴더(하위 포함)를 훑는 데 든 시간 — 작업 시간 합이라 병렬 스캔이면 실제 경과보다 클 수 있습니다. 눌러서 오래 걸린 순으로 정렬">스캔 소요</th>
         <th>상태</th>
       </tr></thead>
-      <tbody id="topBody"><tr><td colspan="8" style="color:var(--muted)">로딩 중…</td></tr></tbody>
+      <tbody id="topBody"><tr><td colspan="9" style="color:var(--muted)">로딩 중…</td></tr></tbody>
     </table>
     <div class="sub" id="topNote" style="margin-top:8px;"></div>
   </div>
@@ -959,8 +966,8 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       <input id="treeSearch" class="mono" style="background:#F7F8FA; color:#1F2937; border:1px solid var(--line); border-radius:7px; padding:6px 10px; min-width:200px;" placeholder="경로 검색 후 Enter" />
     </div>
     <table>
-      <thead><tr><th>디렉터리</th><th class="num">재귀 용량</th><th class="num">비중</th><th class="num">파일(재귀)</th><th class="num">하위</th><th></th></tr></thead>
-      <tbody id="treeBody"><tr><td colspan="6" class="sub">스캔을 선택하면 표시됩니다…</td></tr></tbody>
+      <thead><tr><th>디렉터리</th><th class="num">재귀 용량</th><th class="num">비중</th><th class="num">파일(재귀)</th><th class="num">하위</th><th class="num" title="이 폴더(하위 포함)를 훑는 데 든 시간 — 작업 시간 합">스캔 소요</th><th></th></tr></thead>
+      <tbody id="treeBody"><tr><td colspan="7" class="sub">스캔을 선택하면 표시됩니다…</td></tr></tbody>
     </table>
     <div class="sub" id="treeNote" style="margin-top:6px;"></div>
   </div>
@@ -1066,6 +1073,12 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
             <label class="sub" style="display:flex; align-items:center; gap:6px; min-height:38px;"
                    title="이 스캔이 정상 완료(done)되면 같은 경로·설정으로 자동으로 새 스캔을 시작합니다(반복). 스캔을 '중지'하면 반복이 멈춥니다.">
               <input type="checkbox" id="optAutoRestart" /> 완료 후 자동 재시작(같은 설정 반복)
+            </label>
+            <label class="sub" style="display:flex; flex-direction:column; gap:4px; grid-column:1/-1;"
+                   title="'/' 로 시작하면 그 경로와 하위 전체, 이름만 쓰면 어디에 있든 그 이름의 폴더, '*'·'?' 패턴 가능. 기본값은 설정 → 스캔에서 바꿉니다.">
+              제외할 디렉터리(이번 스캔) — 한 줄에 하나, 비우면 제외 없음
+              <textarea id="optExclude" rows="2" class="setinput mono" style="width:100%; resize:vertical;"
+                        placeholder="/mnt/hadoop/NFS/airflow/airflow_cluster_logs"></textarea>
             </label>
           </div>
         </details>
@@ -1905,6 +1918,24 @@ function fmtClock(ts) {
   const d = new Date(ts * 1000), p = n => String(n).padStart(2, "0");
   return `${d.getMonth() + 1}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+// 디렉터리별 스캔 소요 시간(하위 포함, 작업 시간) — 옛 스캔(기록 없음)은 '—'
+function fmtScanSecs(r) {
+  const v = (r && r.total_scan_secs != null) ? r.total_scan_secs : (r ? r.scan_secs : null);
+  if (v == null) return '<span class="sub" title="이 스캔에는 폴더별 소요 시간 기록이 없습니다(1.99.50 이전 스캔)">—</span>';
+  const own = (r.scan_secs != null && r.total_scan_secs != null && r.total_scan_secs > r.scan_secs)
+    ? " · 이 폴더 자신 " + fmtDurFine(r.scan_secs) : "";
+  return `<span title="하위 포함 작업 시간${own}">${fmtDurFine(v)}</span>`;
+}
+function fmtDurFine(s) {
+  if (s == null) return "—";
+  if (s < 1) return (s * 1000 < 1 ? "<1ms" : Math.round(s * 1000) + "ms");
+  if (s < 60) return s.toFixed(1) + "초";
+  return fmtDur(s);
+}
+// 제외 규칙으로 뺀 하위 폴더 수 — 합계가 작은 이유를 행에 알린다
+function exclMark(r) {
+  return (r && r.excluded_count) ? ` <span class="sub" title="제외 규칙으로 뺀 하위 폴더 — 용량·파일 수에 들어 있지 않습니다">제외 ${fmtNum(r.excluded_count)}</span>` : "";
+}
 function fmtDur(s) {
   if (s == null) return "—";
   s = Math.floor(s);
@@ -2035,6 +2066,8 @@ async function loadSettings() {
     $("setPsPass").placeholder = s.powerstore_password_set ? "(설정됨 — 변경 시에만)" : "(미설정)";
     $("setPsVerify").value = String(s.powerstore_verify_ssl === true);
     $("setMounts").value = (s.mount_bases || []).join("\n");
+    if ($("setExclude")) $("setExclude").value = (s.scan_exclude || []).join("\n");
+    if ($("optExclude") && !$("optExclude").dataset.touched) $("optExclude").value = (s.scan_exclude || []).join("\n");
     // 경로 / 메일(SMTP)
     $("setDataDir").value = (j.server && j.server.data_dir) || "";
     $("setLogPath").value = s.log_path || "";
@@ -2841,6 +2874,7 @@ function _collectSettingsPayload() {
     powerstore_password: $("setPsPass").value,
     powerstore_verify_ssl: $("setPsVerify").value === "true",
     mount_bases: $("setMounts").value.split("\n").map(x => x.trim()).filter(Boolean),
+    scan_exclude: $("setExclude") ? $("setExclude").value.split("\n").map(x => x.trim()).filter(Boolean) : undefined,
     schedules: schedules,
     storage_arrays: storageArrays,
     log_path: $("setLogPath").value.trim(),
@@ -3072,13 +3106,19 @@ async function reqScanStart(path, confirmOut) {
       one_file_system: $("optOFS").checked,
       engine: $("optEngine") ? $("optEngine").value : "threads",
       auto_restart: $("optAutoRestart") ? $("optAutoRestart").checked : false,
+      exclude: excludeRules(),
       confirm_outside: confirmOut,
     }),
   })).json();
 }
+// 새 스캔 화면의 제외 디렉터리(설정 기본값으로 채워지고 이번 스캔만 바꿀 수 있다)
+function excludeRules() {
+  return $("optExclude") ? $("optExclude").value.split("\n").map(x => x.trim()).filter(Boolean) : undefined;
+}
+if ($("optExclude")) $("optExclude").addEventListener("input", () => { $("optExclude").dataset.touched = "1"; });
 // 스캔 시작 전: 어떤 옵션으로 도는지 요약해 확인받는다(콘펌).
 // pscan(멀티프로세스)이 선택되거나 오토튜닝이 그것을 고를 수 있으면
-// "시작하면 중간에 멈출 수 없음" 경고를 함께 보여준다.
+// pscan(멀티프로세스)·오토튜닝이면 결과 범위(1단계 폴더)와 중지·재개 방식을 함께 알려준다.
 function confirmScanStart(path, useAuto) {
   const selText = (id) => {
     const el = $(id);
@@ -3096,14 +3136,13 @@ function confirmScanStart(path, useAuto) {
     "• 한 파일시스템(-x): " + (ofs ? "켜짐" : "꺼짐"),
     "• 오토튜닝: " + (useAuto ? "사용(최적 방법 자동)" : "사용 안 함"),
     "• 완료 후 자동 재시작: " + (($("optAutoRestart") && $("optAutoRestart").checked) ? "켜짐(완료되면 같은 설정으로 반복 — 중지하면 멈춤)" : "꺼짐"),
+    "• 제외할 디렉터리: " + ((excludeRules() || []).length ? (excludeRules() || []).join(", ") : "없음"),
   ];
-  // pscan 은 결과를 마지막에 한 번에 기록 → 시작 후 중간에 멈출 수 없다(서버 _launch_pscan 주석과 일치).
+  // pscan 도 이제 중지·재개된다(1.99.50 — 작업 단위별 결과 저장). 도는 중이던 단위만 재개 때 다시 훑는다.
   if (useAuto || engineVal === "pscan") {
     lines.push("",
-      (useAuto
-        ? "⚠ 오토튜닝이 멀티프로세스(pscan)를 고르면, 시작 후 중간에 멈출 수 없습니다."
-        : "⚠ pscan(멀티프로세스)은 빠르지만, 시작하면 중간에 멈출 수 없습니다."),
-      "   (스레드 엔진은 언제든 중지·재개할 수 있습니다.)");
+      "ℹ pscan(멀티프로세스)은 1단계 폴더까지 결과를 보여 줍니다. 중지하면 끝난 작업 단위의 용량·소요 시간이 남고,",
+      "   재개하면 남은 단위만 이어서 훑습니다.");
   }
   lines.push("", "시작할까요?");
   return confirm(lines.join("\n"));
@@ -3272,10 +3311,7 @@ async function _stopScanReq(id) {
       body: JSON.stringify({scan_id: id}),
     })).json();
     if (!j.ok) {
-      if (j.engine === "pscan")
-        alert("ℹ pscan(멀티프로세스) 스캔은 시작하면 중간에 멈출 수 없습니다.\n"
-          + "끝날 때까지 기다리거나, 다음 스캔부터 'threads(스레드)' 엔진을 쓰세요.");
-      else if (!j.auth_cancelled) alert("중지 실패: " + (j.reason || j.error || ""));
+      if (!j.auth_cancelled) alert("중지 실패: " + (j.reason || j.error || ""));
     }
     poll();
   } catch (e) { alert("중지 오류: " + e); }
@@ -3563,7 +3599,7 @@ function renderTopDirs(j) {
   renderTopCrumb(par ? (par.total_bytes || par.own_bytes || 0) : 0);
   updateTopSortIndicators();
   if (!lastTopRows.length) {
-    tb.innerHTML = '<tr><td colspan="8" style="color:var(--muted)">아직 집계된 디렉터리가 없습니다…</td></tr>';
+    tb.innerHTML = '<tr><td colspan="9" style="color:var(--muted)">아직 집계된 디렉터리가 없습니다…</td></tr>';
     return;
   }
   const statusKo = {pending:"대기", claimed:"탐색중", discovered:"탐색됨",
@@ -3587,7 +3623,8 @@ function renderTopDirs(j) {
       <td class="num">${fmtBytes(t.own_bytes)}</td>
       <td class="num">${fmtNum(t.total_files || t.file_count)}</td>
       <td class="num">${fmtNum(t.subdir_count)}</td>
-      <td>${t.error ? `<span style="color:var(--warn)" title="${escHtml(t.error)}">⚠ 읽기 오류</span>` : (statusKo[t.status] || t.status)}</td>
+      <td class="num">${fmtScanSecs(t)}</td>
+      <td>${t.error ? `<span style="color:var(--warn)" title="${escHtml(t.error)}">⚠ ${/중지로/.test(t.error) ? "부분 값" : "읽기 오류"}</span>` : (statusKo[t.status] || t.status)}${exclMark(t)}</td>
     </tr>`;
   }).join("");
   tb.querySelectorAll("a.topdrill").forEach(a => a.addEventListener("click", (e) => {
@@ -3631,7 +3668,7 @@ async function loadTree(parentId, crumb) {
     // 예전엔 'TypeError: Failed to fetch' 를 그대로 남겨, 서버가 돌아와도 폴더를 다시 누를 때까지 오류로 남았다(28회차 점검)
     // — 사람 말 안내 + 다시 시도, 그리고 서버가 다시 응답하면 poll 이 자동으로 다시 불러온다.
     window._treeErr = {parentId: parentId, crumb: crumb};
-    $("treeBody").innerHTML = '<tr><td colspan="6" class="err">서버에 연결할 수 없어 폴더 목록을 불러오지 못했습니다 — 서버가 다시 응답하면 자동으로 다시 불러옵니다. '
+    $("treeBody").innerHTML = '<tr><td colspan="7" class="err">서버에 연결할 수 없어 폴더 목록을 불러오지 못했습니다 — 서버가 다시 응답하면 자동으로 다시 불러옵니다. '
       + '<button type="button" id="treeRetry" style="padding:2px 8px;">다시 시도</button></td></tr>';
     const rb = $("treeRetry"); if (rb) rb.addEventListener("click", () => loadTree(parentId, crumb));
     return;
@@ -3642,7 +3679,7 @@ function renderTree(rows, meta) {
   $("treeCrumb").textContent = treeStack.length
     ? "📂 " + treeStack.map(c => c.name).join(" / ") : "(루트)";
   const tb = $("treeBody");
-  if (!rows.length) { tb.innerHTML = '<tr><td colspan="6" class="sub">하위 디렉터리가 없거나 아직 집계 전입니다.</td></tr>'; return; }
+  if (!rows.length) { tb.innerHTML = '<tr><td colspan="7" class="sub">하위 디렉터리가 없거나 아직 집계 전입니다.</td></tr>'; return; }
   // 서버는 큰 순 상위 200개만 보낸다 — 나머지(rest_*)까지 합한 값을 비율의 분모로(예전엔 보인 것만 합해 100% 가 됐다)
   const _rest = (meta && meta.truncated) ? meta : null;
   // 분모 = 부모 폴더 합계(서버 parent_total — 파이와 같은 정의, 34회차). 없으면(루트 목록) 보인 것 + 나머지 합
@@ -3654,16 +3691,17 @@ function renderTree(rows, meta) {
     const name = canDesc
       ? `<a href="#" class="tdesc" data-id="${r.id}" data-name="${escHtml(r.name)}" translate="no">📁 ${escHtml(r.name)}</a>`
       : `<span translate="no">📄 ${escHtml(r.name)}</span>`;
-    const errMark = r.error ? ` <span style="color:var(--warn)" title="${escHtml(r.error)}">⚠ 읽기 오류</span>` : "";   // 34회차
+    const errMark = (r.error ? ` <span style="color:var(--warn)" title="${escHtml(r.error)}">⚠ ${/중지로/.test(r.error) ? "부분 값" : "읽기 오류"}</span>` : "") + exclMark(r);   // 34회차
     return `<tr><td class="mono" style="max-width:520px; overflow:hidden; text-overflow:ellipsis;">${name}${errMark}</td>
       <td class="num">${fmtBytes(sz)}</td>
       <td class="num">${pct.toFixed(1)}%</td>
       <td class="num">${fmtNum(r.total_files || r.file_count)}</td>
       <td class="num">${fmtNum(r.subdir_count)}</td>
+      <td class="num">${fmtScanSecs(r)}</td>
       <td><a href="#" class="tdescbtn" data-id="${r.id}" data-name="${escHtml(r.name)}" ${canDesc ? "" : 'style="display:none"'}>열기 ▶</a></td></tr>`;
   }).join("") + (_rest ? `<tr><td class="sub">… 나머지 ${fmtNum(_rest.rest_count || 0)}개 폴더(큰 순 상위 ${fmtNum(rows.length)}개만 표시 · 전체 ${fmtNum(_rest.total_count || 0)}개)</td>
       <td class="num sub">${fmtBytes(_rest.rest_bytes || 0)}</td><td class="num sub">${((_rest.rest_bytes || 0) / parentTotal * 100).toFixed(1)}%</td>
-      <td class="num sub">${fmtNum(_rest.rest_files || 0)}</td><td></td><td></td></tr>` : "");
+      <td class="num sub">${fmtNum(_rest.rest_files || 0)}</td><td></td><td></td><td></td></tr>` : "");
   tb.querySelectorAll("a.tdesc, a.tdescbtn").forEach(a => a.addEventListener("click", (e) => {
     e.preventDefault();
     loadTree(parseInt(a.dataset.id), treeStack.concat([{id: parseInt(a.dataset.id), name: a.dataset.name}]));
@@ -3686,8 +3724,8 @@ async function treeSearch(q) {
         <a href="#" class="tdesc" data-id="${r.id}" data-name="${escHtml(r.path)}">${escHtml(r.path)}</a></td>
         <td class="num">${fmtBytes(sz)}</td><td class="num">—</td>
         <td class="num">${fmtNum(r.total_files || r.file_count)}</td>
-        <td class="num">${fmtNum(r.subdir_count)}</td><td></td></tr>`;
-    }).join("") : '<tr><td colspan="6" class="sub">결과 없음</td></tr>';
+        <td class="num">${fmtNum(r.subdir_count)}</td><td class="num">${fmtScanSecs(r)}</td><td></td></tr>`;
+    }).join("") : '<tr><td colspan="7" class="sub">결과 없음</td></tr>';
     tb.querySelectorAll("a.tdesc").forEach(a => a.addEventListener("click", (e) => {
       e.preventDefault();
       loadTree(parseInt(a.dataset.id), [{id: parseInt(a.dataset.id), name: a.dataset.name}]);
@@ -4171,9 +4209,13 @@ function renderHome(o, j) {
 
   // 진행 중인 스캔(+ 멈춘 스캔)
   const runHtml = running.map(r => {
-    const disc = (r.status === "discovering" || r.phase === "discovering");
+    const isPs = (r.backend === "pscan");
+    const disc = !isPs && (r.status === "discovering" || r.phase === "discovering");
     const t = r.total_dirs || 0, p = r.processed_dirs || 0;
-    const pc = (!disc && t) ? Math.min(100, p / t * 100) : null;
+    // pscan 의 처리 수는 '작업 단위' 수라 % 로 쓰면 틀린다(48/49=98% 인데 남은 1개가 가장 큰 덩어리) — 서버가 지난 완료
+    // 스캔 파일 수 대비로 계산한 값(progress_pct)만 쓴다(없으면 % 를 보이지 않는다)
+    const pc = isPs ? (r.progress_pct != null ? Math.min(100, r.progress_pct) : null)
+                    : ((!disc && t) ? Math.min(100, p / t * 100) : null);
     // 활성 시간(일시정지 동안 제외) — 표·포탈과 같은 계산. 예전엔 시작부터라 30초 쉬고 재개한 스캔이 '35초 경과'(19회차 점검)
     const el = scanActiveSec(r, true);
     return `<div class="runcard">
@@ -4181,15 +4223,21 @@ function renderHome(o, j) {
         <span class="mono" style="font-weight:600; overflow-wrap:anywhere;">${escHtml(r.root_path)}</span>
         <span class="sub">#${r.scan_id} · ${_elapsedKo(el)} 경과</span>
       </div>
-      <div class="steps">
+      ${isPs ? `<div class="steps">
+        <span class="on" title="여러 프로세스가 작업 단위(폴더 묶음)를 나눠 훑으며 용량을 바로 셉니다">빠른 병렬 스캔${pc != null ? " 약 " + pc.toFixed(0) + "%" : ""}</span><span class="sep"></span>
+        <span>완료</span>
+      </div>` : `<div class="steps">
         <span class="${disc ? "on" : "done"}">1 폴더 찾기${disc ? " " + fmtNum(r.discovered_dirs || 0) + "개" : " ✓"}</span><span class="sep"></span>
         <span class="${disc ? "" : "on"}">2 용량 집계${pc != null ? " " + pc.toFixed(0) + "%" : ""}</span><span class="sep"></span>
         <span>3 완료</span>
-      </div>
-      ${pc != null ? `<div class="bar" role="img" aria-label="집계 진행률 ${pc.toFixed(0)}%"><span style="width:${pc.toFixed(1)}%"></span></div>` : ""}
-      <div class="sub">지금까지 ${fmtBytes(r.scanned_bytes)} · 파일 ${fmtNum(r.total_files || 0)}개${t ? " · 폴더 " + fmtNum(p) + " / " + fmtNum(t) : ""}</div>
+      </div>`}
+      ${pc != null ? `<div class="bar" role="img" aria-label="진행률 ${pc.toFixed(0)}%"><span style="width:${pc.toFixed(1)}%"></span></div>` : ""}
+      <div class="sub">지금까지 ${fmtBytes(r.scanned_bytes)} · 파일 ${fmtNum(r.total_files || 0)}개${t ? (isPs
+        ? ` · <span title="끝난 작업 단위 / 전체 단위 — 단위 크기가 제각각이라 진행률이 아닙니다. 큰 단위는 노는 프로세스가 생기면 다시 나눠 처리합니다">작업 단위 ${fmtNum(p)} / ${fmtNum(t)}</span>`
+        : " · 폴더 " + fmtNum(p) + " / " + fmtNum(t)) : ""}${(isPs && pc == null) ? ' · <span title="같은 경로의 완료 스캔 기록이 없어 전체 양을 모릅니다">진행률은 지난 완료 스캔이 있어야 계산됩니다</span>' : ""}</div>
+      ${(isPs && r.current_dir) ? `<div class="sub mono" style="overflow-wrap:anywhere;" title="지금 훑는 폴더(가장 먼저 보고한 작업)">현재: ${escHtml(r.current_dir)}</div>` : ""}
       <div class="eta-line">${(r.eta_seconds != null)
-        ? `<span>남은 시간 <b>약 ${fmtDur(r.eta_seconds)}</b></span><span>완료 예상 <b>${fmtEtaClock(r.eta_seconds)}</b></span>${r.eta_basis === "prev_scan" ? '<span class="sub" title="폴더 찾기 중 — 같은 경로의 지난 완료 스캔 폴더 수를 기준으로 추정">이전 스캔 기준 추정</span>' : ""}`
+        ? `<span>남은 시간 <b>약 ${fmtDur(r.eta_seconds)}</b></span><span>완료 예상 <b>${fmtEtaClock(r.eta_seconds)}</b></span>${r.eta_basis === "prev_scan" ? '<span class="sub" title="폴더 찾기 중 — 같은 경로의 지난 완료 스캔 폴더 수를 기준으로 추정">이전 스캔 기준 추정</span>' : ""}${r.eta_basis === "prev_files" ? '<span class="sub" title="같은 경로의 지난 완료 스캔 파일 수와 지금까지의 평균 속도로 추정 — 남은 영역이 느리면(작은 파일·느린 NAS) 더 걸립니다">이전 스캔 파일 수 기준 추정</span>' : ""}`
         : `<span class="sub">완료 예상: ${(disc && !r.eta_prev_available) ? "이 경로의 완료 스캔 기록이 없어 폴더를 다 찾은 뒤(2단계부터) 계산됩니다" : "계산 중…"}</span>`}</div>
       ${canMutate() ? `<div><button class="stopbtn" data-hstop="${r.scan_id}">중지</button></div>` : ""}
     </div>`;
@@ -4723,7 +4771,7 @@ async function staggerSchedules() {
 // ---- 진행 중 스캔의 '지금까지 결과'(스냅샷) — 스캔을 멈추지 않고 폴더별 용량(하한값)을 본다 ----
 function liveSnapHtml(ls, sid) {
   const engine = ((allScans || []).find(x => x.id === sid) || {}).engine;
-  if (engine === "pscan") return '<div class="sub" style="margin-top:6px;">빠르게(pscan) 스캔은 끝날 때 한 번에 기록해 중간 결과를 볼 수 없습니다.</div>';
+  if (engine === "pscan") return '<div class="sub" style="margin-top:6px;">빠르게(pscan) 스캔은 진행 중엔 폴더별 결과를 만들지 않습니다 — <b>중지</b>하면 끝난 작업 단위까지의 1단계 폴더별 용량·소요 시간을 볼 수 있고, 재개하면 남은 단위만 이어서 훑습니다.</div>';
   const btn = (label) => `<button type="button" class="primary" data-livesnap="${sid}" style="margin-left:6px;">${label}</button>`;
   if (ls && ls.building) {
     const pg = ls.progress || {};

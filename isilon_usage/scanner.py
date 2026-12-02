@@ -45,6 +45,7 @@ import sys
 import threading
 import time
 
+from . import excludes as _excl
 from . import db as dbmod
 from .monitor import ResourceMonitor
 
@@ -381,12 +382,20 @@ class Scanner:
         manager_db: Optional[str] = None,
         manager_scan_id: Optional[int] = None,
         progress_every: float = 0.4,
+        exclude=None,
     ) -> None:
         self.db_path = db_path
         self.root_path = os.path.abspath(root_path)
         self.backend = backend
         self.size_mode = size_mode
         self.one_file_system = one_file_system
+        # 제외 디렉터리(excludes.py 규칙) — 내려가지도 세지도 않는다. 수는 화면 안내용으로 센다.
+        self.exclude_rules = _excl.normalize(exclude or [])
+        self._exclude = _excl.Matcher(self.exclude_rules)
+        self._excluded = 0
+        self._excluded_rows = 0        # 그중 폴더 행(excluded_count)에 기록된 수
+        self._excluded_total = None    # 종료 때 확정(재개 합산) — 관리 DB 에도 반영
+        self._scansecs_col = False     # directories.scan_secs 칸(디렉터리별 소요 시간) 존재 여부
         self.batch_size = max(1, int(batch_size or 1))   # 0 이면 LIMIT 0 으로 아무것도 못 집어 내부 오류로 끝났다
         self.workers = max(1, int(workers))
         self.resume = resume
@@ -737,6 +746,8 @@ class Scanner:
             if self._fs_source:
                 fields["fs_source"] = self._fs_source
             fields["active_elapsed"] = self._elapsed_accum   # 남은 시간 추정용 활성 시간(일시정지 갭 제외)
+            if self._excluded_total is not None:
+                fields["excluded_dirs"] = self._excluded_total   # 제외한 디렉터리 수(종료 때 확정)
             if getattr(self, "_sizing_from", None) is not None:
                 fields["sizing_from_active"], fields["sizing_from_processed"] = self._sizing_from
             if getattr(self, "_stop_reason", None):
@@ -768,8 +779,9 @@ class Scanner:
                 self._adv_col = "advanced_at" in _cols
                 self._pagg_col = "partial_agg_at" in _cols
                 self._mount_col = "root_mount" in _cols
-                self._errcnt_col = "error_count" in {
-                    r[1] for r in conn.execute("PRAGMA table_info(directories)")}
+                _dcols = {r[1] for r in conn.execute("PRAGMA table_info(directories)")}
+                self._errcnt_col = "error_count" in _dcols
+                self._scansecs_col = "scan_secs" in _dcols and "total_scan_secs" in _dcols
             except Exception:  # noqa: BLE001
                 self._adv_col = False
                 self._pagg_col = False
@@ -1212,6 +1224,15 @@ class Scanner:
             fields["error"] = self._stop_reason
         elif status != "error":   # 재개해 끝났거나 사람이 멈췄으면 지난 정지 사유를 지운다(23·40회차 점검)
             fields["error"] = None
+        if self._scansecs_col:     # 제외한 디렉터리 수(재개 전 세션 포함 — 폴더 행에 남은 값 합 + 접힌 폴더 안 분)
+            try:
+                _x = conn.execute("SELECT COALESCE(SUM(excluded_count),0) FROM directories WHERE run_id=?",
+                                  (self.run_id,)).fetchone()[0]
+                self._excluded_total = int(_x or 0) + max(0, self._excluded - self._excluded_rows)
+                fields["excluded_dirs"] = self._excluded_total
+                fields["exclude_rules"] = json.dumps(self.exclude_rules, ensure_ascii=False) if self.exclude_rules else None
+            except Exception:  # noqa: BLE001
+                pass
         dbmod.update_run(conn, self.run_id, **fields)
         conn.commit()
         self._write_stats(conn)   # 집계 리포트 최종 저장
@@ -1364,6 +1385,8 @@ class Scanner:
         파일 청크는 유휴 워커가 있으면 그쪽에 넘겨(작업 나눔) 거대 평면 폴더도 병렬로 stat 된다.
         """
         acc = _DirAcc()
+        t_dir = time.time()                # 이 디렉터리를 훑는 데 든 시간(사용자 요청: 디렉터리별 소요 시간)
+        excl_here = 0
         fpath = dbmod.fs_text(path)        # DB 에 저장된 경로 → 실제 파일시스템 경로(비 UTF-8 이름 복원)
         subdir_count = 0
         children: List[tuple] = []
@@ -1394,6 +1417,9 @@ class Scanner:
                                     continue
                             except OSError:
                                 continue
+                        if self._exclude.active and self._exclude(entry.path):
+                            excl_here += 1         # 제외 디렉터리 — 행도 만들지 않고 세지도 않는다
+                            continue
                         subdir_count += 1
                         # 최대 깊이 제한(옵션): 그 아래는 탐색/저장하지 않아 DB 크기를 묶는다.
                         # (fold 넘김 행은 fold walk 의 연속이라 제외 — 위 over_fold 참고)
@@ -1487,6 +1513,11 @@ class Scanner:
                        WHERE id=?""",
                     (own_bytes, file_count, subdir_count, err, dir_id),
                 )
+            if self._scansecs_col:   # 디렉터리별 소요 시간(초)·제외한 하위 폴더 수 — 같은 트랜잭션
+                self._disc_conn.execute("UPDATE directories SET scan_secs=?, excluded_count=? WHERE id=?",
+                                        (round(time.time() - t_dir, 4), excl_here, dir_id))
+            self._excluded += excl_here
+            self._excluded_rows += excl_here
             if acc.new_inodes:   # 완료 확정과 같은 트랜잭션 — 재개 후에도 하드링크 1회 계산 유지
                 self._disc_conn.executemany(
                     "INSERT OR IGNORE INTO seen_inodes (run_id, dev, ino) VALUES (?, ?, ?)",
@@ -1565,6 +1596,10 @@ class Scanner:
                                         continue
                                 except OSError:
                                     continue
+                            if self._exclude.active and self._exclude(entry.path):
+                                with self._dlock:          # 접힌 폴더 안의 제외도 센다(드묾)
+                                    self._excluded += 1
+                                continue
                             # 최대 깊이는 접기(fold) 안에서도 지킨다 — 예전엔 fold<최대 깊이면 깊이 제한이 통째로 무시돼
                             # 같은 최대 깊이가 fold 값에 따라 다른 합계를 냈다(23회차 점검: 기본 fold 4 면 최대 깊이 5+ 무효)
                             if self.max_depth and self._real_depth(entry.path) > self.max_depth:
@@ -1857,10 +1892,16 @@ class Scanner:
                      total_files = file_count + COALESCE((
                          SELECT SUM(c.total_files) FROM directories c
                          WHERE c.run_id=directories.run_id
-                           AND c.parent_id=directories.id), 0),
+                           AND c.parent_id=directories.id), 0),__SCANSECS__
                      status='done', scanned_at=?
                  WHERE run_id=? AND depth=? AND status!='done'
                    AND id>=? AND id<?"""
+        # 디렉터리별 소요 시간의 하위 포함 합계(작업 시간 — 병렬이면 벽시계보다 클 수 있다)
+        sql = sql.replace("__SCANSECS__", """
+                     total_scan_secs = COALESCE(scan_secs, 0) + COALESCE((
+                         SELECT SUM(c.total_scan_secs) FROM directories c
+                         WHERE c.run_id=directories.run_id
+                           AND c.parent_id=directories.id), 0),""" if self._scansecs_col else "")
         for depth in range(max_depth, -1, -1):
             if self._stopped():
                 break
@@ -1962,6 +2003,11 @@ class Scanner:
                WHERE id=?""",
             (total_bytes, total_files, time.time(), dir_id),
         )
+        if self._scansecs_col:
+            conn.execute("""UPDATE directories SET total_scan_secs = COALESCE(scan_secs, 0) + COALESCE((
+                                SELECT SUM(c.total_scan_secs) FROM directories c
+                                WHERE c.run_id=directories.run_id AND c.parent_id=directories.id), 0)
+                            WHERE id=?""", (dir_id,))
         self._processed += 1
         self._flush_progress(conn, current_dir=dbmod.fs_text(path), current_depth=depth)
 
@@ -2171,6 +2217,7 @@ def run_scan(
     manager_db: Optional[str] = None,
     manager_scan_id: Optional[int] = None,
     on_scanner=None,
+    exclude=None,
 ) -> int:
     """편의 함수: DB 초기화 → 모니터 시작 → 스캔(탐색+집계) 실행 → 모니터 정리.
 
@@ -2201,6 +2248,7 @@ def run_scan(
         hardlink_dedup=hardlink_dedup, min_free_bytes=min_free_bytes,
         stop_event=stop_event, monitor=monitor,
         manager_db=manager_db, manager_scan_id=manager_scan_id,
+        exclude=exclude,
     )
 
     if on_scanner is not None:
