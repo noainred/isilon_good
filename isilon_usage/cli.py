@@ -54,6 +54,9 @@ def _add_scan_opts(p: argparse.ArgumentParser) -> None:
     p.add_argument("--exclude", action="append", default=None, metavar="DIR",
                    help="스캔에서 뺄 디렉터리(여러 번 지정). '/' 로 시작하면 그 경로와 하위 전체, 이름만 쓰면 "
                         "어디에 있든 그 이름의 폴더, '*'·'?' 패턴 가능. 뺀 폴더는 용량·파일 수에 없다")
+    p.add_argument("--exclude-contains", action="append", default=None, metavar="WORD",
+                   help="이름에 이 단어가 든 폴더를 뺀다(여러 번 지정). 예: --exclude-contains airflow → "
+                        "airflow, airflow_logs, my_airflow")
     p.add_argument("--batch-size", type=int, default=500,
                    help="DB 커밋 배치 크기 (기본: %(default)s)")
     p.add_argument("--workers", type=int, default=4,
@@ -204,6 +207,7 @@ def _run_server(args, *, initial_path: Optional[str]) -> int:
         print("  관리 비밀번호: 없음(info.MD 쓰기 실패) — 설정 첫 진입 때 만들게 됩니다", file=sys.stderr)
 
     if initial_path:
+        _merge_contains(args)
         res = httpd.controller.start_scan(
             initial_path, backend=args.backend, size_mode=args.size_mode,
             one_file_system=args.one_file_system,
@@ -251,6 +255,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     return _run_server(args, initial_path=path)
 
 
+def _merge_contains(args) -> None:
+    """--exclude-contains 단어들을 '*단어*' 규칙으로 --exclude 에 합친다(설정 기본값보다 앞서 지정한 것으로 본다)."""
+    words = [w for w in (getattr(args, "exclude_contains", None) or []) if str(w).strip()]
+    if words:
+        args.exclude = list(args.exclude or []) + [exclmod.contains_rule(w) for w in words]
+
+
 def cmd_scan(args: argparse.Namespace) -> int:
     path = os.path.abspath(args.path)
     if not os.path.isdir(path):
@@ -270,6 +281,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGINT, handle_sigint)
     signal.signal(signal.SIGTERM, handle_sigint)
 
+    _merge_contains(args)
     if args.exclude is None:        # 지정하지 않으면 설정의 기본 제외 규칙 — 서버·예약·포탈 스캔과 같은 규칙(50회차 점검)
         try:
             args.exclude = setmod.load(os.path.abspath(args.data_dir)).get("scan_exclude") or []
@@ -905,6 +917,7 @@ def cmd_pscan(args: argparse.Namespace) -> int:
     def _prog(p):
         sys.stdout.write("\r  진행: %d/%d 단위  (%.1fs)" % (p["done"], p["units"], p["elapsed"]))
         sys.stdout.flush()
+    _merge_contains(args)
     _xbad = exclmod.validate(getattr(args, "exclude", None) or [])
     if _xbad:
         print("오류: " + _xbad, file=sys.stderr)
@@ -1288,6 +1301,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="하드링크를 링크마다 용량에 셈(기본은 inode 당 한 번 — native 와 같음)")
     pps.add_argument("--exclude", action="append", default=None, metavar="DIR",
                      help="스캔에서 뺄 디렉터리(여러 번 지정, scan 과 같은 규칙)")
+    pps.add_argument("--exclude-contains", action="append", default=None, metavar="WORD",
+                     help="이름에 이 단어가 든 폴더를 뺀다(여러 번 지정)")
     pps.add_argument("--compare", action="store_true",
                      help="프로세스 1·2·4·8 로 확장성(처리량) 비교")
     pps.add_argument("--json", action="store_true", help="결과를 JSON 으로 출력")

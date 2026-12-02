@@ -190,6 +190,13 @@ CREATE TABLE IF NOT EXISTS pscan_units (
     err       TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_pscan_units_run ON pscan_units(run_id, state);
+-- 제외 규칙으로 실제로 뺀 폴더(경로·맞은 규칙) — '이 폴더만 따로 스캔'·화면 목록용(스키마 15). 수가 많으면 앞의 일부만.
+CREATE TABLE IF NOT EXISTS excluded_paths (
+    run_id INTEGER NOT NULL,
+    path   TEXT    NOT NULL,
+    rule   TEXT,
+    PRIMARY KEY (run_id, path)
+);
 CREATE TABLE IF NOT EXISTS pscan_hl (
     run_id INTEGER NOT NULL,
     dev    INTEGER NOT NULL,
