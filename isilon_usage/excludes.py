@@ -61,6 +61,9 @@ def validate(rules) -> Optional[str]:
             return "제외 디렉터리에 NUL 문자가 있습니다."
         if r in ("/", "*"):
             return "'%s' 는 모든 폴더를 제외해 스캔할 것이 없습니다." % r
+        if not r.startswith("/") and "/" in r:
+            # 'big/d3' 같은 상대 경로는 이름 규칙으로 읽혀 아무것도 맞지 않았다(50회차 점검) — 거부하고 고칠 방법을 알린다
+            return ("'%s' — 경로 규칙은 '/' 로 시작하는 전체 경로로 쓰세요(이름만 쓰면 어디에 있든 그 이름의 폴더)." % r)
     return None
 
 

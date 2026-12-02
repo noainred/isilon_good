@@ -418,7 +418,7 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
 
 
 def _split_units(child_dirs: List[str], procs: int, target_factor: int = 4,
-                 deadline: float = 0.0, ref_dev=None, exclude=None, counter=None) -> list:
+                 deadline: float = 0.0, ref_dev=None, exclude=None, counter=None, stop_event=None) -> list:
     """1단계 자식이 프로세스 수보다 적으면 더 깊이 펼쳐 병렬 단위를 늘린다.
 
     반환: [(scan_path, top_label, recursive)]. 펼친 부모는 recursive=False(직속 파일만),
@@ -442,17 +442,22 @@ def _split_units(child_dirs: List[str], procs: int, target_factor: int = 4,
         if not rec:
             i += 1
             continue
+        if stop_event is not None and stop_event.is_set():
+            break                    # 중지 — 지금까지 나눈 단위로(곧 코디네이터가 멈춘다)
         subs = []
+        n_x = 0
         try:
             for e in os.scandir(upath):
                 if e.is_dir(follow_symlinks=False) and not _other_fs(e, ref_dev):
                     if exclude is not None and exclude.active and exclude(e.path):
-                        if counter is not None:
-                            counter[0] += 1      # 제외 디렉터리 수(안내용)
+                        n_x += 1
                     else:
                         subs.append(e.path)
         except OSError:
-            subs = []
+            subs = []                # 못 읽으면 이 단위는 워커가 통째로 훑는다(제외 수도 거기서 센다)
+            n_x = 0
+        if subs and counter is not None:
+            counter[0] += n_x        # 펼친 경우에만(안 펼치면 워커가 다시 세어 이중이 된다)
         if not subs:                 # 더 못 펼침(파일만 있는 잎 디렉터리)
             i += 1
             continue
@@ -472,6 +477,7 @@ class _Checkpoint:
         self.run_id = int(cfg["run_id"])
         self.c = None
         self.dirty = False
+        self._last_flush = time.time()
 
     def _open(self):
         if self.c is None:
@@ -541,8 +547,12 @@ class _Checkpoint:
         self.dirty = True
 
     def flush(self, active_secs, hl_dup_bytes, spilled, force=False) -> None:
-        if not (self.dirty or force):
+        # 끝나는 단위가 없어도 30초마다 활성 시간을 남긴다 — 며칠 도는 단위 하나만 남은 채 강제 종료되면
+        # 소요 시간이 마지막 단위 완료 시점에 멈춰 크게 모자랐다(50회차 점검)
+        now = time.time()
+        if not (self.dirty or force or now - self._last_flush >= 30.0):
             return
+        self._last_flush = now
         c = self._open()
         c.execute("UPDATE pscan_meta SET active_secs=?, hl_dup_bytes=?, spilled=?, updated_at=? WHERE run_id=?",
                   (float(active_secs), int(hl_dup_bytes), int(spilled), time.time(), self.run_id))
@@ -780,7 +790,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
             # 목표는 요청한 프로세스 수 기준이다(예전엔 min(processes, 최초 자식 수) 로 묶어,
             # 자식이 1~2개인 루트에선 목표 4~8 에서 펼치기를 멈춰 프로세스가 놀았다).
             plan = _split_units(child_dirs, int(processes or 1), deadline=deadline, ref_dev=root_dev,
-                                exclude=exc, counter=n_excl)
+                                exclude=exc, counter=n_excl, stop_event=stop_event)
         else:
             plan = []
         ids = [None] * len(plan)
@@ -826,6 +836,22 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
             window = max(64, procs * 8)
             next_j = 0
 
+            opts_by_nm: dict = {}
+
+            def _opts_for(nm):
+                """노드 마운트로 바꾼 경로에서 훑는 워커엔 절대 경로 제외 규칙도 같은 이름공간으로 — 예전엔 워커가
+                /mnt/node2/... 경로로 비교해 '/mnt/hadoop/...' 규칙이 하나도 맞지 않았다(50회차 점검)."""
+                if not nm or nm == root or not opts["exclude"]:
+                    return opts
+                o = opts_by_nm.get(nm)
+                if o is None:
+                    rr = root.rstrip("/")
+                    o = dict(opts, exclude=[(nm.rstrip("/") + r[len(rr):]) if (r.startswith("/") and
+                                             (r == rr or r.startswith(rr + "/"))) else r
+                                            for r in opts["exclude"]])
+                    opts_by_nm[nm] = o
+                return o
+
             def _submit_more():
                 nonlocal next_j
                 while next_j < len(units) and len(futs) < window:
@@ -833,7 +859,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     nm = node_mounts[next_j % len(node_mounts)] if node_mounts else None
                     sp = _remap(upath, root, nm) if nm else upath
                     try:
-                        f = ex.submit(scan_subtree, sp, size_mode, 0, tpp if rec else 1, rec, deadline, opts)
+                        f = ex.submit(scan_subtree, sp, size_mode, 0, tpp if rec else 1, rec, deadline, _opts_for(nm))
                     except (RuntimeError, OSError) as exc_:   # BrokenProcessPool(워커가 죽음)도 RuntimeError
                         # 워커가 죽어 풀이 깨지면 남은 단위는 '실패'로 남기고 멈춘다 — 예전처럼 부분 결과를 돌려준다
                         # (창으로 바꾼 뒤 BrokenProcessPool 이 전체를 중단시켰다, 24회차 점검)
@@ -990,7 +1016,9 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         "pending_units": top_pending.get(top, 0) if stopped else 0})
     per_top.sort(key=lambda x: x["bytes"], reverse=True)
     return {
-        "ok": True, "root": root, "processes": procs, "units": done_n + (len(units) if stopped else 0),
+        # 중지면 끝난 단위 + 남은 단위(예전엔 이번 세션 목록 전체를 더해 이중으로 셌다 — 50회차 점검)
+        "ok": True, "root": root, "processes": procs,
+        "units": done_n + (sum(top_pending.values()) if stopped else 0),
         "threads_per_proc": tpp,
         "size_mode": size_mode, "node_mounts": list(node_mounts or []),
         "total_bytes": total_bytes, "total_files": total_files, "total_dirs": total_dirs,
