@@ -614,8 +614,10 @@ def capacity_caveats(roots) -> str:
     er = sum(int(r.get("capacity_error_dirs") or 0) for r in rs)
     pa = [r for r in rs if r.get("capacity_partial")]
     xd = sum(int(r.get("capacity_excluded_dirs") or 0) for r in rs)
+    sep = len([r for r in rs if r.get("excluded_from")])
     if xd:   # 제외 규칙으로 뺀 폴더 — 합계에 없다는 것을 합계가 보이는 모든 곳에(50회차 점검: 트리 행에만 보였다)
-        out.append("제외 규칙으로 뺀 폴더 %s개(그 용량 미포함)" % "{:,}".format(xd))
+        out.append(("제외 규칙으로 뺀 폴더 %s개(그중 %d개는 따로 스캔해 합계에 포함)" % ("{:,}".format(xd), sep)) if sep
+                   else ("제외 규칙으로 뺀 폴더 %s개(그 용량 미포함)" % "{:,}".format(xd)))
     if dl:
         out.append("깊이 제한 스캔 %d개 루트는 그 아래 용량 미포함" % len(dl))
     if er:
@@ -651,6 +653,20 @@ def overall_capacity(conn) -> dict:
     now_ts = time.time()
     _full = {rp for rp, d in done_by_root.items() if not int(d.get("opt_max_depth") or 0)}
     nested = _nested_roots(latest_by_root.keys(), containers=_full)
+    # 바깥 루트의 용량 스캔이 제외 규칙으로 뺀 폴더를 따로 스캔했으면 그 값은 바깥 합계에 없다 — 따로 더한다
+    # ('제외해 둔 폴더만 단독 스캔', 1.99.51). 예전 규칙대로 안쪽 루트로 보고 빼면 그 용량이 어디에도 안 들어갔다.
+    excluded_by: Dict[str, str] = {}
+    for rp, q in list(nested.items()):
+        qcap = done_by_root.get(q) or {}
+        try:
+            q_rules = json.loads(qcap.get("opt_exclude") or "[]")
+        except (TypeError, ValueError):
+            q_rules = []
+        if q_rules:
+            from . import excludes as _ex
+            if _ex.Matcher(q_rules).which_under(q, rp) is not None:
+                excluded_by[rp] = q
+                del nested[rp]
     for rp, s in latest_by_root.items():
         cap = done_by_root.get(rp) or s
         cap_bytes = int(cap.get("scanned_bytes") or 0)
@@ -714,6 +730,7 @@ def overall_capacity(conn) -> dict:
             "eta_basis": eta_basis,     # prev_scan = 폴더 찾기 중, 이전 완료 스캔의 전체 폴더 수 기준 추정
             "eta_prev_available": eta_prev_available,
             "nested_in": nested.get(rp),   # 이 루트를 품은 다른 스캔 루트(있으면 합계에서 빠짐)
+            "excluded_from": excluded_by.get(rp),   # 바깥 스캔이 제외한 폴더를 따로 스캔한 루트(합계에 더함)
         })
     # 바깥 루트가 깊이 제한·미완료라 안쪽 루트를 따로 더할 때, 바깥 스캔이 그 경로에서 이미 센 몫(윗부분)은 빼야 두 번 세지
     # 않는다(34회차 점검: 깊이 2 바깥 + 안쪽 전체 → 실제 53 KB 가 74 KB). 바깥 스캔 DB 의 그 경로 행 합계만큼 뺀다.

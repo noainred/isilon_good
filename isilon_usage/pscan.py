@@ -55,6 +55,7 @@ def _hungry() -> bool:
         return False
 REPORT_FILES = 4096
 REPORT_SECS = 2.0
+XP_UNIT_MAX = 500           # 작업 단위 하나가 경로까지 돌려주는 제외 폴더 수 상한(수는 정확히 센다)
 
 
 def _maybe_report(unit: str, files: int, nbytes: int, cur_dir: str, force: bool = False) -> None:
@@ -177,6 +178,7 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
     spilled: list = []
     exc = _excl.Matcher(_opt(opts, "exclude", ()))
     n_excl = 0
+    xpaths: list = []                          # 제외한 폴더 [(경로, 규칙)] — 단위당 앞 XP_UNIT_MAX 개만
     try:                                       # 단위 기준 파일시스템(노드 마운트 치환 경로도 자기 기준)
         dst0 = os.stat(path, follow_symlinks=False)
         if _opt(opts, "one_fs", False):
@@ -212,8 +214,11 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
                     try:
                         if e.is_dir(follow_symlinks=False):
                             if not _other_fs(e, ref_dev):
-                                if exc.active and exc(e.path):
+                                _xr = exc.which(e.path) if exc.active else None
+                                if _xr is not None:
                                     n_excl += 1         # 제외 디렉터리 — 내려가지도 세지도 않는다
+                                    if len(xpaths) < XP_UNIT_MAX:
+                                        xpaths.append((e.path, _xr))
                                 else:
                                     stack.append(e.path)
                         else:
@@ -236,7 +241,7 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
             if not stat_failed:                # 같은 폴더를 두 번 세지 않는다(경로가 너무 긴 폴더 등 — 2026-11 점검)
                 errors += 1
     _maybe_report(path, files, total_bytes, path, force=True)
-    return (path, total_bytes, files, dirs, errors, hl.open(), spilled, time.time() - t_unit, n_excl)
+    return (path, total_bytes, files, dirs, errors, hl.open(), spilled, time.time() - t_unit, n_excl, xpaths)
 
 
 def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
@@ -268,6 +273,7 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
     nthreads = max(2, int(threads))
     exc = _excl.Matcher(_opt(opts, "exclude", ()))
     tot["x"] = 0
+    xpaths: list = []
 
     def worker():
         while True:
@@ -285,6 +291,7 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
             if d is None:                               # 끝(할 일 0) 또는 돌려보내기 신호 — 바로 깬다
                 return
             lb = lf = le = lx = 0
+            lxp = []
             subs = []
             links = []                          # (st, eb) — 하드링크는 공유 집합이라 락 안에서 판정
             stat_failed = False
@@ -300,8 +307,10 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                         try:
                             if e.is_dir(follow_symlinks=False):
                                 if not _other_fs(e, ref_dev):
-                                    if exc.active and exc(e.path):
+                                    _xr = exc.which(e.path) if exc.active else None
+                                    if _xr is not None:
                                         lx += 1         # 제외 디렉터리
+                                        lxp.append((e.path, _xr))
                                     else:
                                         subs.append(e.path)
                             else:
@@ -330,6 +339,8 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                 tot["d"] += 1
                 tot["e"] += le
                 tot["x"] += lx
+                if lxp and len(xpaths) < XP_UNIT_MAX:
+                    xpaths.extend(lxp[:XP_UNIT_MAX - len(xpaths)])
                 if (tot["d"] & 255) == 0:
                     _maybe_report(path, tot["f"], tot["b"], d)
                 for s_ in subs:
@@ -366,7 +377,7 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
             if _it is not None:                         # 깨우기 신호는 폴더가 아니다
                 spilled.append(_it)
     _maybe_report(path, tot["f"], tot["b"], path, force=True)
-    return (path, tot["b"], tot["f"], tot["d"], tot["e"], hl.open(), spilled, time.time() - t_unit, tot["x"])
+    return (path, tot["b"], tot["f"], tot["d"], tot["e"], hl.open(), spilled, time.time() - t_unit, tot["x"], xpaths)
 
 
 def _remap(child: str, root: str, node_mount: str) -> str:
@@ -388,6 +399,7 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
     hl = _HardLinks()
     total_bytes = files = errors = 0
     n_excl = 0
+    xpaths: list = []
     exc = _excl.Matcher(_opt(opts, "exclude", ()))
     stat_failed = False
     try:
@@ -401,8 +413,11 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
             for e in it:
                 try:
                     if e.is_dir(follow_symlinks=False):
-                        if exc.active and exc(e.path):
+                        _xr = exc.which(e.path) if exc.active else None
+                        if _xr is not None:
                             n_excl += 1                  # 펼친 부모의 제외 하위 폴더(자식 단위는 따로 훑는다)
+                            if len(xpaths) < XP_UNIT_MAX:
+                                xpaths.append((e.path, _xr))
                     else:
                         st = e.stat(follow_symlinks=False)
                         eb = _entry_bytes(st, size_mode)
@@ -419,7 +434,7 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
     except OSError:
         if not stat_failed:                    # 같은 폴더를 두 번 세지 않는다
             errors += 1
-    return (path, total_bytes, files, 1, errors, hl.open(), [], time.time() - t_unit, n_excl)
+    return (path, total_bytes, files, 1, errors, hl.open(), [], time.time() - t_unit, n_excl, xpaths)
 
 
 def _split_units(child_dirs: List[str], procs: int, target_factor: int = 4,
@@ -483,6 +498,7 @@ class _Checkpoint:
         self.c = None
         self.dirty = False
         self._last_flush = time.time()
+        self._xp_n = 0             # excluded_paths 에 남긴 수
 
     def _open(self):
         if self.c is None:
@@ -507,16 +523,41 @@ class _Checkpoint:
                           "excluded": int(r["excluded"] or 0)})
         hl = {(int(r[0]), int(r[1])) for r in c.execute(
             "SELECT dev, ino FROM pscan_hl WHERE run_id=?", (self.run_id,))}
+        try:
+            self._xp_n = int(c.execute("SELECT COUNT(*) FROM excluded_paths WHERE run_id=?",
+                                       (self.run_id,)).fetchone()[0])
+        except Exception:  # noqa: BLE001
+            self._xp_n = 0
         return {"root_bytes": int(m["root_bytes"] or 0), "root_files": int(m["root_files"] or 0),
                 "root_errors": int(m["root_errors"] or 0), "root_excluded": int(m["root_excluded"] or 0),
                 "active_secs": float(m["active_secs"] or 0), "hl_dup_bytes": int(m["hl_dup_bytes"] or 0),
                 "spilled": int(m["spilled"] or 0), "units": units, "hl": hl}
 
-    def init(self, root_b, root_f, root_e, root_x, hl_keys, units) -> list:
+    def log_excluded(self, xpaths) -> None:
+        """제외한 폴더 경로(와 맞은 규칙)를 남긴다 — 화면 목록·'이 폴더만 따로 스캔'용. 상한까지만."""
+        if not xpaths or self._xp_n >= _excl.LOG_MAX:
+            return
+        from . import db as dbmod
+        take = list(xpaths)[:_excl.LOG_MAX - self._xp_n]
+        try:
+            self._open().executemany("INSERT OR IGNORE INTO excluded_paths (run_id, path, rule) VALUES (?,?,?)",
+                                     [(self.run_id, dbmod.db_text(p), dbmod.db_text(r)) for p, r in take])
+            self._xp_n += len(take)
+            self.dirty = True
+        except Exception:  # noqa: BLE001 — 옛 DB(표 없음)
+            self._xp_n = _excl.LOG_MAX
+
+    def init(self, root_b, root_f, root_e, root_x, hl_keys, units, root_xp=()) -> list:
         from . import db as dbmod
         c = self._open()
         c.execute("DELETE FROM pscan_units WHERE run_id=?", (self.run_id,))
         c.execute("DELETE FROM pscan_hl WHERE run_id=?", (self.run_id,))
+        try:
+            c.execute("DELETE FROM excluded_paths WHERE run_id=?", (self.run_id,))
+        except Exception:  # noqa: BLE001
+            pass
+        self._xp_n = 0
+        self.log_excluded(root_xp)
         c.execute("INSERT OR REPLACE INTO pscan_meta(run_id, root_bytes, root_files, root_errors, root_excluded, "
                   "active_secs, hl_dup_bytes, spilled, updated_at) VALUES (?,?,?,?,?,0,0,0,?)",
                   (self.run_id, int(root_b), int(root_f), int(root_e), int(root_x), time.time()))
@@ -707,6 +748,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
     errors = 0
     total_dirs = 1   # 루트 자신
     n_excl = [0]     # 제외한 디렉터리 수(안내용)
+    xp_all: list = []   # 이번 세션에 제외한 폴더 [(논리 경로, 규칙)] — 앞 excludes.LOG_MAX 개만
     per_top = []
     failed_units: list = []     # 워커 실패(예외) — 0바이트 성공으로 합치지 않고 따로 보고한다
     workers_live: dict = {}     # 단위 경로 → 마지막 진행 보고(파일/바이트/현재 경로/pid/시각)
@@ -773,8 +815,11 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     try:
                         if e.is_dir(follow_symlinks=False):
                             if not _other_fs(e, root_dev):
-                                if exc.active and exc(e.path):
+                                _xr = exc.which(e.path) if exc.active else None
+                                if _xr is not None:
                                     n_excl[0] += 1
+                                    if len(xp_all) < _excl.LOG_MAX:
+                                        xp_all.append((e.path, _xr))
                                 else:
                                     child_dirs.append(e.path)
                         else:
@@ -805,7 +850,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
             plan = []
         ids = [None] * len(plan)
         if ck is not None:
-            ids = ck.init(total_bytes, total_files, errors, n_excl[0], hl_seen, plan)
+            ids = ck.init(total_bytes, total_files, errors, n_excl[0], hl_seen, plan, xp_all)
         for (up, top, rec), uid in zip(plan, ids):
             units.append((up, top, rec, uid))
             top_pending[top] = top_pending.get(top, 0) + 1
@@ -911,6 +956,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     spill = res_t[6] if len(res_t) > 6 else []
                     usecs = float(res_t[7]) if len(res_t) > 7 else 0.0
                     ux = int(res_t[8]) if len(res_t) > 8 else 0
+                    uxp = list(res_t[9]) if len(res_t) > 9 else []
                 except Exception as exc_:    # noqa: BLE001 — 한 단위 실패가 전체를 막지 않되, 성공으로 위장하지 않는다
                     if stopped:
                         return                 # 중지하며 끝낸 워커 — 실패가 아니라 미완료(재개 때 다시)
@@ -950,6 +996,16 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         units.append((lp, top, True, nid))
                         top_pending[top] = top_pending.get(top, 0) + 1
                 top_pending[top] = max(0, top_pending.get(top, 1) - 1)
+                if uxp:                    # 제외한 폴더 경로 — 노드 마운트 경로면 논리 경로·원래 규칙으로 되돌려 남긴다
+                    if nm and nm != root:
+                        _nmr, _rr = nm.rstrip("/"), root.rstrip("/")
+                        uxp = [(_rr + p_[len(_nmr):] if (p_ == _nmr or p_.startswith(_nmr + "/")) else p_,
+                                _rr + r_[len(_nmr):] if (r_ == _nmr or r_.startswith(_nmr + "/")) else r_)
+                               for p_, r_ in uxp]
+                    if len(xp_all) < _excl.LOG_MAX:
+                        xp_all.extend(uxp[:_excl.LOG_MAX - len(xp_all)])
+                    if ck is not None:
+                        ck.log_excluded(uxp)
                 if ck is not None and uid is not None:
                     ck.done(uid, b, f, d, e, usecs, ux, new_hl)
                 done_n += 1
@@ -1050,6 +1106,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
         "spilled_dirs": n_spilled,                   # 롱테일 분할로 다시 나눈 폴더 수
         "excluded_dirs": n_excl[0],                  # 제외 규칙으로 뺀 디렉터리 수(전체)
         "root_excluded": root_x,                     # 그중 루트 바로 아래(루트 행 표시 — threads 엔진과 같은 뜻)
+        "excluded_paths": [list(x) for x in xp_all],  # 이번 세션에 뺀 폴더 [경로, 규칙](앞 일부) — 따로 스캔·목록용
         "exclude": opts["exclude"],
     }
 
@@ -1184,6 +1241,12 @@ def write_run_db(db_path: str, root: str, result: dict, *,
         try:
             conn.execute("UPDATE directories SET total_scan_secs=?, excluded_count=? WHERE id=?",
                          (sum_secs, int(result.get("root_excluded", result.get("excluded_dirs")) or 0), root_id))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            conn.executemany("INSERT OR IGNORE INTO excluded_paths (run_id, path, rule) VALUES (?,?,?)",
+                             [(run_id, dbmod.db_text(x[0]), dbmod.db_text(x[1]))
+                              for x in (result.get("excluded_paths") or [])[:_excl.LOG_MAX]])
         except Exception:  # noqa: BLE001
             pass
         root_err = int(result.get("error_count", 0) or 0) - unit_err

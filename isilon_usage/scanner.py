@@ -342,7 +342,7 @@ class _DirAcc:
     age 통계에선 26~50개). 청크를 다른 워커가 대신 처리할 수 있어 갱신은 _dlock 안에서 한다.
     """
     __slots__ = ("bytes", "files", "age", "atime", "uid", "ext", "size", "top",
-                 "new_inodes", "pending", "abandoned", "errors")
+                 "new_inodes", "pending", "abandoned", "errors", "excluded")
 
     def __init__(self) -> None:
         self.bytes = 0
@@ -357,6 +357,7 @@ class _DirAcc:
         self.pending = 0          # 다른 워커가 대신 처리 중인 청크 수
         self.abandoned = False    # 중단 등으로 버려짐 — 늦게 끝난 청크는 반영하지 않음
         self.errors = 0           # fold 로 접힌 하위 폴더 읽기 오류 수(완료 때 오류 수에 합산)
+        self.excluded: list = []  # fold 로 접힌 하위에서 제외한 폴더 [(경로, 규칙)] — 완료 때 이 폴더 행에 기록
 
 
 class Scanner:
@@ -392,8 +393,7 @@ class Scanner:
         # 제외 디렉터리(excludes.py 규칙) — 내려가지도 세지도 않는다. 수는 화면 안내용으로 센다.
         self.exclude_rules = _excl.normalize(exclude or [])
         self._exclude = _excl.Matcher(self.exclude_rules)
-        self._excluded = 0
-        self._excluded_rows = 0        # 그중 폴더 행(excluded_count)에 기록된 수
+        self._excl_logged = 0          # excluded_paths 에 경로를 남긴 수(상한 excludes.LOG_MAX)
         self._excluded_total = None    # 종료 때 확정(재개 합산) — 관리 DB 에도 반영
         self._scansecs_col = False     # directories.scan_secs 칸(디렉터리별 소요 시간) 존재 여부
         self.batch_size = max(1, int(batch_size or 1))   # 0 이면 LIMIT 0 으로 아무것도 못 집어 내부 오류로 끝났다
@@ -796,6 +796,11 @@ class Scanner:
                 # 재개 세션은 '진행 중' — 지난 일시정지의 finished_at 이 남아 있으면 경과·ETA 가 그 시각에 멈춘다
                 dbmod.update_run(conn, self.run_id, scanner_pid=os.getpid(), finished_at=None)
                 self._clear_finished = True
+                try:   # 이미 기록한 제외 경로 수(상한 계산을 이어서)
+                    self._excl_logged = int(conn.execute(
+                        "SELECT COUNT(*) FROM excluded_paths WHERE run_id=?", (self.run_id,)).fetchone()[0])
+                except Exception:  # noqa: BLE001
+                    self._excl_logged = 0
             else:
                 self.resume = False
                 self.run_id = dbmod.create_run(
@@ -1228,7 +1233,7 @@ class Scanner:
             try:
                 _x = conn.execute("SELECT COALESCE(SUM(excluded_count),0) FROM directories WHERE run_id=?",
                                   (self.run_id,)).fetchone()[0]
-                self._excluded_total = int(_x or 0) + max(0, self._excluded - self._excluded_rows)
+                self._excluded_total = int(_x or 0)
                 fields["excluded_dirs"] = self._excluded_total
                 fields["exclude_rules"] = json.dumps(self.exclude_rules, ensure_ascii=False) if self.exclude_rules else None
             except Exception:  # noqa: BLE001
@@ -1386,7 +1391,7 @@ class Scanner:
         """
         acc = _DirAcc()
         t_dir = time.time()                # 이 디렉터리를 훑는 데 든 시간(사용자 요청: 디렉터리별 소요 시간)
-        excl_here = 0
+        excl_here: list = []               # 이 폴더 바로 아래에서 제외한 폴더 [(경로, 맞은 규칙)]
         fpath = dbmod.fs_text(path)        # DB 에 저장된 경로 → 실제 파일시스템 경로(비 UTF-8 이름 복원)
         subdir_count = 0
         children: List[tuple] = []
@@ -1417,9 +1422,11 @@ class Scanner:
                                     continue
                             except OSError:
                                 continue
-                        if self._exclude.active and self._exclude(entry.path):
-                            excl_here += 1         # 제외 디렉터리 — 행도 만들지 않고 세지도 않는다
-                            continue
+                        if self._exclude.active:
+                            _xr = self._exclude.which(entry.path)
+                            if _xr is not None:    # 제외 디렉터리 — 행도 만들지 않고 세지도 않는다(경로는 기록)
+                                excl_here.append((entry.path, _xr))
+                                continue
                         subdir_count += 1
                         # 최대 깊이 제한(옵션): 그 아래는 탐색/저장하지 않아 DB 크기를 묶는다.
                         # (fold 넘김 행은 fold walk 의 연속이라 제외 — 위 over_fold 참고)
@@ -1513,11 +1520,19 @@ class Scanner:
                        WHERE id=?""",
                     (own_bytes, file_count, subdir_count, err, dir_id),
                 )
+            excl_all = excl_here + acc.excluded   # 바로 아래 + 접힌(fold) 하위에서 뺀 폴더 — 이 행에 함께 기록(재개 안전)
             if self._scansecs_col:   # 디렉터리별 소요 시간(초)·제외한 하위 폴더 수 — 같은 트랜잭션
                 self._disc_conn.execute("UPDATE directories SET scan_secs=?, excluded_count=? WHERE id=?",
-                                        (round(time.time() - t_dir, 4), excl_here, dir_id))
-            self._excluded += excl_here
-            self._excluded_rows += excl_here
+                                        (round(time.time() - t_dir, 4), len(excl_all), dir_id))
+            if excl_all and self._excl_logged < _excl.LOG_MAX:
+                _take = excl_all[:_excl.LOG_MAX - self._excl_logged]
+                try:   # 제외한 폴더 경로 — '이 폴더만 따로 스캔'·화면 목록용
+                    self._disc_conn.executemany(
+                        "INSERT OR IGNORE INTO excluded_paths (run_id, path, rule) VALUES (?, ?, ?)",
+                        [(self.run_id, dbmod.db_text(p_), dbmod.db_text(r_)) for p_, r_ in _take])
+                    self._excl_logged += len(_take)
+                except Exception:  # noqa: BLE001 — 옛 DB(표 없음)면 수만 센다
+                    self._excl_logged = _excl.LOG_MAX
             if acc.new_inodes:   # 완료 확정과 같은 트랜잭션 — 재개 후에도 하드링크 1회 계산 유지
                 self._disc_conn.executemany(
                     "INSERT OR IGNORE INTO seen_inodes (run_id, dev, ino) VALUES (?, ?, ?)",
@@ -1596,10 +1611,13 @@ class Scanner:
                                         continue
                                 except OSError:
                                     continue
-                            if self._exclude.active and self._exclude(entry.path):
-                                with self._dlock:          # 접힌 폴더 안의 제외도 센다(드묾)
-                                    self._excluded += 1
-                                continue
+                            if self._exclude.active:
+                                _xr = self._exclude.which(entry.path)
+                                if _xr is not None:        # 접힌 폴더 안의 제외 — 접은 폴더 행에 함께 기록
+                                    if acc is not None:
+                                        with self._dlock:
+                                            acc.excluded.append((entry.path, _xr))
+                                    continue
                             # 최대 깊이는 접기(fold) 안에서도 지킨다 — 예전엔 fold<최대 깊이면 깊이 제한이 통째로 무시돼
                             # 같은 최대 깊이가 fold 값에 따라 다른 합계를 냈다(23회차 점검: 기본 fold 4 면 최대 깊이 5+ 무효)
                             if self.max_depth and self._real_depth(entry.path) > self.max_depth:

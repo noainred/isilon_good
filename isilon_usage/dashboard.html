@@ -814,10 +814,11 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <textarea id="setMounts" rows="3" class="setinput mono" style="width:100%; resize:vertical;"
                   placeholder="/mnt/isilon"></textarea>
       </label></div>
-      <div data-scat="scan"><label style="display:block; margin-top:12px;">스캔에서 제외할 디렉터리(기본값) — 한 줄에 하나
+      <div data-scat="scan"><label style="display:block; margin-top:12px;"><span style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">스캔에서 제외할 디렉터리(기본값) — 한 줄에 하나
+        <button type="button" class="exclopen" data-target="setExclude" data-scope="모든 스캔의 기본값입니다(예약·포탈·반복 스캔 포함). 적용한 뒤 아래 '설정 저장'을 눌러야 저장됩니다.">규칙 편집 창</button></span>
         <textarea id="setExclude" rows="3" class="setinput mono" style="width:100%; resize:vertical;"
                   placeholder="/mnt/hadoop/NFS/airflow/airflow_cluster_logs&#10;.snapshot&#10;*_tmp"></textarea>
-        <span class="sub">'/' 로 시작하면 그 경로(와 하위 전체), 이름만 쓰면 어디에 있든 그 이름의 폴더, '*'·'?' 패턴 가능.
+        <span class="sub">'/' 로 시작하면 그 경로(와 하위 전체), 이름만 쓰면 어디에 있든 그 이름의 폴더, '*단어*' 는 이름에 그 단어가 든 폴더, '*'·'?' 패턴 가능.
           제외한 폴더는 내려가지도 세지도 않아 용량·파일 수에 들어가지 않습니다. 예약·포탈·반복 스캔에도 적용되고, 새 스캔 화면에서 이번 스캔만 바꿀 수 있습니다.</span>
       </label></div>
 
@@ -1001,6 +1002,15 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     </div>
   </div>
 
+  <!-- 제외한 폴더 — 이 스캔이 제외 규칙으로 뺀 폴더, '이 폴더만 스캔'(1.99.51) -->
+  <details class="card" id="exclCard" style="margin-top:14px; display:none;">
+    <summary style="cursor:pointer; font-size:12.5px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); font-weight:700;">제외한 폴더 <span id="exclCardCount">0</span>개</summary>
+    <div class="sub" style="margin-top:8px;">이 스캔이 제외 규칙으로 뺀 폴더입니다(용량·파일 수에 없음). '이 폴더만 스캔'으로 따로 재면 그 값은 저장소 합계에 더해집니다.</div>
+    <table style="margin-top:10px;"><thead><tr><th>폴더</th><th>맞은 규칙</th><th>따로 스캔한 결과</th><th></th></tr></thead>
+      <tbody id="exclCardBody"></tbody></table>
+    <div class="sub" id="exclCardNote" style="margin-top:6px;"></div>
+  </details>
+
   <!-- 오류 디렉터리 -->
   <details class="card" id="errCard" style="margin-top:14px;">
     <summary style="cursor:pointer; font-size:12.5px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); font-weight:700;">접근 불가(오류) 디렉터리 <span id="errCount">0</span>건</summary>
@@ -1076,7 +1086,8 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
             </label>
             <label class="sub" style="display:flex; flex-direction:column; gap:4px; grid-column:1/-1;"
                    title="'/' 로 시작하면 그 경로와 하위 전체, 이름만 쓰면 어디에 있든 그 이름의 폴더, '*'·'?' 패턴 가능. 기본값은 설정 → 스캔에서 바꿉니다.">
-              제외할 디렉터리(이번 스캔) — 한 줄에 하나, 비우면 제외 없음
+              <span style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">제외할 디렉터리(이번 스캔) — 한 줄에 하나, 비우면 제외 없음
+                <button type="button" class="exclopen" data-target="optExclude" data-scope="이번 스캔에만 적용합니다. 기본값은 설정 → 스캔에서 바꿉니다.">규칙 편집 창</button></span>
               <textarea id="optExclude" rows="2" class="setinput mono" style="width:100%; resize:vertical;"
                         placeholder="/mnt/hadoop/NFS/airflow/airflow_cluster_logs"></textarea>
             </label>
@@ -1605,6 +1616,57 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <pre class="changelog" id="changelogBox">불러오는 중…</pre>
   </div>
 </div>
+  <!-- 공유 '제외 규칙 편집' 창 — 새 스캔(이번 스캔)·설정(기본값) 두 입력란이 함께 쓴다(단일 컴포넌트, 복제 없음). -->
+  <div id="exclModal" role="dialog" aria-modal="true" aria-labelledby="exclTitle" style="display:none; position:fixed; inset:0; background:rgba(20,20,19,.5); z-index:99998; align-items:flex-start; justify-content:center; padding:40px 16px; overflow:auto;">
+    <div class="card" style="width:min(820px,100%); box-shadow:0 18px 50px rgba(0,0,0,.35); display:flex; flex-direction:column; gap:14px;">
+      <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px;">
+        <div>
+          <b id="exclTitle" style="font-size:1.15em;">스캔에서 제외할 디렉터리</b>
+          <div class="sub" id="exclScope" style="margin-top:4px;"></div>
+        </div>
+        <button id="exclClose" type="button" aria-label="닫기" style="min-width:44px; min-height:40px;">✕</button>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;" role="group" aria-label="규칙 종류">
+        <button type="button" class="exclkind" data-kind="contains" aria-pressed="true">이름에 포함</button>
+        <button type="button" class="exclkind" data-kind="name" aria-pressed="false">이름이 같음</button>
+        <button type="button" class="exclkind" data-kind="path" aria-pressed="false">경로(그 아래 전체)</button>
+        <button type="button" class="exclkind" data-kind="pattern" aria-pressed="false">패턴(* ?)</button>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        <label for="exclInput" class="sub" id="exclInputLbl" style="flex:1 1 100%;">이 단어가 이름에 들어간 폴더를 모두 뺍니다</label>
+        <input id="exclInput" class="mono setinput" autocomplete="off" style="flex:1 1 320px; min-width:0; min-height:40px;" placeholder="airflow" />
+        <button id="exclPick" type="button" style="min-height:40px; display:none;">📁 찾아보기</button>
+        <button id="exclAdd" type="button" class="primary" style="min-height:40px;">추가</button>
+      </div>
+      <div id="exclHint" class="sub" aria-live="polite"></div>
+      <details>
+        <summary style="cursor:pointer;" class="sub">여러 줄 붙여넣기 — 한 줄에 규칙 하나(# 로 시작하면 건너뜀)</summary>
+        <textarea id="exclBulk" rows="4" class="setinput mono" style="width:100%; margin-top:8px; resize:vertical;" placeholder="/mnt/hadoop/NFS/airflow/airflow_cluster_logs&#10;*airflow*&#10;.snapshot"></textarea>
+        <div style="display:flex; gap:8px; align-items:center; margin-top:6px; flex-wrap:wrap;">
+          <button id="exclBulkAdd" type="button">목록에 추가</button><span id="exclBulkMsg" class="sub" aria-live="polite"></span>
+        </div>
+      </details>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+        <span class="sub">자주 쓰는 규칙</span>
+        <button type="button" class="exclpreset" data-rule=".snapshot">.snapshot</button>
+        <button type="button" class="exclpreset" data-rule="lost+found">lost+found</button>
+        <button type="button" class="exclpreset" data-rule="*_tmp">*_tmp</button>
+        <button type="button" class="exclpreset" data-rule=".Trash-*">.Trash-*</button>
+      </div>
+      <div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <b>규칙 <span id="exclCount">0</span>개</b>
+          <button id="exclClear" type="button" class="sub" style="background:none; border:none; text-decoration:underline; min-height:40px;">모두 지우기</button>
+        </div>
+        <table style="margin-top:6px;"><tbody id="exclList"></tbody></table>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:12px;">
+        <button id="exclCancel" type="button" style="min-height:40px;">취소</button>
+        <button id="exclApply" type="button" class="primary" style="min-height:40px;">적용</button>
+      </div>
+      <input id="exclPickTarget" type="hidden" />
+    </div>
+  </div>
   <!-- 공유 디렉터리 선택 모달 — 여러 경로 입력란(스캔/atime/분석/측정 등)이 함께 쓴다(단일 컴포넌트, 복제 없음). -->
   <div id="dirPickerModal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:99999; align-items:center; justify-content:center; padding:20px;">
     <div class="card" style="width:min(680px,94vw); max-height:86vh; overflow:auto; box-shadow:0 12px 40px rgba(0,0,0,.5);">
@@ -3655,6 +3717,7 @@ function refreshTreeInPlace() {
     loadTree(cur ? cur.id : null, treeStack.slice());
   }
   if (typeof loadErrors === "function") loadErrors();
+  if (typeof loadExcluded === "function") loadExcluded();
 }
 // 트리·검색 응답 순서 표시 — 늦게 온 옛 응답이 새 화면을 덮지 않게(파이의 _pieSeq 와 같은 방식).
 // 예전엔 느린 폴더 응답이 그 사이 누른 '루트'를 덮어 경로는 '(루트)'인데 행은 하위 폴더였다(25회차 점검)
@@ -3972,6 +4035,193 @@ async function loadFolderHistory(p) {
     $("fhOut").innerHTML = `<div class="mono sub" style="margin-bottom:4px; word-break:break-all;">${escHtml(path)}</div>`
       + `<table><thead><tr><th>스캔</th><th>일시</th><th class="num">크기</th><th class="num">Δ크기</th><th class="num">파일수</th><th class="num">Δ파일수</th></tr></thead><tbody>${rows}</tbody></table>`;
   } catch (e) { if (_seqIs("fh", sq)) $("fhOut").innerHTML = '<span class="err">'+ escHtml(String(e)) +'</span>'; }
+}
+
+// ---- 제외 규칙 편집 창(공유) — 규칙 분류·검사는 서버 excludes.py 와 같은 규칙(테스트로 맞춘다) ----
+const _GLOBCH = /[*?\[]/;
+function exclContainsRule(w) {                 // 단어 → 이름에 그 단어가 든 폴더(*단어*), 패턴 문자는 글자 그대로
+  w = String(w || "").trim().replace(/^\/+|\/+$/g, "");
+  return "*" + w.replace(/[*?\[]/g, c => "[" + c + "]") + "*";
+}
+function exclContainsWord(r) {                 // '*단어*' 꼴이면 단어, 아니면 null
+  if (r.charAt(0) === "/" || r.length < 3 || r.charAt(0) !== "*" || r.charAt(r.length - 1) !== "*") return null;
+  const inner = r.slice(1, -1); let out = "";
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner.charAt(i);
+    if (c === "[" && /^[*?\[]\]$/.test(inner.substr(i + 1, 2))) { out += inner.charAt(i + 1); i += 2; continue; }
+    if (c === "*" || c === "?" || c === "[") return null;
+    out += c;
+  }
+  return out || null;
+}
+function exclNormalize(r) {
+  r = String(r || "").trim();
+  if (!r || r.charAt(0) === "#") return "";
+  if (r.charAt(0) === "/") return _GLOBCH.test(r) ? (r.replace(/\/+$/, "") || "/") : (r.replace(/\/+/g, "/").replace(/\/+$/, "") || "/");
+  return r.replace(/^\/+|\/+$/g, "");
+}
+function exclDescribe(r) {
+  const glob = _GLOBCH.test(r);
+  if (r.charAt(0) === "/") return {kind: glob ? "경로 패턴" : "경로", text: r};
+  const w = glob ? exclContainsWord(r) : null;
+  if (w != null) return {kind: "이름에 포함", text: w};
+  return {kind: glob ? "이름 패턴" : "이름", text: r};
+}
+function exclProblem(r, list) {
+  if (!r) return "규칙을 입력하세요.";
+  if (r === "/" || r === "*" || /^[*?\/]+$/.test(r)) return "'" + r + "' 는 모든 폴더를 제외해 스캔할 것이 없습니다.";
+  if (r.charAt(0) !== "/" && r.indexOf("/") >= 0) return "'" + r + "' — 경로는 '/' 로 시작하는 전체 경로로 쓰세요(이름·단어는 '/' 없이).";
+  if (r.length > 1024) return "규칙이 너무 깁니다(1024자 이하).";
+  if (list.indexOf(r) >= 0) return "이미 있는 규칙입니다.";
+  if (list.length >= 200) return "규칙은 200개까지 넣을 수 있습니다.";
+  return "";
+}
+let _exclTarget = null, _exclRules = [], _exclKind = "contains";
+const _EXCL_KIND_UI = {
+  contains: {lbl: "이 단어가 이름에 들어간 폴더를 모두 뺍니다(예: airflow → airflow, airflow_logs, my_airflow)", ph: "airflow", pick: false},
+  name: {lbl: "이름이 정확히 이것인 폴더를 어디에 있든 뺍니다", ph: ".snapshot", pick: false},
+  path: {lbl: "이 경로의 폴더와 그 아래 전체를 뺍니다", ph: "/mnt/hadoop/NFS/airflow/airflow_cluster_logs", pick: true},
+  pattern: {lbl: "* 는 아무 글자, ? 는 한 글자 — '/' 로 시작하면 전체 경로, 아니면 이름에 맞춥니다", ph: "*_tmp", pick: false},
+};
+function exclSetKind(k) {
+  _exclKind = k;
+  document.querySelectorAll("#exclModal .exclkind").forEach(b => {
+    const on = b.dataset.kind === k;
+    b.setAttribute("aria-pressed", on ? "true" : "false"); b.classList.toggle("primary", on);
+  });
+  const ui = _EXCL_KIND_UI[k];
+  $("exclInputLbl").textContent = ui.lbl; $("exclInput").placeholder = ui.ph;
+  $("exclPick").style.display = ui.pick ? "" : "none";
+  $("exclHint").textContent = "";
+}
+function exclRender() {
+  $("exclCount").textContent = _exclRules.length;
+  $("exclList").innerHTML = _exclRules.length ? _exclRules.map((r, i) => {
+    const d = exclDescribe(r);
+    return `<tr><td style="width:110px;"><span class="badge">${escHtml(d.kind)}</span></td>
+      <td class="mono" style="overflow-wrap:anywhere;">${escHtml(d.text)}</td>
+      <td style="width:56px; text-align:right;"><button type="button" class="stopbtn" data-excldel="${i}" aria-label="${escHtml(d.text)} 규칙 삭제" style="min-width:44px; min-height:36px;">✕</button></td></tr>`;
+  }).join("") : '<tr><td class="sub">규칙이 없습니다 — 모든 폴더를 스캔합니다.</td></tr>';
+  $("exclList").querySelectorAll("button[data-excldel]").forEach(b => b.addEventListener("click", () => {
+    _exclRules.splice(parseInt(b.dataset.excldel), 1); exclRender();
+  }));
+}
+function exclAddRule(raw, quiet) {
+  const r = exclNormalize(raw);
+  const why = exclProblem(r, _exclRules);
+  if (why) { if (!quiet) $("exclHint").innerHTML = '<span class="err">' + escHtml(why) + '</span>'; return why; }
+  _exclRules.push(r); exclRender();
+  if (!quiet) $("exclHint").textContent = "추가했습니다: " + exclDescribe(r).kind + " · " + exclDescribe(r).text;
+  return "";
+}
+function exclOpen(targetId, scopeText) {
+  _exclTarget = targetId;
+  const el = $(targetId);
+  _exclRules = [];
+  (el ? el.value : "").split("\n").forEach(x => { const r = exclNormalize(x); if (r && _exclRules.indexOf(r) < 0) _exclRules.push(r); });
+  $("exclScope").textContent = scopeText || "";
+  $("exclInput").value = ""; $("exclBulk").value = ""; $("exclBulkMsg").textContent = "";
+  exclSetKind("contains"); exclRender();
+  $("exclModal").style.display = "flex";
+  setTimeout(() => $("exclInput").focus(), 0);
+}
+function exclClose() { $("exclModal").style.display = "none"; }
+document.querySelectorAll(".exclopen").forEach(b => b.addEventListener("click", () => exclOpen(b.dataset.target, b.dataset.scope)));
+document.querySelectorAll("#exclModal .exclkind").forEach(b => b.addEventListener("click", () => exclSetKind(b.dataset.kind)));
+document.querySelectorAll("#exclModal .exclpreset").forEach(b => b.addEventListener("click", () => exclAddRule(b.dataset.rule)));
+$("exclAdd").addEventListener("click", () => {
+  const v = $("exclInput").value.trim();
+  if (!v) { $("exclHint").innerHTML = '<span class="err">' + escHtml(_exclKind === "contains" ? "단어를 입력하세요." : "규칙을 입력하세요.") + '</span>'; return; }
+  let raw = v;
+  if (_exclKind === "contains") {
+    if (v.indexOf("/") >= 0) { $("exclHint").innerHTML = '<span class="err">단어에는 \'/\' 를 넣을 수 없습니다 — 경로는 \'경로\' 종류로 넣으세요.</span>'; return; }
+    raw = exclContainsRule(v);
+  } else if (_exclKind === "name") {
+    if (v.indexOf("/") >= 0) { $("exclHint").innerHTML = '<span class="err">이름에는 \'/\' 를 넣을 수 없습니다.</span>'; return; }
+    raw = v.replace(/[*?\[]/g, c => "[" + c + "]");
+  } else if (_exclKind === "path") {
+    if (v.charAt(0) !== "/") { $("exclHint").innerHTML = '<span class="err">경로는 \'/\' 로 시작해야 합니다.</span>'; return; }
+  }
+  if (!exclAddRule(raw)) $("exclInput").value = "";
+});
+$("exclInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("exclAdd").click(); } });
+$("exclPick").addEventListener("click", () => {
+  $("exclPickTarget").value = $("exclInput").value.trim() || ($("scanPath") ? $("scanPath").value.trim() : "");
+  openDirPicker("exclPickTarget");
+  const t = setInterval(() => {         // 선택 창이 닫히면 고른 경로를 입력칸으로
+    if ($("dirPickerModal").style.display !== "flex") { clearInterval(t); if ($("exclPickTarget").value) $("exclInput").value = $("exclPickTarget").value; }
+  }, 200);
+});
+$("exclBulkAdd").addEventListener("click", () => {
+  let ok = 0, bad = 0, first = "";
+  $("exclBulk").value.split("\n").forEach(x => {
+    const r = exclNormalize(x); if (!r) return;
+    const why = exclAddRule(r, true);
+    if (why) { bad++; if (!first) first = r + " — " + why; } else ok++;
+  });
+  $("exclBulkMsg").textContent = ok + "개 추가" + (bad ? " · " + bad + "개는 넣지 않음(" + first + ")" : "");
+  if (!bad) $("exclBulk").value = "";
+});
+$("exclClear").addEventListener("click", () => { _exclRules = []; exclRender(); });
+$("exclCancel").addEventListener("click", exclClose);
+$("exclClose").addEventListener("click", exclClose);
+$("exclModal").addEventListener("click", e => { if (e.target === $("exclModal")) exclClose(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $("exclModal").style.display === "flex" && $("dirPickerModal").style.display !== "flex") exclClose(); });
+$("exclApply").addEventListener("click", () => {
+  const el = $(_exclTarget);
+  if (el) { el.value = _exclRules.join("\n"); el.dataset.touched = "1"; el.dispatchEvent(new Event("input", {bubbles: true})); }
+  exclClose();
+  showToast("제외 규칙 " + _exclRules.length + "개 — " + (_exclTarget === "setExclude" ? "'설정 저장'을 눌러야 저장됩니다." : "이번 스캔에 적용됩니다."), 5000);
+});
+
+// ---- 제외한 폴더(이 스캔이 뺀 폴더) + 이 폴더만 스캔 ----
+async function loadExcluded() {
+  if (selectedScan == null) return;
+  const sq = _seqNext("excl");
+  try {
+    const j = await (await fetch("/api/excluded?scan=" + selectedScan, {cache: "no-store"})).json();
+    if (!_seqIs("excl", sq)) return;
+    const ps = j.paths || [];
+    const card = $("exclCard");
+    if (!ps.length && !(j.total > 0)) { card.style.display = "none"; return; }
+    card.style.display = "";
+    $("exclCardCount").textContent = fmtNum(Math.max(j.total || 0, ps.length));
+    $("exclCardBody").innerHTML = ps.map((x, i) => {
+      const sc = x.scan;
+      const res = sc ? `#${sc.id} · ${escHtml(statusKo[sc.status] || sc.status)} · ${fmtBytes(sc.scanned_bytes || 0)} · ${fmtNum(sc.total_files || 0)}개` : '<span class="sub">아직 없음</span>';
+      const d = exclDescribe(x.rule || "");
+      const running = sc && (sc.status === "discovering" || sc.status === "sizing");
+      return `<tr><td class="mono" style="max-width:520px; overflow-wrap:anywhere;">${escHtml(x.path)}</td>
+        <td class="sub">${escHtml(d.kind)} · <span class="mono">${escHtml(d.text)}</span></td><td>${res}</td>
+        <td style="text-align:right;">${running ? '<span class="sub">스캔 중</span>' : (canMutate() ? `<button type="button" data-exclscan="${i}" style="min-height:36px;">이 폴더만 스캔</button>` : "")}</td></tr>`;
+    }).join("") || '<tr><td colspan="4" class="sub">경로 기록 없음</td></tr>';
+    $("exclCardNote").textContent = (j.truncated ? "앞 " + fmtNum(ps.length) + "개만 표시합니다. " : "")
+      + (j.recorded === false ? "이 스캔은 제외한 폴더의 경로를 기록하기 전 버전(1.99.51 이전)에서 돌았습니다." : "");
+    $("exclCardBody").querySelectorAll("button[data-exclscan]").forEach(b => b.addEventListener("click", () => scanExcludedFolder(ps[parseInt(b.dataset.exclscan)].path, b)));
+  } catch (e) { /* 무시 */ }
+}
+// 제외해 둔 폴더를 그 폴더만 따로 스캔 — 그 폴더 자신에 맞는 규칙(예: *airflow*)은 서버가 이 스캔에서 뺀다
+async function scanExcludedFolder(path, btn) {
+  if (_scanRunningOn(path) != null) { showToast("이미 그 폴더를 스캔 중입니다.", 5000); return; }
+  if (!confirm("제외해 둔 폴더를 따로 스캔합니다.\n\n• 경로: " + path + "\n• 방식·용량 기준: 설정의 기본값"
+               + "\n• 이 폴더 자신에 맞는 제외 규칙은 이번 스캔에 적용하지 않습니다(그 안의 다른 규칙은 적용)."
+               + "\n• 끝나면 이 값이 저장소 합계에 더해집니다.\n\n시작할까요?")) return;
+  if (btn) btn.disabled = true;
+  try {
+    let j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({path: path, confirm_outside: false})})).json();
+    if (!j.ok && j.reason === "outside_base" && confirmOutside(j)) {
+      j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({path: path, confirm_outside: true})})).json();
+    }
+    if (j.ok) {
+      showToast("스캔 #" + j.scan_id + " 시작: " + path + ((j.exclude_dropped || []).length ? " (이 폴더 자신에 맞는 규칙 " + j.exclude_dropped.length + "개는 적용 안 함)" : ""), 7000);
+      await poll(); loadExcluded();
+    } else if (!j.auth_cancelled) {
+      showToast("시작하지 못했습니다: " + (j.reason || j.error || ""), 8000);
+    }
+  } catch (e) { showToast("요청 오류: " + e, 6000); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 // ---- 오류 디렉터리 ----
@@ -5122,7 +5372,7 @@ function render(d) {
     treeStack = [];
     if ($("treeSearch")) $("treeSearch").value = "";   // 이전 스캔의 검색어가 남지 않게
     loadTree(null, []);
-    loadErrors();
+    loadErrors(); loadExcluded();
     populateDiff(currentRoot);
   }
 
@@ -5573,7 +5823,7 @@ function setShowCat(cat) {
   //  → 스캔 선택 카드를 파이 '위'에 둔다(어느 스캔을 보는지 먼저 고르고 파이를 본다).
   const va = $("view-analysis");
   if (va) {
-    ["scanSelectCard", "pieCard", "secTreemap", "secTopDirs", "secTree"].forEach(id => {
+    ["scanSelectCard", "pieCard", "secTreemap", "secTopDirs", "secTree", "exclCard"].forEach(id => {   // 제외한 폴더는 트리 아래(1.99.51)
       const el = $(id);
       if (el) va.appendChild(el);
     });

@@ -6,7 +6,10 @@
           /mnt/hadoop/*/tmp
   - '/' 가 없음                 → 어디에 있든 그 이름의 디렉터리(패턴 가능).
       예) airflow_cluster_logs ,  .snapshot ,  *_bak
-제외한 디렉터리는 내려가지도 세지도 않는다(그 폴더 자신의 크기도 빠진다). 스캔 루트 자체는 제외하지 않는다.
+  - '이름에 포함' = 이름 패턴 `*단어*` — 이름에 그 단어가 든 폴더(예: `*airflow*` → airflow, airflow_logs, my_airflow).
+      화면·CLI 는 단어만 받아 contains_rule() 로 이 꼴을 만든다(패턴 문자는 글자 그대로 맞게 감싼다).
+제외한 디렉터리는 내려가지도 세지도 않는다(그 폴더 자신의 크기도 빠진다). 스캔 루트 자체는 제외하지 않는다 —
+스캔 루트 자신에 맞는 규칙은 그 스캔에서 뺀다(for_root): 제외해 둔 폴더를 '그 폴더만' 따로 스캔할 수 있게.
 """
 
 import fnmatch
@@ -14,6 +17,7 @@ import os
 from typing import Iterable, List, Optional
 
 MAX_RULES = 200
+LOG_MAX = 5000          # 스캔 한 번에 경로를 기록해 두는 제외 폴더 수 상한(수는 따로 정확히 센다)
 MAX_RULE_LEN = 1024
 _GLOB = ("*", "?", "[")
 
@@ -67,8 +71,46 @@ def validate(rules) -> Optional[str]:
     return None
 
 
+def contains_rule(word: str) -> str:
+    """단어 → '이름에 그 단어가 든 폴더' 규칙(`*단어*`). 단어 속 패턴 문자(* ? [)는 글자 그대로 맞게 감싼다."""
+    w = str(word or "").strip().strip("/")
+    return "*" + "".join("[" + c + "]" if c in "*?[" else c for c in w) + "*"
+
+
+def _contains_word(rule: str) -> Optional[str]:
+    """`*단어*` 꼴(안쪽에 다른 패턴 없음)이면 그 단어, 아니면 None."""
+    if rule.startswith("/") or len(rule) < 3 or not (rule.startswith("*") and rule.endswith("*")):
+        return None
+    inner, out, i = rule[1:-1], [], 0
+    while i < len(inner):
+        c = inner[i]
+        if c == "[" and inner[i + 1:i + 3] in ("*]", "?]", "[]"):
+            out.append(inner[i + 1])
+            i += 3
+            continue
+        if c in "*?[":
+            return None
+        out.append(c)
+        i += 1
+    return "".join(out) or None
+
+
+def describe(rule: str) -> dict:
+    """규칙 한 줄의 종류와 화면 표시용 값 — kind: path(그 경로)·path_glob(경로 패턴)·name(그 이름)·
+    contains(이름에 포함)·name_glob(이름 패턴). 화면의 입력 창과 같은 분류(테스트로 두 구현을 맞춘다)."""
+    r = (normalize([rule]) or [""])[0]
+    glob = any(c in r for c in _GLOB)
+    if r.startswith("/"):
+        return {"rule": r, "kind": "path_glob" if glob else "path", "word": None}
+    w = _contains_word(r) if glob else None
+    if w is not None:
+        return {"rule": r, "kind": "contains", "word": w}
+    return {"rule": r, "kind": "name_glob" if glob else "name", "word": None}
+
+
 class Matcher:
-    """matcher(path) → 제외 대상이면 True. 규칙이 없으면 항상 False(비용 거의 없음)."""
+    """matcher(path) → 제외 대상이면 True. 규칙이 없으면 항상 False(비용 거의 없음).
+    which(path) 는 맞은 규칙(없으면 None) — 어떤 규칙이 그 폴더를 뺐는지 기록하는 데 쓴다."""
     __slots__ = ("exact", "path_globs", "names", "name_globs", "active")
 
     def __init__(self, rules: Iterable[str] = ()) -> None:
@@ -85,30 +127,61 @@ class Matcher:
         self.active = bool(self.exact or self.path_globs or self.names or self.name_globs)
 
     def __call__(self, path: str) -> bool:
+        return self.active and self.which(path) is not None
+
+    def which(self, path: str) -> Optional[str]:
         if not self.active:
-            return False
+            return None
         p = path.rstrip("/") or "/"
         if p in self.exact:
-            return True
+            return p
         name = os.path.basename(p)
         if name in self.names:
-            return True
+            return name
         for g in self.name_globs:
             if fnmatch.fnmatchcase(name, g):
-                return True
+                return g
         for g in self.path_globs:
             if fnmatch.fnmatchcase(p, g):
-                return True
-        return False
+                return g
+        return None
+
+    def which_under(self, root: str, path: str) -> Optional[str]:
+        """root 아래 path 가 이 규칙들로 제외되는가 — path 자신이나 root 와 path 사이의 어느 폴더든 맞으면 그 규칙.
+        (스캔은 맞는 폴더에서 내려가지 않으므로 그 아래 전체가 빠진다.) root 자신은 보지 않는다."""
+        if not self.active:
+            return None
+        root = (root.rstrip("/") or "/")
+        p = (path.rstrip("/") or "/")
+        pref = "/" if root == "/" else root + "/"
+        if not p.startswith(pref):
+            return None
+        cur = root
+        for part in p[len(pref):].split("/"):
+            cur = (cur.rstrip("/") + "/" + part)
+            r = self.which(cur)
+            if r is not None:
+                return r
+        return None
 
 
-def for_root(rules, root: str) -> List[str]:
-    """이 루트에 의미 있는 규칙만(절대 경로 규칙 중 루트 밖·루트 자신은 뺀다 — 화면 안내·기록용)."""
+def split_for_root(rules, root: str):
+    """(이 스캔에 적용할 규칙, 이 스캔에서 빠지는 규칙). 빠지는 것: 루트 밖의 절대 경로, 그리고 루트 자신에 맞는 규칙
+    — 루트 자신에 맞는 규칙을 두면 '제외해 둔 폴더만 따로 스캔'할 때 그 안의 같은 이름·같은 단어 폴더까지 빠진다."""
     root = os.path.normpath(root)
-    out = []
+    keep, drop = [], []
     for r in normalize(rules):
         if r.startswith("/") and not any(c in r for c in _GLOB):
             if r == root or not (r + "/").startswith(root.rstrip("/") + "/"):
+                drop.append(r)
                 continue
-        out.append(r)
-    return out
+        elif Matcher([r]).which(root) is not None:
+            drop.append(r)
+            continue
+        keep.append(r)
+    return keep, drop
+
+
+def for_root(rules, root: str) -> List[str]:
+    """이 루트에 적용할 규칙만(split_for_root 의 앞쪽)."""
+    return split_for_root(rules, root)[0]

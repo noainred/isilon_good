@@ -974,6 +974,36 @@ def list_errors(pconn, run_id: int, *, limit: int = 1000) -> dict:
     return out
 
 
+def list_excluded(pconn, run_id: int, mconn=None, *, limit: int = 1000) -> dict:
+    """이 스캔이 제외 규칙으로 뺀 폴더(경로·맞은 규칙) — 화면의 '제외한 폴더' 목록과 '이 폴더만 스캔' 버튼용.
+    mconn 을 주면 그 경로를 따로 스캔한 기록(최신)을 붙인다. 기록은 앞 excludes.LOG_MAX 개까지(수는 total)."""
+    try:
+        rows = pconn.execute("SELECT path, rule FROM excluded_paths WHERE run_id=? ORDER BY path LIMIT ?",
+                             (run_id, limit + 1)).fetchall()
+    except sqlite3.OperationalError:          # 옛 DB(표 없음 — 1.99.51 이전 스캔)
+        return {"ok": True, "paths": [], "total": 0, "recorded": False}
+    try:
+        _t = pconn.execute("SELECT excluded_dirs FROM scan_runs WHERE id=?", (run_id,)).fetchone()
+        total = int(_t[0] or 0) if _t else 0
+    except sqlite3.OperationalError:
+        total = 0
+    out = []
+    for r in rows[:limit]:
+        p = dbmod.fs_text(r["path"])
+        item = {"path": p, "rule": r["rule"], "scan": None}
+        if mconn is not None:
+            try:
+                sr = mconn.execute("SELECT id, status, scanned_bytes, total_files, finished_at FROM scans "
+                                   "WHERE root_path=? ORDER BY id DESC LIMIT 1", (dbmod.db_text(p),)).fetchone()
+                if sr is not None:
+                    item["scan"] = dict(sr)
+            except Exception:  # noqa: BLE001
+                pass
+        out.append(item)
+    return {"ok": True, "paths": out, "total": max(total, len(rows)), "recorded": True,
+            "truncated": len(rows) > limit or total > len(rows)}
+
+
 def forecast_capacity(mconn, scan_row) -> dict:
     """같은 루트의 완료 스캔 이력으로 증가 추세(선형 회귀)와 소진 예상일을 계산."""
     root = scan_row["root_path"]
@@ -2530,7 +2560,9 @@ class ScanController:
         _bad = exclmod.validate(exclude)
         if _bad:
             return {"ok": False, "reason": _bad}
-        exclude = exclmod.for_root(exclude, path)
+        # 이 루트에 적용할 규칙 / 이번 스캔에서 빼는 규칙(루트 밖 경로·루트 자신에 맞는 규칙 — 제외해 둔 폴더를 그 폴더만
+        # 따로 스캔할 때 그 안의 같은 이름·같은 단어 폴더까지 빠지지 않게, 1.99.51)
+        exclude, exclude_dropped = exclmod.split_for_root(exclude, path)
         dup = self._active_scan_on(path)
         if dup is not None:
             self._log("scan start 거부: %s 는 이미 스캔 #%s 가 진행 중(중복 방지)" % (path, dup))
@@ -2611,7 +2643,9 @@ class ScanController:
         else:
             self._launch(scan_id, db_path, path, backend, size_mode,
                          one_file_system, resume=False, fold_depth=fold_depth, exclude=exclude)
-        return {"ok": True, "scan_id": scan_id, "db_path": db_path,
+        return {"ok": True, "scan_id": scan_id, "db_path": db_path, "exclude": list(exclude),
+                "exclude_dropped": [r for r in exclude_dropped if not r.startswith("/")
+                                    or r == os.path.normpath(path)],   # 루트 밖 절대 경로는 안내하지 않는다
                 "root_path": path, "backend": backend, "size_mode": size_mode,
                 "engine": engine, "processes": processes, "threads": threads,
                 "mount_readonly": readonly}
@@ -4314,6 +4348,25 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         ))
                 except sqlite3.OperationalError:
                     self._send_json({"ok": True, "rows": []})  # 초기화 전 레이스 — 빈 목록
+                finally:
+                    pconn.close()
+                return
+
+            if path == "/api/excluded":   # 이 스캔이 제외한 폴더 목록(+ 따로 스캔한 기록)
+                scan_id, row = self._resolve_scan_db(mconn, self._query_int(qs, "scan"), analysis=True)
+                if row is None or not os.path.exists(row["db_path"]):
+                    self._send_json({"ok": True, "paths": [], "total": 0})
+                    return
+                pconn = dbmod.connect(row["db_path"])
+                try:
+                    run_id = dbmod.latest_run_id(pconn)
+                    res = list_excluded(pconn, run_id, mconn) if run_id is not None else {"ok": True, "paths": []}
+                    try:
+                        res["rules"] = json.loads(dict(row).get("opt_exclude") or "[]")
+                    except (TypeError, ValueError):
+                        res["rules"] = []
+                    res["scan_id"] = scan_id
+                    self._send_json(res)
                 finally:
                     pconn.close()
                 return
