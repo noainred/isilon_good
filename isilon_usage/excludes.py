@@ -165,9 +165,11 @@ class Matcher:
         return None
 
 
-def split_for_root(rules, root: str):
-    """(이 스캔에 적용할 규칙, 이 스캔에서 빠지는 규칙). 빠지는 것: 루트 밖의 절대 경로, 그리고 루트 자신에 맞는 규칙
-    — 루트 자신에 맞는 규칙을 두면 '제외해 둔 폴더만 따로 스캔'할 때 그 안의 같은 이름·같은 단어 폴더까지 빠진다."""
+def split_for_root(rules, root: str, drop_self: bool = False):
+    """(이 스캔에 적용할 규칙, 이 스캔에서 빠지는 규칙). 늘 빠지는 것: 루트 밖·루트 자신의 절대 경로(의미 없음).
+    drop_self=True('제외해 둔 폴더만 따로 스캔')면 루트 자신에 맞는 규칙도 뺀다 — 두면 그 안의 같은 이름·같은 단어
+    폴더까지 빠진다. 평소 스캔은 그대로 둔다: 루트 자신에는 규칙을 대지 않고 하위 폴더에만 대는 것이 원래 동작이다
+    (51회차 점검: 늘 빼면 이름이 규칙에 걸리는 루트(airflow_prod)를 스캔할 때 하위 제외가 모두 꺼졌다)."""
     root = os.path.normpath(root)
     keep, drop = [], []
     for r in normalize(rules):
@@ -175,11 +177,17 @@ def split_for_root(rules, root: str):
             if r == root or not (r + "/").startswith(root.rstrip("/") + "/"):
                 drop.append(r)
                 continue
-        elif Matcher([r]).which(root) is not None:
+        elif drop_self and Matcher([r]).which(root) is not None:
             drop.append(r)
             continue
         keep.append(r)
     return keep, drop
+
+
+def self_matching(rules, root: str) -> List[str]:
+    """루트 자신에 맞는 규칙들(절대 경로 그대로·경로 패턴·이름·포함) — 화면 안내용."""
+    root = os.path.normpath(root)
+    return [r for r in normalize(rules) if Matcher([r]).which(root) is not None]
 
 
 def for_root(rules, root: str) -> List[str]:

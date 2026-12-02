@@ -616,7 +616,7 @@ def capacity_caveats(roots) -> str:
     xd = sum(int(r.get("capacity_excluded_dirs") or 0) for r in rs)
     sep = len([r for r in rs if r.get("excluded_from")])
     if xd:   # 제외 규칙으로 뺀 폴더 — 합계에 없다는 것을 합계가 보이는 모든 곳에(50회차 점검: 트리 행에만 보였다)
-        out.append(("제외 규칙으로 뺀 폴더 %s개(그중 %d개는 따로 스캔해 합계에 포함)" % ("{:,}".format(xd), sep)) if sep
+        out.append(("제외 규칙으로 뺀 폴더 %s개(따로 스캔한 %d곳은 합계에 포함)" % ("{:,}".format(xd), sep)) if sep
                    else ("제외 규칙으로 뺀 폴더 %s개(그 용량 미포함)" % "{:,}".format(xd)))
     if dl:
         out.append("깊이 제한 스캔 %d개 루트는 그 아래 용량 미포함" % len(dl))

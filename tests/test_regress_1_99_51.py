@@ -102,9 +102,12 @@ def check_b_record() -> None:
         assert lst["paths"][0]["rule"] == "*airflow*"
     finally:
         shutil.rmtree(d, ignore_errors=True)
-    keep, drop = E.split_for_root(["*airflow*", ".snapshot", "/mnt/airflow", "/other/x", "airflow", "/mnt/airflow/logs"],
-                                  "/mnt/airflow")
+    rs = ["*airflow*", ".snapshot", "/mnt/airflow", "/other/x", "airflow", "/mnt/airflow/logs"]
+    keep, drop = E.split_for_root(rs, "/mnt/airflow", drop_self=True)
     assert keep == [".snapshot", "/mnt/airflow/logs"] and set(drop) == {"*airflow*", "/mnt/airflow", "/other/x", "airflow"}   # B3
+    keep2, drop2 = E.split_for_root(rs, "/mnt/airflow")      # 평소 스캔: 루트 자신에 맞는 규칙도 하위에 그대로 적용
+    assert keep2 == ["*airflow*", ".snapshot", "airflow", "/mnt/airflow/logs"] and set(drop2) == {"/mnt/airflow", "/other/x"}
+    assert E.self_matching(rs, "/mnt/airflow") == ["*airflow*", "/mnt/airflow", "airflow"]
     m = E.Matcher(["*airflow*", "/r/a/b"])
     assert m.which_under("/r", "/r/x/airflow_logs/deep") == "*airflow*" and m.which_under("/r", "/r/a/b") == "/r/a/b"   # B4
     assert m.which_under("/r", "/r/a") is None and m.which_under("/r", "/other/airflow") is None
@@ -132,7 +135,7 @@ def check_c_server_flow() -> None:
         assert a["ok"] and a["exclude"] == ["*airflow*"] and a["exclude_dropped"] == [], a
         _wait()
         sub = os.path.join(root, "airflow")
-        b = ctl.start_scan(sub, engine="pscan", size_mode="apparent", exclude=["*airflow*", ".snapshot"])
+        b = ctl.start_scan(sub, engine="pscan", size_mode="apparent", exclude=["*airflow*", ".snapshot"], excluded_folder=True)
         assert b["ok"] and b["exclude"] == [".snapshot"] and b["exclude_dropped"] == ["*airflow*"], b     # C1
         _wait()
         mc = DB.connect(M.manager_db_path(data))
@@ -143,7 +146,7 @@ def check_c_server_flow() -> None:
             assert rows[sub]["excluded_from"] == root and rows[sub]["nested_in"] is None, rows[sub]   # C2
             assert ov["total_capacity_files"] == rows[root]["capacity_files"] + 2, ov["total_capacity_files"]
             assert ov["total_capacity_bytes"] == rows[root]["capacity_bytes"] + rows[sub]["capacity_bytes"]
-            assert "따로 스캔해 합계에 포함" in ov["capacity_caveat"], ov["capacity_caveat"]
+            assert "따로 스캔한 1곳은 합계에 포함" in ov["capacity_caveat"], ov["capacity_caveat"]
         finally:
             mc.close()
         other = os.path.join(root, "other")                                                          # C3
@@ -179,12 +182,59 @@ def check_d_cli_ui() -> None:
         shutil.rmtree(d, ignore_errors=True)
     h = _read("dashboard.html")
     assert 'id="exclModal"' in h and h.count('class="exclopen"') == 2                                        # D2
-    assert '"secTree", "exclCard"]' in h and "async function scanExcludedFolder(path, btn)" in h
+    assert '"secTree", "exclCard"]' in h and "async function scanExcludedFolder(path, btn, rules, outerScan)" in h
     assert '/api/excluded?scan=' in h
     print("[D1~D2] OK  CLI 단어 제외·화면 편집 창(공유)·제외한 폴더 카드·이 폴더만 스캔")
 
 
-SECTIONS = [check_a_contains, check_b_record, check_c_server_flow, check_d_cli_ui]
+def check_e_review() -> None:
+    """E1 평소 스캔은 이름이 규칙에 걸리는 루트(airflow_prod)라도 하위 제외를 그대로 E2 '이 폴더만 스캔'은 바깥 스캔 규칙을
+    넘기고 excluded_folder 표시 E3 찾아보기 취소는 입력칸을 바꾸지 않음 E4 옛 스캔(표 없음)도 제외 수를 알려 카드에 안내
+    E5 포탈·CLI 가 excluded_from 을 전달·표시 E6 제외 경로 목록 메모리 상한."""
+    from isilon_usage import server as SV
+    d = tempfile.mkdtemp(prefix="iu51e_")
+    try:
+        root = os.path.join(d, "airflow_prod")
+        for p in ("keep", "airflow_logs", "x/airflow_tmp"):
+            os.makedirs(os.path.join(root, p))
+            with open(os.path.join(root, p, "f"), "w") as fh:
+                fh.write("z")
+        ctl = SV.ScanController(os.path.join(d, "edge"))
+        a = ctl.start_scan(root, engine="threads", size_mode="apparent", exclude=["*airflow*"])
+        assert a["ok"] and a["exclude"] == ["*airflow*"] and a["exclude_dropped"] == [], a                    # E1
+        t = time.time()
+        while ctl.running_ids() and time.time() - t < 60:
+            time.sleep(0.1)
+        mc = DB.connect(M.manager_db_path(os.path.join(d, "edge")))
+        try:
+            r = M.get_scan(mc, a["scan_id"])
+            assert (r["total_files"], r["excluded_dirs"]) == (1, 2), dict(r)
+        finally:
+            mc.close()
+        # E4: 표가 없는 옛 per-run DB — 수만 알린다
+        db = r["db_path"]
+        c = sqlite3.connect(db)
+        c.execute("DROP TABLE excluded_paths")
+        c.commit()
+        c.close()
+        c = DB.connect(db)
+        try:
+            lst = SV.list_excluded(c, DB.latest_run_id(c))
+        finally:
+            c.close()
+        assert lst["recorded"] is False and lst["total"] == 2 and lst["paths"] == [], lst
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    h = _read("dashboard.html")
+    assert "JSON.stringify({path: path, exclude: rules, excluded_folder: true, confirm_outside: co})" in h          # E2
+    assert "if (_pickChosen && $(\"exclPickTarget\").value)" in h and "  _pickChosen = true;" in h                 # E3
+    assert '"excluded_from": r.get("excluded_from"),' in _read("portal.py") and "r.excluded_from?" in _read("portal.html")   # E5
+    assert "excluded_from" in _read("cli.py") and "r.excluded_from ?" in h
+    assert "if len(excl_here) < _excl.LOG_MAX:" in _read("scanner.py") and "if len(lxp) < XP_UNIT_MAX:" in _read("pscan.py")   # E6
+    print("[E1~E6] OK  평소 스캔 하위 제외 유지·바깥 규칙 전달·찾아보기 취소·옛 스캔 안내·포탈/CLI 표시·메모리 상한")
+
+
+SECTIONS = [check_a_contains, check_b_record, check_c_server_flow, check_d_cli_ui, check_e_review]
 
 
 def main() -> int:
