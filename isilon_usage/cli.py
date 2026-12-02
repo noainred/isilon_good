@@ -270,6 +270,11 @@ def cmd_scan(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGINT, handle_sigint)
     signal.signal(signal.SIGTERM, handle_sigint)
 
+    if args.exclude is None:        # 지정하지 않으면 설정의 기본 제외 규칙 — 서버·예약·포탈 스캔과 같은 규칙(50회차 점검)
+        try:
+            args.exclude = setmod.load(os.path.abspath(args.data_dir)).get("scan_exclude") or []
+        except Exception:  # noqa: BLE001
+            args.exclude = []
     _xbad = exclmod.validate(args.exclude or [])
     if _xbad:
         print("오류: " + _xbad, file=sys.stderr)
@@ -574,8 +579,11 @@ def cmd_resume(args: argparse.Namespace) -> int:
     if not os.path.exists(row["db_path"]):
         print("per-run DB 가 없어 재개할 수 없습니다.", file=sys.stderr)
         return 2
-    if row["backend"] == "pscan":   # pscan 은 행 단위 재개 상태가 없다(서버도 재스캔으로 처리)
-        print("pscan 스캔은 재개할 수 없습니다 — 새로 스캔하세요.", file=sys.stderr)
+    if row["backend"] == "pscan":
+        # pscan 재개(작업 단위별 저장분으로 이어서)는 서버가 맡는다 — 결과 기록·알림·처리량이 서버 경로에 있다(50회차 점검:
+        # 예전 문구 '재개할 수 없습니다'는 저장분이 생긴 뒤로 틀렸다)
+        print("pscan 스캔은 서버 화면(또는 서버의 /api/scan/resume)에서 재개하세요 — 끝난 작업 단위는 건너뛰고 "
+              "남은 단위만 이어서 훑습니다.", file=sys.stderr)
         return 2
     if row["status"] == "done":     # 완료 스캔을 '재개'하면 결과를 다시 쓰며 망가뜨린다(서버와 같은 규칙)
         print(f"scan #{args.scan} 은 이미 완료됐습니다 — 새로 스캔하세요.", file=sys.stderr)

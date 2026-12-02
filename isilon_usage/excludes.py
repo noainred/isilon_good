@@ -59,7 +59,7 @@ def validate(rules) -> Optional[str]:
             return "제외 디렉터리 규칙이 너무 깁니다(%d자 이하)." % MAX_RULE_LEN
         if "\x00" in r:
             return "제외 디렉터리에 NUL 문자가 있습니다."
-        if r in ("/", "*"):
+        if r in ("/", "*") or (r.strip("/") and set(r.strip("/")) <= set("*?/")):
             return "'%s' 는 모든 폴더를 제외해 스캔할 것이 없습니다." % r
         if not r.startswith("/") and "/" in r:
             # 'big/d3' 같은 상대 경로는 이름 규칙으로 읽혀 아무것도 맞지 않았다(50회차 점검) — 거부하고 고칠 방법을 알린다

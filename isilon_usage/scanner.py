@@ -2093,8 +2093,18 @@ def partial_aggregate(db_path: str, run_id: Optional[int] = None, *, stop_event=
                          WHERE c.run_id=directories.run_id AND c.parent_id=directories.id), 0),
                      total_files = file_count + COALESCE((
                          SELECT SUM(c.total_files) FROM directories c
-                         WHERE c.run_id=directories.run_id AND c.parent_id=directories.id), 0)
+                         WHERE c.run_id=directories.run_id AND c.parent_id=directories.id), 0)__PSECS__
                  WHERE run_id=? AND depth=? AND id>=? AND id<? AND status!='done'"""
+        # 하위 포함 스캔 소요 시간도 같은 방식으로(50회차 점검: 멈춘 자료 집계 뒤 루트가 자기분 154ms 로 보였다)
+        try:
+            _hs = {r[1] for r in conn.execute("PRAGMA table_info(directories)")}
+        except Exception:  # noqa: BLE001
+            _hs = set()
+        sql = sql.replace("__PSECS__", """,
+                     total_scan_secs = COALESCE(scan_secs, 0) + COALESCE((
+                         SELECT SUM(COALESCE(c.total_scan_secs, c.scan_secs, 0)) FROM directories c
+                         WHERE c.run_id=directories.run_id AND c.parent_id=directories.id), 0)"""
+                          if {"scan_secs", "total_scan_secs"} <= _hs else "")
         # du 백엔드: 'done' 행은 du 가 그 하위만 따로 잰 값이라, 탐색 때 다른 폴더의 own_bytes 로 한 번만 센 하드링크를
         # 다시 포함한다 — 부모에서 둘을 더하면 같은 파일을 두 번 세어 '하한값'이 실제보다 커졌다(18회차 점검: +77,824 B).
         # 그래서 du 실행의 미완료 행 용량은 탐색 값(하드링크 한 번만 셈)만으로 재귀 합산한다(파일 수는 하드링크와 무관).

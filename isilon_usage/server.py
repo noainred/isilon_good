@@ -790,7 +790,8 @@ def build_status(conn, run_id: Optional[int], *, samples: int = 150, top: int = 
             "disk_verified_pct_of_used": _safe_pct(scanned_bytes, fs_used),
             "disk_verified_pct_of_total": _safe_pct(scanned_bytes, fs_total),
             "eta_seconds": eta,
-            "eta_basis": (("prev_scan" if r["phase"] == "discovering" else "rate") if eta is not None else None),
+            "eta_basis": (("prev_files" if r.get("backend") == "pscan" else
+                           ("prev_scan" if r["phase"] == "discovering" else "rate")) if eta is not None else None),
         },
         "resources": {
             "latest": latest,
@@ -2706,7 +2707,7 @@ class ScanController:
         """멀티프로세스(pscan) 엔진으로 '빠른 용량' 스캔을 실행한다.
 
         GIL 우회로 스레드 대비 처리량이 크게 오른다(측정 4워커 5.48배). 깊은 트리는
-        만들지 않으므로 용량 개요 + 1단계 드릴다운까지만 표시된다(중지는 즉시 반영 안 됨).
+        만들지 않으므로 용량 개요 + 1단계 드릴다운까지만 표시된다. 작업 단위별 결과를 저장해 중지·재개가 된다(1.99.50).
         processes/threads 를 주면(오토튜닝 결과) 설정 대신 그 값으로 돈다.
         """
         from . import pscan as pscanmod
@@ -2831,6 +2832,8 @@ class ScanController:
                 c = dbmod.connect(mdb)
                 if fs_source:
                     mgrmod.update_scan(c, scan_id, fs_source=fs_source)
+                if fin_status == "paused":   # 중지 결과는 하한값 — 화면의 '부분 값' 배지(threads 의 멈춘 자료 집계와 같은 칸)
+                    mgrmod.update_scan(c, scan_id, partial_agg_at=time.time())
                 mgrmod.update_scan(c, scan_id, status=fin_status, phase=fin_status, error=fin_err,
                                    scanned_bytes=int(res["total_bytes"]),
                                    total_files=int(res["total_files"]),
@@ -4231,7 +4234,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 try:
                     # top=0: 상위 디렉터리 정렬(거대 DB 에서 느림)은 생략한다.
                     # 대시보드는 /api/topdirs(깊이 필터, 빠름)를 따로 쓰므로 불필요.
-                    _pd, _pf = mgrmod.prev_totals(mconn, scan_meta.get("root_path"), scan_id)
+                    _pd, _pf = mgrmod.prev_totals(mconn, scan_meta.get("root_path"), scan_id,
+                                                  opt_exclude=scan_meta.get("opt_exclude"))
                     payload = build_status(pconn, None, top=0, prev_total_dirs=_pd, prev_total_files=_pf)
                 except sqlite3.OperationalError:
                     # per-run DB 파일은 생겼지만 아직 테이블 생성 전(스캔 시작 직후 레이스).
