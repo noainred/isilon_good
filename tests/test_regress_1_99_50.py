@@ -361,8 +361,81 @@ def check_h_review_a() -> None:
     print("[H1~H4] OK  노드 마운트에서도 절대 경로 제외·중지 단위 수·상대 경로 규칙 거부·활성 시간 주기 저장")
 
 
+def check_i_review_b() -> None:
+    """I1 threads '멈춘 자료 집계'도 하위 포함 소요 시간 I2 CLI resume 의 pscan 안내 I3 CLI scan 도 설정 기본 제외 규칙
+    I4 '**'·'/' 든 상대 규칙 거부 I5 두 엔진의 '제외 N'(루트 바로 아래) 같은 값 I6 진행률 기준은 같은 제외 규칙 스캔만
+    I7 중지한 pscan 은 '부분 값'(partial_agg_at)."""
+    from isilon_usage.scanner import run_scan, partial_aggregate
+    d = tempfile.mkdtemp(prefix="iu50i_")
+    try:
+        root = _tree(os.path.join(d, "t"), big_dirs=20, small=4)
+        db = os.path.join(d, "n.db")
+        with _Slow(0.003):
+            ev = threading.Event()
+            threading.Timer(0.8, ev.set).start()
+            run_scan(db, root, size_mode="apparent", workers=2, with_monitor=False, fold_depth=0, stop_event=ev)
+        partial_aggregate(db)
+        c = sqlite3.connect(db)
+        r = c.execute("SELECT scan_secs, total_scan_secs FROM directories WHERE parent_id IS NULL").fetchone()
+        c.close()
+        assert r[1] is not None and r[1] >= (r[0] or 0), r                                          # I1
+        data = os.path.join(d, "cli")
+        os.makedirs(data)
+        with open(os.path.join(data, "settings.json"), "w") as fh:
+            json.dump({"scan_exclude": ["airflow_logs"]}, fh)
+        rr = subprocess.run([sys.executable, "-m", "isilon_usage", "scan", root, "--data-dir", data],
+                            capture_output=True, text=True, cwd=REPO, timeout=300)
+        assert rr.returncode == 0 and "제외: airflow_logs" in rr.stdout, (rr.returncode, rr.stdout[-300:], rr.stderr[-300:])   # I3
+        mc = sqlite3.connect(os.path.join(data, "manager.db"))
+        assert mc.execute("SELECT total_files, opt_exclude FROM scans").fetchone() == (4 * 20, '["airflow_logs"]')
+        mc.close()
+        # I5: 루트 바로 아래 제외(skipme)·한 단계 아래 제외(small01/cache) — 루트 행은 두 엔진 모두 1
+        os.makedirs(os.path.join(root, "skipme"))
+        os.makedirs(os.path.join(root, "small01", "cache"))
+        rules = ["skipme", os.path.join(root, "small01", "cache")]
+        db2 = os.path.join(d, "n2.db")
+        run_scan(db2, root, size_mode="apparent", workers=2, with_monitor=False, exclude=rules)
+        res = pscan.parallel_scan(root, processes=2, size_mode="apparent", exclude=rules)
+        db3 = os.path.join(d, "p.db")
+        pscan.write_run_db(db3, root, res, size_mode="apparent")
+        for dbp in (db2, db3):
+            c = sqlite3.connect(dbp)
+            rx = c.execute("SELECT excluded_count FROM directories WHERE parent_id IS NULL").fetchone()[0]
+            sx = c.execute("SELECT excluded_count FROM directories WHERE path=?", (os.path.join(root, "small01"),)).fetchone()[0]
+            c.close()
+            assert (rx, sx) == (1, 1), (dbp, rx, sx)                                                 # I5
+        assert res["excluded_dirs"] == 2
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    assert "서버 화면" in _read("cli.py") and "pscan 스캔은 재개할 수 없습니다" not in _read("cli.py")   # I2
+    for bad in ("**", "*?", "dag0*/run0[0-1]", "NFS/airflow"):                                      # I4
+        assert excludes.validate([bad]), bad
+    # I6: 같은 제외 규칙의 완료 스캔만 기준
+    md = tempfile.mkdtemp(prefix="iu50i6_")
+    try:
+        M.init_manager(md)
+        mc = DB.connect(M.manager_db_path(md))
+        now = time.time()
+        for st, tf, ox in (("done", 1000, None), ("sizing", 100, '["x"]')):
+            mc.execute("INSERT INTO scans(db_path, db_filename, root_path, status, phase, backend, total_dirs, total_files, "
+                       "started_at, updated_at, opt_exclude, active_elapsed) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (os.path.join(md, "x.db"), "x.db", "/r", st, st, "pscan", 10, tf, now - 100, now, ox, 100.0))
+        mc.commit()
+        assert M.prev_totals(mc, "/r", 2, opt_exclude='["x"]') == (None, None)
+        assert M.prev_totals(mc, "/r", 2, opt_exclude=None) == (10, 1000)
+        ro = [r for r in M.overall_capacity(mc)["roots"] if r["root_path"] == "/r"][0]
+        mc.close()
+        assert ro["progress_pct"] is None and ro["eta_seconds"] is None, ro                         # I6
+    finally:
+        shutil.rmtree(md, ignore_errors=True)
+    assert 'mgrmod.update_scan(c, scan_id, partial_agg_at=time.time())' in _read("server.py")       # I7
+    assert "제외 규칙으로 뺀 폴더" in _read("manager.py")
+    print("[I1~I7] OK  멈춘 자료 집계 소요 시간·CLI pscan 재개 안내·CLI 기본 제외·패턴 거부·제외 수 같은 뜻·진행률 기준·부분 값")
+
+
 SECTIONS = [check_a_spill, check_b_checkpoint, check_c_exclude, check_d_scan_secs, check_e_progress,
-            check_f_server, check_g_ui_static, check_h_review_a]
+            check_f_server, check_g_ui_static, check_h_review_a,
+            check_i_review_b]
 
 
 def main() -> int:

@@ -13,6 +13,7 @@ manager.db 에는 각 스캔의 "요약 한 줄"이 들어가 전체를 한눈�
 
 from typing import Dict, Optional
 
+import json
 import os
 import re
 import secrets
@@ -480,19 +481,34 @@ def sizing_window(s: dict, active: float):
     return processed, active
 
 
-def prev_totals(conn, root_path, exclude_id=None):
-    """같은 루트의 마지막 완료 스캔의 (전체 폴더 수, 전체 파일 수) — 1단계 남은 시간 추정의 기준(없으면 (None, None))."""
+def same_exclude(a, b) -> bool:
+    """두 스캔의 제외 규칙(opt_exclude JSON)이 같은가 — 없음·'[]'·NULL 은 같은 것으로."""
+    def _n(v):
+        try:
+            return sorted(json.loads(v)) if v else []
+        except (TypeError, ValueError):
+            return []
+    return _n(a) == _n(b)
+
+
+def prev_totals(conn, root_path, exclude_id=None, opt_exclude=None):
+    """같은 루트의 마지막 완료 스캔의 (전체 폴더 수, 전체 파일 수) — 1단계 남은 시간 추정의 기준(없으면 (None, None)).
+    제외 규칙이 다른 스캔은 기준으로 쓰지 않는다(50회차 점검: 규칙을 바꾼 스캔의 진행률이 7%에서 완료되거나 숨었다)."""
     try:
-        r = conn.execute("SELECT total_dirs, total_files FROM scans WHERE root_path=? AND status='done' AND id<>? "
-                         "AND total_dirs>0 ORDER BY id DESC LIMIT 1", (root_path, int(exclude_id or -1))).fetchone()
+        rows = conn.execute("SELECT total_dirs, total_files, opt_exclude FROM scans WHERE root_path=? AND status='done' "
+                            "AND id<>? AND total_dirs>0 ORDER BY id DESC LIMIT 20",
+                            (root_path, int(exclude_id or -1))).fetchall()
     except Exception:  # noqa: BLE001
         return None, None
-    return (int(r[0]), int(r[1] or 0) or None) if r else (None, None)
+    for r in rows:
+        if same_exclude(r[2], opt_exclude):
+            return int(r[0]), (int(r[1] or 0) or None)
+    return None, None
 
 
 def prev_total_dirs(conn, root_path, exclude_id=None):
     """같은 루트의 마지막 완료 스캔의 전체 폴더 수(없으면 None)."""
-    return prev_totals(conn, root_path, exclude_id)[0]
+    return prev_totals(conn, root_path, exclude_id)[0]   # 제외 규칙 없는 스캔 기준(옛 호출)
 
 
 def fs_capacity(roots) -> tuple:
@@ -597,6 +613,9 @@ def capacity_caveats(roots) -> str:
     dl = [r for r in rs if int(r.get("capacity_depth_limit") or 0) > 0]
     er = sum(int(r.get("capacity_error_dirs") or 0) for r in rs)
     pa = [r for r in rs if r.get("capacity_partial")]
+    xd = sum(int(r.get("capacity_excluded_dirs") or 0) for r in rs)
+    if xd:   # 제외 규칙으로 뺀 폴더 — 합계에 없다는 것을 합계가 보이는 모든 곳에(50회차 점검: 트리 행에만 보였다)
+        out.append("제외 규칙으로 뺀 폴더 %s개(그 용량 미포함)" % "{:,}".format(xd))
     if dl:
         out.append("깊이 제한 스캔 %d개 루트는 그 아래 용량 미포함" % len(dl))
     if er:
@@ -635,7 +654,8 @@ def overall_capacity(conn) -> dict:
     for rp, s in latest_by_root.items():
         cap = done_by_root.get(rp) or s
         cap_bytes = int(cap.get("scanned_bytes") or 0)
-        _prev_ok = cap is not s and cap.get("status") == "done"
+        # 남은 시간·진행률 기준은 제외 규칙이 같은 완료 스캔만(50회차)
+        _prev_ok = cap is not s and cap.get("status") == "done" and same_exclude(cap.get("opt_exclude"), s.get("opt_exclude"))
         prev_total = (int(cap.get("total_dirs") or 0) or None) if _prev_ok else None
         prev_files = (int(cap.get("total_files") or 0) or None) if _prev_ok else None
         _p, _e = sizing_window(s, active_elapsed(s, now_ts))
@@ -656,7 +676,8 @@ def overall_capacity(conn) -> dict:
             "root_path": rp,
             "backend": s.get("backend"),
             "current_dir": s.get("current_dir") if s["status"] in ("discovering", "sizing") else None,   # 진행 중 경로(홈 카드)
-            "excluded_dirs": s.get("excluded_dirs"),          # 제외 규칙으로 뺀 디렉터리 수
+            "excluded_dirs": s.get("excluded_dirs"),          # 제외 규칙으로 뺀 디렉터리 수(최신 스캔)
+            "capacity_excluded_dirs": int(cap.get("excluded_dirs") or 0),   # 용량 기준 스캔에서 뺀 수(합계 안내)
             "opt_exclude": s.get("opt_exclude"),
             # pscan 진행률은 작업 단위 수가 아니라 지난 완료 스캔 파일 수 대비(없으면 None — 화면은 % 를 안 보인다)
             "progress_pct": (files_progress(prev_files, s.get("total_files"))

@@ -3537,7 +3537,7 @@ class PortalController:
           - one_file_system: -x(한 파일시스템)
           - autotune: 엣지가 최적 엔진을 자동 측정(autotune/start) 후 본 스캔
           - restart_busy: 이미 스캔 중이면 멈추고 다시 시작(끄면 진행 중 노드는 건너뜀).
-            pscan(멀티프로세스)은 중간 중지가 불가하므로 그런 노드는 start 가 거부돼 사유로 남는다.
+            pscan(멀티프로세스)은 엣지 1.99.50 부터 중지된다(그 전 버전 엣지는 거부 — 사유로 남는다).
         엣지가 로그인 비밀번호로 보호돼 있으면 포탈엔 그 토큰이 없어 시작할 수 없다(사유 반환).
         """
         with self._lock:
@@ -3690,7 +3690,7 @@ class PortalController:
     def node_stop(self, node_id: str) -> dict:
         """노드의 진행 중 스캔(탐색/집계)을 모두 중지한다(베스트에포트).
 
-        pscan(멀티프로세스)은 중간 중지가 불가 — 엣지가 거부한 사유를 그대로 돌려준다.
+        pscan(멀티프로세스)은 엣지 1.99.50 부터 중지된다(옛 엣지는 거부 — 그 사유를 그대로 돌려준다).
         중지된 스캔은 엣지에서 'paused' 로 남아 이어하기(재개)가 가능하다(threads 엔진).
         """
         with self._lock:
@@ -3727,7 +3727,7 @@ class PortalController:
             if res.get("ok"):
                 stopped += 1
             else:
-                reasons.append(res.get("reason") or "중지 거부(pscan 은 중지 불가)")
+                reasons.append(res.get("reason") or "중지 거부(엣지가 1.99.50 미만이면 pscan 은 중지 불가)")
         return {"ok": stopped > 0 or not reasons, "stopped": stopped,
                 "reason": "; ".join(reasons)}
 

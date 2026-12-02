@@ -1041,7 +1041,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
           <div class="step-title" id="scanMethodLbl"><span class="stepno">2</span>어떤 방식으로 할까요?</div>
           <div id="scanMethods" role="group" aria-labelledby="scanMethodLbl" class="methods">
             <button type="button" class="method" data-method="auto"><span class="mdot"></span><span><b>자동 추천</b> <span class="mtag">권장</span><span class="mdesc">잠깐 시험해 보고 이 경로에서 가장 빠른 방식을 골라 시작합니다.</span></span></button>
-            <button type="button" class="method" data-method="fast"><span class="mdot"></span><span><b>빠르게</b><span class="mdesc">여러 프로세스로 동시에 셉니다(pscan). 아주 큰 저장소용 — 결과는 루트와 바로 아래 폴더까지이고, 멈추면 처음부터 다시 합니다.</span></span></button>
+            <button type="button" class="method" data-method="fast"><span class="mdot"></span><span><b>빠르게</b><span class="mdesc">여러 프로세스로 동시에 셉니다(pscan). 아주 큰 저장소용 — 결과는 루트와 바로 아래 폴더까지이고, 멈추면 끝난 작업까지 남고 재개하면 이어서 훑습니다.</span></span></button>
             <button type="button" class="method" data-method="detail"><span class="mdot"></span><span><b>꼼꼼하게</b><span class="mdesc">폴더별 상세 기록을 남기고(threads), 멈춘 곳부터 이어서 할 수 있습니다.</span></span></button>
           </div>
         </div>
@@ -1932,9 +1932,16 @@ function fmtDurFine(s) {
   if (s < 60) return s.toFixed(1) + "초";
   return fmtDur(s);
 }
-// 제외 규칙으로 뺀 하위 폴더 수 — 합계가 작은 이유를 행에 알린다
+// 진행 카드의 제외 규칙 안내(무엇을 빼고 세는지)
+function _exclRulesLine(r) {
+  let rules = [];
+  try { rules = JSON.parse((r && r.opt_exclude) || "[]") || []; } catch (e) { rules = []; }
+  if (!rules.length) return "";
+  return `<div class="sub" title="${escHtml(rules.join("\n"))}">제외 규칙 ${rules.length}개 적용 — 그 폴더는 용량·파일 수에 들어가지 않습니다</div>`;
+}
+// 제외 규칙으로 뺀 하위 폴더 수 — 합계가 작은 이유를 행에 알린다(threads 는 바로 아래, pscan 1단계 행은 그 아래 전체)
 function exclMark(r) {
-  return (r && r.excluded_count) ? ` <span class="sub" title="제외 규칙으로 뺀 하위 폴더 — 용량·파일 수에 들어 있지 않습니다">제외 ${fmtNum(r.excluded_count)}</span>` : "";
+  return (r && r.excluded_count) ? ` <span class="sub" title="제외 규칙으로 뺀 하위 폴더(빠른 스캔의 1단계 폴더 행은 그 아래 전체) — 용량·파일 수에 들어 있지 않습니다">제외 ${fmtNum(r.excluded_count)}</span>` : "";
 }
 function fmtDur(s) {
   if (s == null) return "—";
@@ -4236,6 +4243,7 @@ function renderHome(o, j) {
         ? ` · <span title="끝난 작업 단위 / 전체 단위 — 단위 크기가 제각각이라 진행률이 아닙니다. 큰 단위는 노는 프로세스가 생기면 다시 나눠 처리합니다">작업 단위 ${fmtNum(p)} / ${fmtNum(t)}</span>`
         : " · 폴더 " + fmtNum(p) + " / " + fmtNum(t)) : ""}${(isPs && pc == null) ? ' · <span title="같은 경로의 완료 스캔 기록이 없어 전체 양을 모릅니다">진행률은 지난 완료 스캔이 있어야 계산됩니다</span>' : ""}</div>
       ${(isPs && r.current_dir) ? `<div class="sub mono" style="overflow-wrap:anywhere;" title="지금 훑는 폴더(가장 먼저 보고한 작업)">현재: ${escHtml(r.current_dir)}</div>` : ""}
+      ${_exclRulesLine(r)}
       <div class="eta-line">${(r.eta_seconds != null)
         ? `<span>남은 시간 <b>약 ${fmtDur(r.eta_seconds)}</b></span><span>완료 예상 <b>${fmtEtaClock(r.eta_seconds)}</b></span>${r.eta_basis === "prev_scan" ? '<span class="sub" title="폴더 찾기 중 — 같은 경로의 지난 완료 스캔 폴더 수를 기준으로 추정">이전 스캔 기준 추정</span>' : ""}${r.eta_basis === "prev_files" ? '<span class="sub" title="같은 경로의 지난 완료 스캔 파일 수와 지금까지의 평균 속도로 추정 — 남은 영역이 느리면(작은 파일·느린 NAS) 더 걸립니다">이전 스캔 파일 수 기준 추정</span>' : ""}`
         : `<span class="sub">완료 예상: ${(disc && !r.eta_prev_available) ? "이 경로의 완료 스캔 기록이 없어 폴더를 다 찾은 뒤(2단계부터) 계산됩니다" : "계산 중…"}</span>`}</div>
