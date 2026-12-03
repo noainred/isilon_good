@@ -2115,11 +2115,16 @@ const _skipAsked = {};                // 스캔 id → {path, at} — 요청한 
 const _SKIP_WHY = {manual: "직접 건너뜀", timeout: "시간 초과로 건너뜀", hang: "응답이 없어 건너뜀"};
 function skipBtnHtml(r) {
   const a = _skipAsked[r.scan_id];
-  const stuck = a && a.path === r.current_dir && (Date.now() - a.at) > 15000;   // 요청 뒤 15초가 지나도 그대로 — 응답 없음
-  const waiting = a && a.path === r.current_dir && !stuck;
-  if (waiting) return '<button type="button" disabled>건너뛰는 중…</button>';
+  // 이 폴더를 맡은 워커의 마지막 소식 뒤 시간(서버가 워커별로 잰 값). 살아 있으면 0.5초마다 갱신되므로,
+  // 15초 넘게 없으면 폴더 안에서 멈춘 것이다 — 요청으로는 건너뛸 수 없어 '강제로'를 보인다.
+  const stale = Number(r.current_stale_secs) || 0, inSecs = Number(r.current_dir_secs) || 0;
+  const stuck = stale > 15;
+  const waiting = !stuck && a && a.path === r.current_dir && (Date.now() - a.at) < 10000;
+  const note = stuck ? `<span class="sub" style="color:var(--warn); align-self:center;">이 폴더에서 ${fmtDur(stale)}째 응답이 없습니다</span>`
+    : (inSecs > 60 ? `<span class="sub" style="align-self:center;">이 폴더에서 ${fmtDur(inSecs)}째</span>` : "");
+  if (waiting) return '<button type="button" disabled>건너뛰는 중…</button>' + note;
   return `<button type="button" data-skipdir="${escHtml(r.current_dir)}" data-skipscan="${r.scan_id}"${stuck ? ' data-skipforce="1"' : ""}
-    title="${stuck ? "요청에 응답이 없습니다(폴더 안에서 멈춘 것으로 보입니다). 스캔을 잠깐 멈추고 이 폴더를 뺀 뒤 이어서 합니다 — 돌고 있던 작업 몇 개는 처음부터 다시 훑습니다." : "지금 훑는 이 폴더를 이번 스캔에서 뺍니다 — 용량·파일 수에 들어가지 않고, 나머지는 계속 스캔합니다."}">${stuck ? "응답 없음 — 강제로 건너뛰기" : "이 폴더 건너뛰기"}</button>`;
+    title="${stuck ? "폴더 안에서 응답이 멈췄습니다. 스캔을 잠깐 멈추고 이 폴더를 뺀 뒤 이어서 합니다 — 돌고 있던 작업 몇 개는 처음부터 다시 훑습니다." : "지금 목록을 읽고 있는 이 폴더를 이번 스캔에서 뺍니다 — 용량·파일 수에 들어가지 않고, 나머지는 계속 스캔합니다. 목록을 이미 다 읽은 폴더는 건너뛰지 않습니다(그 하위 폴더는 계속 스캔)."}">${stuck ? "응답 없음 — 강제로 건너뛰기" : "이 폴더 건너뛰기"}</button>` + note;
 }
 function skippedLine(r) {             // 진행 카드: 이번 스캔에서 건너뛴 폴더
   const sk = (r && Array.isArray(r.skipped)) ? r.skipped.filter(x => x && typeof x === "object") : [];
@@ -2137,7 +2142,7 @@ async function skipDir(scanId, path, force) {
                                  body: JSON.stringify({scan_id: scanId, path, force: !!force})})).json();
     if (j.ok) {
       _skipAsked[scanId] = {path, at: Date.now()};
-      showToast(force ? "강제로 건너뜁니다 — 스캔이 잠깐 멈췄다가 이어집니다." : "건너뛰기를 요청했습니다 — 곧 다음 폴더로 넘어갑니다.", 5000);
+      showToast(force ? "강제로 건너뜁니다 — 스캔이 잠깐 멈췄다가 이어집니다." : "건너뛰기를 요청했습니다 — 그 폴더의 목록을 읽는 중이면 곧 넘어갑니다.", 5000);
     } else showToast("건너뛰지 못했습니다: " + (j.reason || j.error || ""), 7000);
   } catch (e) { showToast("요청 오류: " + String(e), 7000); }
   poll();

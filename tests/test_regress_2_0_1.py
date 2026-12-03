@@ -7,6 +7,9 @@
   D. 서버: 요청(skip_dir)·강제·자동(시간 제한)·응답 없음 감지, 기록(skipped·opt_exclude), 거절 조건,
      건너뛴 폴더를 따로 스캔하면 저장소 합계에 더해진다.
   E. API·설정·화면.
+  F. 리뷰 반영: 이름에 * ? [ 가 든 폴더(규칙이 글자 그대로 맞아야 한다), 이미 목록을 다 읽은 폴더는 건너뛰지 않음
+     (하위만 빠져 일부만 세어지지 않게), 건너뛴 사실을 단위가 끝나기 전에 기록, 워커별 '지금 연 폴더', 동시에 도는
+     스캔끼리 섞이지 않음, 사용자가 멈춘 스캔을 강제 건너뛰기가 되살리지 않음.
 직접 실행: python3 tests/test_regress_2_0_1.py
 """
 
@@ -38,15 +41,15 @@ class _SlowBig:
     """이름이 'big' 인 폴더만 항목 하나마다 지연(느린 NAS 의 거대 폴더). hang=True 면 그 폴더를 여는 순간 멈춘다
     (커널 안에서 응답을 기다리는 워커 흉내 — 보고도 건너뛰기 확인도 못 한다)."""
 
-    def __init__(self, lat=0.002, hang=False):
-        self.lat, self.hang = lat, hang
+    def __init__(self, lat=0.002, hang=False, names=("big",)):
+        self.lat, self.hang, self.names = lat, hang, tuple(names)
 
     def __enter__(self):
-        lat, hang = self.lat, self.hang
+        lat, hang, names = self.lat, self.hang, self.names
 
         class _It:
             def __init__(self, p):
-                self._big = os.path.basename(str(p).rstrip("/")) == "big"
+                self._big = os.path.basename(str(p).rstrip("/")) in names
                 if self._big and hang:
                     time.sleep(600)
                 self._it = _REAL_SCANDIR(p)
@@ -281,7 +284,8 @@ def check_d_server() -> None:
             time.sleep(0.8)
             res = ctl.skip_dir(b["scan_id"], big, force=True)
             assert res["ok"] and res["forced"] is True, res
-            assert "이미" in ctl.skip_dir(b["scan_id"], big, force=True).get("reason", "이미")
+            again = ctl.skip_dir(b["scan_id"], big, force=True)          # 처리 중(또는 이미 멈추는 중·끝남)이면 거절
+            assert again["ok"] is False and any(k in again["reason"] for k in ("이미", "멈추는 중", "실행 중인 스캔이 아닙니다")), again
             time.sleep(1.0)
             wait()
             time.sleep(0.5)
@@ -377,13 +381,179 @@ def check_e_api_ui() -> None:
               "(isPs && r.current_dir) ? skipBtnHtml(r)"):
         assert s in dh, s                                                                       # E3 화면
     src = _read("server.py")
-    assert 'self.skip_dir(scan_id, w["dir"], force=True, reason="hang")' in src and "skip_ctl=skip_ctl, skip_dir_secs=dir_secs" in src
+    assert 'self.skip_dir(scan_id, sl["dir"], force=True, reason="hang")' in src and "skip_ctl=skip_ctl, skip_dir_secs=dir_secs" in src
+    assert "if dir_secs and tpp == 1:" in src                       # 스레드가 여럿이면 어느 폴더인지 확실하지 않다 — 감지 안 함
     ps = _read("pscan.py")
-    assert "_report_dir(path, files, total_bytes, d)" in ps and "hb = _t + 0.5" in ps           # 지금 여는 폴더·0.5초마다 확인
+    assert "sk.enter(d)" in ps and "hb = _t + 0.5" in ps            # 지금 여는 폴더(워커 칸)·0.5초마다 확인
+    assert "current_stale_secs" in dh and "const stuck = stale > 15;" in dh                     # 강제 버튼은 서버가 잰 값으로
     print("[E1~E3] OK  API(/api/scan/skip·개요·제외 목록)·설정·화면(건너뛰기 버튼·강제·건너뛴 폴더 표시)")
 
 
-SECTIONS = [check_a_engine_skip, check_b_split_cap, check_c_resume_drops_excluded_units, check_d_server, check_e_api_ui]
+def check_f_review() -> None:
+    from isilon_usage import excludes as E
+    # F1 글자 그대로 맞는 규칙
+    for name in ("a[1]", "proj*", "q?x", "plain"):
+        p = "/data/" + name
+        m = E.Matcher([E.literal_path_rule(p)])
+        assert m.which(p) is not None and m.which_under("/data", p + "/sub") is not None, name
+        assert not any(m.which(x) for x in ("/data/a1", "/data/projB", "/data/qzx", "/data/plainX")), name
+    d = tempfile.mkdtemp(prefix="iu201f_")
+    try:
+        root = os.path.join(d, "root")
+        odd = os.path.join(root, "b[1]*g")              # 감싸지 않으면 패턴 — 자기 자신엔 안 맞고 'b1xg' 에 맞는다
+        sib = os.path.join(root, "b1xg")
+        for p, n in ((odd, 900), (sib, 30)):
+            os.makedirs(p)
+            for f in range(n):
+                with open(os.path.join(p, "f%04d" % f), "w") as fh:
+                    fh.write("z" * 10)
+        for i in range(8):
+            p = os.path.join(root, "t%02d" % i)
+            os.makedirs(p)
+            with open(os.path.join(p, "f"), "w") as fh:
+                fh.write("a")
+        data = os.path.join(d, "edge")
+        ctl = SV.ScanController(data)
+
+        def wait(t=120):
+            t0 = time.time()
+            while ctl.running_ids() and time.time() - t0 < t:
+                time.sleep(0.05)
+
+        def row(sid):
+            mc = DB.connect(M.manager_db_path(data))
+            try:
+                return dict(M.get_scan(mc, sid))
+            finally:
+                mc.close()
+        rule = E.literal_path_rule(odd)
+        base = ctl.start_scan(root, engine="pscan", size_mode="apparent", exclude=[rule])
+        wait()
+        want = (row(base["scan_id"])["total_files"], row(base["scan_id"])["scanned_bytes"])
+        assert want[0] == 38, want                      # 형제 b1xg(30) + t(8) 는 센다
+        with _SlowBig(0.003, names=("b[1]*g",)):
+            for force in (False, True):
+                a = ctl.start_scan(root, engine="pscan", size_mode="apparent", exclude=[])
+                time.sleep(0.8)
+                assert ctl.skip_dir(a["scan_id"], odd, force=force)["ok"]
+                time.sleep(1.0)
+                wait()
+                time.sleep(0.4)
+                wait()
+                r = row(a["scan_id"])
+                assert r["status"] == "done" and (r["total_files"], r["scanned_bytes"]) == want, (force, r["status"], r["total_files"])
+                assert json.loads(r["opt_exclude"]) == [rule], (force, r["opt_exclude"])       # 감싼 규칙
+                assert [x["path"] for x in json.loads(r["skipped"])] == [odd]
+    finally:
+        os.scandir = _REAL_SCANDIR
+        shutil.rmtree(d, ignore_errors=True)
+    # F2 이미 목록을 다 읽은 폴더(지금은 그 하위를 훑는 중)는 건너뛰지 않는다 · F3 건너뛴 사실은 단위가 끝나기 전에 알린다
+    # · F4 워커 칸이 '지금 연 폴더'를 가리킨다
+    d = tempfile.mkdtemp(prefix="iu201f2_")
+    try:
+        root = os.path.join(d, "root")
+        par = os.path.join(root, "p")                   # p 는 금방 읽힌다 — 그 아래 big·big2 가 차례로 느리다
+        for nm in ("big", "big2"):
+            os.makedirs(os.path.join(par, nm))
+            for f in range(700):
+                with open(os.path.join(par, nm, "f%04d" % f), "w") as fh:
+                    fh.write("y" * 10)
+        with open(os.path.join(par, "direct"), "w") as fh:
+            fh.write("d" * 99)
+        for i in range(4):
+            os.makedirs(os.path.join(root, "t%d" % i))
+        ctl2 = _Ctl()
+        state = {"asked": None, "t_skip_seen": None, "slot_dirs": set()}
+
+        def prog(p):
+            for sl in p.get("slots") or []:
+                state["slot_dirs"].add(sl["dir"])
+                if state["asked"] is None and os.path.basename(sl["dir"]) in ("big", "big2") and sl["in_secs"] > 0.3:
+                    ctl2.push(par)                      # 이미 읽은 상위 폴더 — 효과가 없어야 한다
+                    state["asked"] = sl["dir"]
+                    threading.Timer(0.6, ctl2.push, args=(sl["dir"],)).start()   # 0.6초 뒤 지금 읽는 폴더를 건너뛴다
+            if p.get("skipped") and state["t_skip_seen"] is None:
+                state["t_skip_seen"] = time.time()
+                state["skipped_then"] = [x["path"] for x in p["skipped"]]
+        with _SlowBig(0.003, names=("big", "big2")):    # 각각 약 2.1초
+            r = pscan.parallel_scan(root, processes=1, size_mode="apparent", skip_ctl=ctl2, on_progress=prog, spill_secs=0)
+        t_end = time.time()
+        first = state["asked"]
+        assert first and os.path.basename(first) in ("big", "big2"), state
+        assert [x["path"] for x in r["skipped"]] == [first], r["skipped"]                       # F2 상위 p 요청은 효과 없음
+        want2 = pscan.parallel_scan(root, processes=1, size_mode="apparent", exclude=[first])
+        assert _tot(r) == _tot(want2) and r["total_files"] == 701, (_tot(r), _tot(want2))       # p 의 직속 파일·다른 폴더는 센다
+        assert state["t_skip_seen"] and t_end - state["t_skip_seen"] > 1.0, (t_end, state["t_skip_seen"])   # F3 단위가 끝나기 전
+        assert state["skipped_then"] == [first]
+        assert first in state["slot_dirs"] and all(x == root or x.startswith(root + "/") for x in state["slot_dirs"])   # F4
+    finally:
+        os.scandir = _REAL_SCANDIR
+        shutil.rmtree(d, ignore_errors=True)
+    # F5 동시에 도는 두 스캔 — 건너뛰기 요청·워커 칸이 섞이지 않는다
+    d = tempfile.mkdtemp(prefix="iu201f5_")
+    try:
+        roots, bigs = [], []
+        for k in ("A", "B"):
+            rt = os.path.join(d, k)
+            os.makedirs(os.path.join(rt, "big"))
+            for f in range(600):
+                with open(os.path.join(rt, "big", "f%04d" % f), "w") as fh:
+                    fh.write("q" * 10)
+            for i in range(4):
+                os.makedirs(os.path.join(rt, "t%d" % i))
+            roots.append(rt)
+            bigs.append(os.path.join(rt, "big"))
+        ctls, out = [_Ctl(), _Ctl()], [None, None]
+
+        def run(i):
+            out[i] = pscan.parallel_scan(roots[i], processes=2, size_mode="apparent", skip_ctl=ctls[i], spill_secs=0)
+        with _SlowBig(0.003):                           # 각 big 약 1.8초
+            ths = [threading.Thread(target=run, args=(i,)) for i in (0, 1)]
+            ths[0].start()
+            time.sleep(0.3)
+            ths[1].start()
+            time.sleep(0.5)
+            ctls[0].push(bigs[0])                       # A 만 건너뛴다
+            for t in ths:
+                t.join()
+        assert [x["path"] for x in out[0]["skipped"]] == [bigs[0]] and out[0]["total_files"] == 0, out[0]["skipped"]
+        assert out[1]["skipped"] == [] and out[1]["total_files"] == 600, (out[1]["skipped"], out[1]["total_files"])
+        assert pscan._SKIP_REG == {}                    # 끝나면 등록부에서 빠진다
+    finally:
+        os.scandir = _REAL_SCANDIR
+        shutil.rmtree(d, ignore_errors=True)
+    # F6 강제 건너뛰기 도중 사용자가 멈추면 되살리지 않는다 · 멈추는 중인 스캔은 요청을 받지 않는다 · 처리 표시는 풀린다
+    d = tempfile.mkdtemp(prefix="iu201f6_")
+    try:
+        root, big = _tree(d)
+        data = os.path.join(d, "edge")
+        ctl = SV.ScanController(data)
+        with _SlowBig(0.003):
+            a = ctl.start_scan(root, engine="pscan", size_mode="apparent", exclude=[])
+            time.sleep(0.8)
+            with ctl._lock:
+                rec = ctl._scans[a["scan_id"]]
+            assert ctl.skip_dir(a["scan_id"], big, force=True)["ok"]
+            ctl.stop_scan(a["scan_id"])                 # 사용자가 멈춤
+            rej = ctl.skip_dir(a["scan_id"], big)
+            assert rej["ok"] is False, rej
+            t0 = time.time()
+            while (ctl.running_ids() or rec.get("forcing")) and time.time() - t0 < 60:
+                time.sleep(0.1)
+            time.sleep(1.0)
+        mc = DB.connect(M.manager_db_path(data))
+        try:
+            st = dict(M.get_scan(mc, a["scan_id"]))["status"]
+        finally:
+            mc.close()
+        assert st == "paused" and not ctl.running_ids() and rec.get("forcing") is False, (st, ctl.running_ids(), rec.get("forcing"))
+    finally:
+        os.scandir = _REAL_SCANDIR
+        shutil.rmtree(d, ignore_errors=True)
+    print("[F1~F6] OK  리뷰 반영 — 특수문자 폴더명·이미 읽은 폴더는 건너뛰지 않음·즉시 기록·워커 칸·동시 스캔 분리·사용자 중지 존중")
+
+
+SECTIONS = [check_f_review, check_a_engine_skip, check_b_split_cap, check_c_resume_drops_excluded_units, check_d_server, check_e_api_ui]
 
 
 def main() -> int:
