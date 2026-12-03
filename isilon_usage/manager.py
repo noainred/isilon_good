@@ -135,6 +135,8 @@ def init_manager(data_dir: str) -> str:
         # 분산 마운트(2.0.0): 이 스캔에 쓰기로 한 마운트 목록(JSON — 재개도 같은 목록)과 마운트별 처리량(JSON)
         dbmod.ensure_column(conn, "scans", "opt_mounts", "TEXT")
         dbmod.ensure_column(conn, "scans", "mount_stats", "TEXT")
+        # 스캔 중 건너뛴 폴더(2.0.1) — JSON [{path, reason: manual|timeout|hang, direct, forced}]
+        dbmod.ensure_column(conn, "scans", "skipped", "TEXT")
         dbmod.ensure_column(conn, "scans", "excluded_dirs", "INTEGER")
         # 멈춘 이유: 'orphan' = 실행 중 프로세스가 죽어 재기동 정리로 멈춤(예약 스캔은 이어서 재개)
         dbmod.ensure_column(conn, "scans", "paused_by", "TEXT")
@@ -495,6 +497,17 @@ def _json_obj(text):
     return v if isinstance(v, dict) else None
 
 
+def _json_list(text) -> list:
+    """JSON 목록 문자열 → 객체(dict)만 든 list(아니면 빈 목록)."""
+    if not text:
+        return []
+    try:
+        v = json.loads(text)
+    except (TypeError, ValueError):
+        return []
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
 def same_exclude(a, b) -> bool:
     """두 스캔의 제외 규칙(opt_exclude JSON)이 같은가 — 없음·'[]'·NULL 은 같은 것으로."""
     def _n(v):
@@ -710,6 +723,7 @@ def overall_capacity(conn) -> dict:
             "capacity_excluded_dirs": int(cap.get("excluded_dirs") or 0),   # 용량 기준 스캔에서 뺀 수(합계 안내)
             "opt_exclude": s.get("opt_exclude"),
             "mount_stats": _json_obj(s.get("mount_stats")),   # 분산 마운트별 처리량(없으면 None — 마운트 하나로 스캔)
+            "skipped": _json_list(s.get("skipped")),          # 스캔 중 건너뛴 폴더(없으면 빈 목록)
             # pscan 진행률은 작업 단위 수가 아니라 지난 완료 스캔 파일 수 대비(없으면 None — 화면은 % 를 안 보인다)
             "progress_pct": (files_progress(prev_files, s.get("total_files"))
                              if (_is_ps and s["status"] in ("discovering", "sizing")) else None),
