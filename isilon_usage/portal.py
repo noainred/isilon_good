@@ -37,6 +37,7 @@ from . import audit as auditmod
 from . import settings as setmod
 from . import upgrade as upgrademod
 from . import ask as askmod
+from . import pkgfiles
 from .server import ThreadingHTTPServer, browse_dir  # 3.6 폴백 포함 재사용
 from .server import read_json_body, is_json_ctype, cross_site_post, _ChunkedWriter, _security_headers, safe_cwd, _has_nul, _json_bytes, _truthy   # 요청 본문 검증·응답 인코딩(엣지와 같은 규칙)
 from .server import reset_op_password_file      # 임시 비밀번호(엣지와 같은 규칙·같은 함수)
@@ -507,16 +508,15 @@ def _probe_meta(url: str, token: Optional[str], timeout: float = 8.0) -> dict:
 
 # ------------------------------------------------------------ 원격 자동 구성
 def agent_bundle_bytes() -> bytes:
-    """엣지에 배포할 isilon_usage 패키지(.py/.html)를 tar.gz 로 묶는다.
+    """엣지에 배포할 isilon_usage 패키지(코드·화면·글꼴)를 tar.gz 로 묶는다.
 
     엣지가 HQ 포탈에서 코드를 직접 받아 설치할 수 있게 한다(폐쇄망에서도 인터넷
     없이). 포탈이 실행 중인 바로 그 패키지를 그대로 내려준다.
     """
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        for name in sorted(os.listdir(HERE)):
-            if name.endswith((".py", ".html", ".js", ".css")):   # .js: 영어 토글, .css: 공통 테마(theme.css)
-                tf.add(os.path.join(HERE, name), arcname="isilon_usage/" + name)
+        for rel in pkgfiles.shipped_files(HERE):   # 코드·화면 + 글꼴(목록은 pkgfiles 한 곳)
+            tf.add(os.path.join(HERE, rel), arcname="isilon_usage/" + rel)
     return buf.getvalue()
 
 
@@ -4331,6 +4331,20 @@ class PortalHandler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             except OSError:
                 self.send_error(404, "theme.css not found")
+            return
+
+        if path in pkgfiles.STATIC:   # 화면 글꼴(패키지에 실린 파일만 — 목록 밖 주소는 내려주지 않는다)
+            hit = pkgfiles.static_file(path)
+            if hit is None:
+                self.send_error(404, "not found")
+                return
+            body, ctype = hit
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", pkgfiles.STATIC_CACHE)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         if path == "/i18n.js":     # 영어 토글 런타임+사전(단일 소스, 대시보드·포탈 공유)
