@@ -12,7 +12,7 @@
      스캔끼리 섞이지 않음, 사용자가 멈춘 스캔을 강제 건너뛰기가 되살리지 않음.
   G. 2차 리뷰 반영: 비 UTF-8 이름의 폴더도 기록된다, '노는 프로세스' 신호가 스캔별로 묶인다, 응답 없는 워커의 폴더를
      먼저 보인다, 서버 종료 중에는 되살리지 않는다, 직속 파일만 세는 단위를 강제로 건너뛰면 직속 파일만 빠진다,
-     단위가 예외로 끝나도 워커 칸이 비워진다.
+     단위가 예외로 끝나도 워커 칸이 비워진다, 칸을 쓰는 순간에 읽어도 값이 섞이지 않는다(CI 에서 발견).
   H. 글꼴(사용자 요청: The.DVC 가 쓰는 글꼴로): Pretendard 원본 파일(고치지 않음)과 라이선스 전문이 패키지에 있고,
      엣지·포탈이 직접 내려주며(외부 사이트 없음), 포탈→엣지 번들·릴리스 압축본·업그레이드 설치에 모두 실린다.
      목록에 없는 주소는 내려주지 않는다.
@@ -481,7 +481,9 @@ def check_f_review() -> None:
             if p.get("skipped") and state["t_skip_seen"] is None:
                 state["t_skip_seen"] = time.time()
                 state["skipped_then"] = [x["path"] for x in p["skipped"]]
-        with _SlowBig(0.003, names=("big", "big2")):    # 각각 약 2.1초
+        # 각각 약 5.6초 — 요청이 닿기까지(관찰 최대 0.8초 + 타이머 0.6초 + 코디네이터 전달·워커 확인 각 최대 0.5초)보다
+        # 넉넉히 길어야 한다. 예전 2.1초는 느린 CI 에서 그 폴더가 먼저 끝나 건너뛸 것이 없었다(2.0.1 CI 실패).
+        with _SlowBig(0.008, names=("big", "big2")):
             r = pscan.parallel_scan(root, processes=1, size_mode="apparent", skip_ctl=ctl2, on_progress=prog, spill_secs=0)
         t_end = time.time()
         first = state["asked"]
@@ -648,6 +650,35 @@ def check_g_review2() -> None:
     finally:
         os.scandir = _REAL_SCANDIR
         shutil.rmtree(d, ignore_errors=True)
+    # G7 칸을 쓰는 순간에 읽어도 값이 섞이지 않는다 — 길이가 같은 두 경로(직속 여부가 다름)를 다른 프로세스가 번갈아 쓴다.
+    # 예전 코드는 길이만 견줘 '옛 경로 + 새 직속 표시'를 한 묶음으로 돌려줬다(G5 의 CI 실패 원인).
+    ctx7 = multiprocessing.get_context("fork")
+    sh7 = pscan._skip_shared(ctx7, 1)
+    sh7["pids"][0] = 1
+    stop7 = ctx7.Event()
+
+    def _writer7():
+        while not stop7.is_set():
+            pscan._slot_write(sh7, 0, b"/r/big", True)
+            pscan._slot_write(sh7, 0, b"/r/t00", False)
+            pscan._slot_write(sh7, 0, None)
+    w7 = ctx7.Process(target=_writer7)
+    w7.start()
+    try:
+        seen7, bad7, t7 = set(), [], time.time()
+        while time.time() - t7 < 1.5:
+            for x in pscan._slots_snapshot(sh7):
+                seen7.add(x["dir"])
+                if (x["dir"] == "/r/big") != x["direct"] or x["in_secs"] > 1.0:
+                    bad7.append(x)
+    finally:
+        stop7.set()
+        w7.join(10)
+    assert not bad7, bad7[:3]
+    assert seen7 == {"/r/big", "/r/t00"}, seen7
+    assert sh7["seq"][0] % 2 == 0                       # 끝나면 짝수(쓰는 중 아님)
+    sh7["seq"][0] += 1                                  # 쓰는 중(홀수)인 칸은 읽지 않는다
+    assert pscan._slots_snapshot(sh7) == []
     # G6 단위가 예외로 끝나도 워커 칸이 비워진다(남으면 노는 워커가 멈춘 것으로 보인다)
     ctx = multiprocessing.get_context("fork")
     sh = pscan._skip_shared(ctx, 1)
@@ -693,7 +724,7 @@ def check_g_review2() -> None:
     finally:
         os.scandir = _REAL_SCANDIR
         shutil.rmtree(d, ignore_errors=True)
-    print("[G1~G6] OK  2차 리뷰 반영 — 비 UTF-8 이름 기록·신호 스캔별 묶음·멈춘 워커 우선 표시·종료 중 되살리지 않음·직속 파일만·칸 정리")
+    print("[G1~G7] OK  2차 리뷰 반영 — 비 UTF-8 이름 기록·신호 스캔별 묶음·멈춘 워커 우선 표시·종료 중 되살리지 않음·직속 파일만·칸 정리·칸 읽기 섞임 없음")
 
 
 # 공식 배포본(npm pretendard 1.3.9 의 dist/web/variable/woff2/PretendardVariable.woff2)과 같은 파일인지 — 2026-12-03 대조.
