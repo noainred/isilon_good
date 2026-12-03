@@ -283,12 +283,20 @@ def run_progress_reports() -> None:
                     out.append(q.get_nowait())
                 except queue.Empty:
                     return out
-        it = _collect(pscan.scan_subtree, big, "apparent")
-        assert it and it[0][2] == 4096 and it[-1][2] == 5000 and it[-1][1] == big, [(x[2], x[4]) for x in it]
-        it = _collect(pscan._scan_subtree_threaded, big, "apparent", 2)
-        assert it and it[-1][2] == 5000, [(x[2], x[4]) for x in it]
-        it = _collect(pscan._scan_shallow, big, "apparent")
-        assert it and it[0][2] == 4096, [(x[2], x[4]) for x in it]
+        # 2.0.1: 단위를 시작할 때 한 번(파일 0), 큰 폴더 안에서는 시간 간격(REPORT_SECS)마다, 끝날 때 한 번 보고한다
+        # (예전엔 4096파일 시점에 처음 보고 — 느린 폴더에서는 몇 분씩 소식이 없었다). 간격을 0 으로 두고 폴더 안 보고를 확인.
+        _secs = pscan.REPORT_SECS
+        pscan.REPORT_SECS = 0.0
+        try:
+            it = _collect(pscan.scan_subtree, big, "apparent")
+            assert it and it[0][2] == 0 and it[0][4] == big and it[-1][2] == 5000 and it[-1][1] == big, [(x[2], x[4]) for x in it][:5]
+            assert any(0 < x[2] < 5000 for x in it), [(x[2], x[4]) for x in it][:5]
+            it = _collect(pscan._scan_subtree_threaded, big, "apparent", 2)
+            assert it and it[-1][2] == 5000 and any(0 < x[2] < 5000 for x in it), [(x[2], x[4]) for x in it][:5]
+            it = _collect(pscan._scan_shallow, big, "apparent")
+            assert it and it[0][2] == 0 and any(0 < x[2] < 5000 for x in it), [(x[2], x[4]) for x in it][:5]
+        finally:
+            pscan.REPORT_SECS = _secs
         payloads = []
         r = pscan.parallel_scan(base, processes=2, size_mode="apparent", on_progress=payloads.append)
         assert r["ok"] and r["complete"] and r["failed_units"] == [], r

@@ -108,6 +108,7 @@ DEFAULTS: dict = {
     "sample_interval": 2.0,             # 자원 샘플링 주기(초)
     "mount_bases": [],                  # 웹에서 스캔 허용할 경로 목록(빈 목록=전체 허용)
     "scan_exclude": [],                 # 스캔에서 뺄 디렉터리(절대 경로·이름·패턴, excludes.py) — 모든 스캔의 기본값
+    "skip_dir_minutes": 0,              # 한 폴더에서 이 분을 넘기면 자동으로 건너뜀(0=끔) — 빠른 병렬 스캔(pscan)
     "node_mounts": [],                  # 분산 마운트 — 같은 저장소를 다른 노드로 마운트한 경로들(mounts.py, pscan 이 나눠 훑는다)
     "top_n": 20,                        # 상위 디렉터리 표시 개수
     "refresh_ms": 1500,                 # 대시보드 자동 새로고침 주기(ms)
@@ -210,6 +211,7 @@ def sanitize(raw: dict) -> dict:
     s["refresh_ms"] = _int(s["refresh_ms"], 500, 600_000, 1500)
     s["scan_workers"] = _int(s["scan_workers"], 1, 64, 4)
     s["scan_max_depth"] = _int(s.get("scan_max_depth"), 0, 100000, 0)
+    s["skip_dir_minutes"] = _int(s.get("skip_dir_minutes"), 0, 100000, 0)
     s["fold_depth"] = _int(s.get("fold_depth"), 0, 100000, 4)   # 미지정 시 기본 4
     s["db_max_gb"] = _int(s.get("db_max_gb"), 0, 1000000, 0)
     s["hardlink_dedup"] = bool(s.get("hardlink_dedup", True))
