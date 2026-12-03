@@ -4,15 +4,19 @@
      마운트 지점이든 같은 폴더든), 엉뚱한 저장소·없는 경로는 사유와 함께 제외, 응답 없는 마운트는 제한 시간 뒤 제외.
   B. 엔진(pscan): 마운트 1개와 여러 개의 합계가 같다(하드링크·제외 규칙 포함), 확인 안 된 마운트는 쓰지 않는다,
      경로는 모두 스캔 루트 기준, 마운트별 처리 합 = 전체.
-  C. 장애: 마운트가 단위 루트를 못 읽으면 기본 경로로 다시 훑어 합계가 같고, 3번 확인되면 그 마운트를 쓰지 않는다.
+  C. 장애: 마운트가 단위 루트를 못 읽거나 전송 오류(EIO 등)가 나면 기본 경로로 다시 훑어 합계가 같고, 3번 확인되면
+     (다시 확인해도 안 되면) 그 마운트를 쓰지 않는다. 중지 순간 도착한 실패 값은 '완료'로 저장하지 않는다.
   D. 하드링크 키: 마운트마다 장치 번호가 달라도 같은 파일이면 한 번만 센다(dev_alias).
   E. 중지 → 재개: 합계가 같고 마운트별 처리량이 이어진다(pscan_units.mount, 스키마 16).
   F. 서버: 설정 검사·정리, 이번 스캔에 쓸 수(pick_mounts), 시작 결과·기록(opt_mounts·mount_stats), threads 는 쓰지 않음,
      /api/mounts/check 는 로그인 필요.
   G. CLI·화면.
+  H. 다시 나누기(롱테일 분할): 일이 끝난 프로세스가 생기면 아직 도는 단위의 안 연 하위 폴더를 나눠 받고, 나뉜 단위도
+     오래 돌면 또 나뉜다. 기다리는 시간 기본 2초(예전 20초 — 그동안 프로세스가 놀았다), 단위가 많아지면 늘어난다.
 직접 실행: python3 tests/test_regress_2_0_0.py
 """
 
+import errno
 import json
 import os
 import shutil
@@ -142,11 +146,25 @@ def check_a_mounts_module() -> None:
             assert hung["dropped"][0]["mount"] == ms[1] and "응답 없음" in hung["dropped"][0]["reason"]
             pm = MM.probe_many(root, [os.path.join(ms[0], "proj"), os.path.join(ms[1], "proj")], timeout=0.6)
             assert pm[0][0] is True and pm[1][0] is False and "응답 없음" in pm[1][1], pm
+            # 멈춘 확인이 살아 있는 동안은 같은 마운트에 새 스레드를 띄우지 않는다(확인할 때마다 쌓이지 않게)
+            n0 = sum(1 for t in threading.enumerate() if t.name == "mount-probe")
+            t0 = time.time()
+            again = MM.equivalents(root, [ms[1]], timeout=5.0)
+            assert time.time() - t0 < 2 and "응답 없음" in again["dropped"][0]["reason"], (time.time() - t0, again)
+            assert sum(1 for t in threading.enumerate() if t.name == "mount-probe") == n0
+            # 확인 함수의 예외는 '응답 없음'이 아니라 오류로 알린다
+            MM.same_dir = lambda a, b, sample=MM.SAMPLE: (_ for _ in ()).throw(RuntimeError("boom")) if "/n3/" in b + "/" else real(a, b, sample)
+            er = MM.equivalents(root, [ms[2]], timeout=2.0)
+            assert er["use"] == [] and "확인 중 오류" in er["dropped"][0]["reason"], er
         finally:
             MM.same_dir = real
+        # A8 스냅샷 안의 경로는 번호가 같아 보여도 쓰지 않는다
+        sn = MM.equivalents(root, ["/ifs/.snapshot/daily/data"])
+        assert sn["use"] == [] and "스냅샷" in sn["dropped"][0]["reason"], sn
+        assert "스냅샷" in MM.probe_many(root, [os.path.join(d, ".snapshot", "x")])[0][1]
     finally:
         shutil.rmtree(d, ignore_errors=True)
-    print("[A1~A7] OK  mounts — 정리·검사·같은 폴더 확인·대응 경로 찾기·사용할 수·응답 없는 마운트 제한 시간")
+    print("[A1~A8] OK  mounts — 정리·검사·같은 폴더 확인·대응 경로 찾기·사용할 수·응답 없는 마운트 제한 시간(스레드 재사용)·스냅샷 거부")
 
 
 def check_b_engine_same_totals() -> None:
@@ -199,23 +217,33 @@ def check_b_engine_same_totals() -> None:
 
 
 def check_c_failover() -> None:
+    assert pscan._mount_trouble(OSError(errno.EIO, "x")) and pscan._mount_trouble(OSError(errno.ETIMEDOUT, "x"))
+    assert not pscan._mount_trouble(OSError(errno.EACCES, "x")) and not pscan._mount_trouble(OSError(errno.ENOENT, "x"))
+    assert not pscan._mount_trouble(OSError(errno.ESTALE, "x")) and not pscan._mount_trouble(ValueError("x"))
     d = tempfile.mkdtemp(prefix="iu20c_")
-    orig = pscan._remap
+    orig, real_probe, real_scandir = pscan._remap, MM.probe_many, os.scandir
     try:
         root, ms, _ = _store(d)
         nps = [os.path.join(m, "proj") for m in ms]
         one = pscan.parallel_scan(root, processes=4, size_mode="apparent")
         brk = nps[1]                                # 확인은 통과했지만 스캔 중 읽지 못하게 된 마운트
         pscan._remap = lambda child, r, nm: ("/nonexistent/zz" + child) if nm == brk else orig(child, r, nm)
+        # 빼기 전에 다시 확인해도 안 되는 마운트(진짜 끊김) → 3번 확인 뒤 뺀다
+        MM.probe_many = lambda r, ps, timeout=MM.PROBE_TIMEOUT: ([(False, "응답 없음", None)] if list(ps) == [brk]
+                                                                 else real_probe(r, ps, timeout))
         fo = pscan.parallel_scan(root, processes=4, size_mode="apparent", node_mounts=nps)
         assert _tot(fo) == _tot(one), (_tot(fo)[:5], _tot(one)[:5])                                    # C1 합계 동일(오류 수도)
         bm = [m for m in fo["mounts"] if m["path"] == brk][0]
         assert bm["units"] == 0 and bm["dead"] and "쓰지 않음" in bm["dead"], bm                        # C2 그 마운트는 빠짐
         assert fo["mount_failovers"] >= 3 and fo["primary"]["units"] == fo["mount_failovers"], fo["primary"]
         assert all(m["dead"] is None and m["units"] > 0 for m in fo["mounts"] if m["path"] != brk)
+        # 다시 확인하면 멀쩡한 마운트(잠깐 끊김)는 바로 버리지 않는다 — 합계는 그대로
+        MM.probe_many = real_probe
+        rv = pscan.parallel_scan(root, processes=4, size_mode="apparent", node_mounts=nps)
+        assert _tot(rv) == _tot(one) and rv["mount_failovers"] >= 3, rv["mount_failovers"]              # C2b
+        pscan._remap = orig
         # C3 기본 경로로도 못 읽는 폴더(권한 등)는 마운트 탓이 아니다 — 마운트를 빼지 않고 오류로 센다
         gone = os.path.join(root, "t05")
-        pscan._remap = orig
         real_sub = pscan.scan_subtree
         pscan.scan_subtree = _gone_subtree                # 어느 경로로든 t05 단위 루트는 읽기 실패
         try:
@@ -224,10 +252,46 @@ def check_c_failover() -> None:
             pscan.scan_subtree = real_sub
         assert all(m["dead"] is None for m in g["mounts"]) and g["mount_failovers"] == 0, g["mounts"]
         assert g["error_count"] >= 1 and gone in [t["path"] for t in g["per_top"]]
+        # C4 단위 '안쪽'에서 전송 오류(EIO)가 난 마운트 — 그 단위의 작은 값을 받아들이지 않고 기본 경로로 다시(합계 동일)
+        bad_mount = nps[2].rstrip("/") + "/"
+
+        def _eio_scandir(p="."):
+            if str(p).startswith(bad_mount) and os.path.basename(str(p)) == "s2":     # 단위 루트가 아닌 하위 폴더
+                raise OSError(errno.EIO, "Input/output error")
+            return real_scandir(p)
+        os.scandir = _eio_scandir
+        try:
+            r = pscan.scan_subtree(os.path.join(nps[2], "t01"), "apparent")
+            assert r[10] is True and r[4] >= 1, r[:5]                       # 루트는 읽혔지만 '마운트 문제' 표시
+            assert pscan.scan_subtree(os.path.join(nps[2], "t01"), "apparent", 0, 4)[10] is True
+            assert pscan.scan_subtree(os.path.join(nps[0], "t01"), "apparent")[10] is False
+            e = pscan.parallel_scan(root, processes=4, size_mode="apparent", node_mounts=nps)
+        finally:
+            os.scandir = real_scandir
+        assert _tot(e) == _tot(one) and e["error_count"] == 0 and e["mount_failovers"] >= 1, (_tot(e)[:5], e["mount_failovers"])
+        # C5 중지 순간 도착한 '마운트 실패' 값은 완료로 저장하지 않는다 — 재개하면 그 폴더를 다시 훑어 합계가 같다
+        db = os.path.join(d, "stop.db")
+        DB.init_db(db)
+        ck = {"db": db, "run_id": 1}
+        ev = threading.Event()
+        pscan._remap = lambda child, r, nm: "/nonexistent/zz" + child       # 모든 마운트가 읽기 실패
+        MM.probe_many = lambda r, ps, timeout=MM.PROBE_TIMEOUT: ([(True, "", None)] if len(list(ps)) == 1
+                                                                 else real_probe(r, ps, timeout))
+        with _Slow(0.02):
+            s1 = pscan.parallel_scan(root, processes=4, size_mode="apparent", node_mounts=nps, checkpoint=ck,
+                                     stop_event=ev, spill_secs=0, on_progress=lambda p: ev.set())
+        pscan._remap, MM.probe_many = orig, real_probe
+        assert s1["stopped"], s1["units"]
+        c = DB.connect(db)
+        zero_done = c.execute("SELECT COUNT(*) FROM pscan_units WHERE state='done' AND files=0 AND dirs<=1 AND errors>0").fetchone()[0]
+        c.close()
+        assert zero_done == 0, zero_done                                    # 빈 값이 '완료'로 남지 않았다
+        s2 = pscan.parallel_scan(root, processes=4, size_mode="apparent", node_mounts=nps, checkpoint=ck, spill_secs=0)
+        assert s2["resumed"] and _tot(s2) == _tot(one), (_tot(s2)[:5], _tot(one)[:5])
     finally:
-        pscan._remap = orig
+        pscan._remap, MM.probe_many, os.scandir = orig, real_probe, real_scandir
         shutil.rmtree(d, ignore_errors=True)
-    print("[C1~C3] OK  장애 — 못 읽은 단위는 기본 경로로 다시(합계 동일)·3번 확인되면 그 마운트 제외·마운트 탓 아닌 오류는 그대로")
+    print("[C1~C5] OK  장애 — 못 읽은 단위는 기본 경로로 다시(합계 동일)·다시 확인해도 안 되면 제외·안쪽 전송 오류·중지 순간 값 미저장")
 
 
 _REAL_SUBTREE = pscan.scan_subtree
@@ -376,6 +440,10 @@ def check_f_server() -> None:
         shutil.rmtree(d, ignore_errors=True)
     src = _read("server.py")
     assert "resume=_ck, exclude=r_excl, mounts=r_mounts" in src and 'mounts=ar_cfg.get("mounts")' in src   # F7 재개·반복도 같은 목록
+    assert "r_mounts = [m_ for m_ in r_mounts if m_ in _reg]" in src                  # 그 사이 설정에서 뺀 마운트는 재개에 쓰지 않는다
+    rows = SV._slim_scan_rows([{"id": 1, "mount_stats": json.dumps({"mounts": [{"mount": "/a"}, None, {"mount": "/b"}]})},
+                               {"id": 2, "mount_stats": None}, {"id": 3, "mount_stats": "{bad"}])
+    assert [(r["id"], r["mount_count"], "mount_stats" in r) for r in rows] == [(1, 2, False), (2, 0, False), (3, 0, False)]
     assert '"/api/mounts/check",' in src
     # F8 /api/mounts/check — 로그인(설정 권한) 필요, 로그인하면 결과
     d = tempfile.mkdtemp(prefix="iu20f8_")
@@ -403,12 +471,32 @@ def check_f_server() -> None:
             assert post("/api/mounts/check", {"path": "", "mounts": ms}, tok)[0] == 400
             assert post("/api/mounts/check", {"path": root, "mounts": ["rel"]}, tok)[0] == 400
             assert post("/api/mounts/check", {"path": os.path.join(d, "nope"), "mounts": ms}, tok)[0] == 400
+
+            def get(path):
+                return json.loads(urllib.request.urlopen(base + path).read().decode())
+            st = get("/api/settings")["settings"]
+            code, j = post("/api/settings", dict(st, node_mounts=ms), tok)
+            assert code == 200 and j["ok"], j
+            code, j = post("/api/scan/start", {"path": root, "engine": "pscan", "size_mode": "apparent", "mounts": 3})
+            assert code == 200 and j["mounts"]["use"] == ms[:3], j
+            sid = j["scan_id"]
+            ctl = httpd.RequestHandlerClass.controller
+            t0 = time.time()
+            while ctl.running_ids() and time.time() - t0 < 60:
+                time.sleep(0.1)
+            sc = get("/api/scans")
+            row = [x for x in sc["scans"] if x["id"] == sid][0]
+            assert row["mount_count"] == 3 and "mount_stats" not in row, row                  # F9 목록에는 수만
+            assert len(sc["overall"]["roots"][0]["mount_stats"]["mounts"]) == 3              # 최신 스캔은 개요에 값
+            ms_ = get("/api/mountstats?scan=%d" % sid)
+            assert ms_["ok"] and [m["mount"] for m in ms_["mount_stats"]["mounts"]] == ms[:3], ms_
+            assert get("/api/mountstats?scan=99999")["mount_stats"] is None and get("/api/mountstats")["mount_stats"] is None
         finally:
             httpd.shutdown()
             httpd.server_close()
     finally:
         shutil.rmtree(d, ignore_errors=True)
-    print("[F1~F8] OK  서버 — 설정 검사·정리, 사용할 수, 시작 결과·기록, threads 는 미사용, 재개·반복 전달, 확인 API 는 로그인 필요")
+    print("[F1~F9] OK  서버 — 설정 검사·정리, 사용할 수, 시작 결과·기록, threads 는 미사용, 재개·반복 전달, 확인 API 는 로그인 필요, 목록엔 수만")
 
 
 def check_g_cli_ui() -> None:
@@ -430,13 +518,15 @@ def check_g_cli_ui() -> None:
         assert len(b["mounts"]) == 3 and "쓰지 않습니다" in r.stderr and other in r.stderr, r.stderr          # 마운트 지점을 받아 확인
         t = run(*nm[:6])
         assert "분산 마운트 3개" in t.stdout and "분산 마운트별 처리" in t.stdout and "파일/초" in t.stdout, t.stdout   # G2
-        assert run("--node-mount", "rel/x").returncode == 2
+        rl = run("--node-mount", "rel/x")                  # 상대 경로도 받는다 — 없는 경로면 쓰지 않고 마운트 하나로 진행
+        assert rl.returncode == 0 and "쓰지 않습니다" in rl.stderr, (rl.returncode, rl.stderr)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     dh, css, js = _read("dashboard.html"), _read("theme.css"), _read("i18n_en.js")
     for s in ('id="setNodeMounts"', 'id="setNodeMountsCheck"', 'id="optMounts"', 'id="mountCard"', "function mountStatsHtml(ms, running)",
               "function mountStatsOf(r)", "function fillOptMounts(n)", "mounts: optMountsValue(),", "${mountRunBox(r)}",
-              '"/api/mounts/check"', "node_mounts: $(\"setNodeMounts\")", '"slowCard", "mountCard", "secTree"', "renderMountCard();"):
+              '"/api/mounts/check"', "node_mounts: $(\"setNodeMounts\")", '"slowCard", "mountCard", "secTree"', "renderMountCard();",
+              '"/api/mountstats?scan="', "r.mount_count ?"):
         assert s in dh, s                                                                               # G3 화면
     assert dh.count("mountStatsHtml(") >= 3                    # 정의 + 진행 카드 + 분석 카드(같은 표 — 단일 소스)
     assert ".mnttable" in css and ".mntbox" in css
@@ -445,7 +535,44 @@ def check_g_cli_ui() -> None:
     print("[G1~G3] OK  CLI(마운트 지점을 받아 확인·합계 동일·마운트별 출력)·화면(설정·새 스캔·진행 카드·분석 카드)")
 
 
-SECTIONS = [check_a_mounts_module, check_b_engine_same_totals, check_c_failover, check_d_hardlink_dev_alias,
+def check_h_respill() -> None:
+    import inspect
+    assert inspect.signature(pscan.parallel_scan).parameters["spill_secs"].default == 2.0               # H1 기본 2초
+    assert 'spill_secs=_o["spill_secs"] * (1.0 + len(units) / 5000.0)' in _read("pscan.py")             # 단위 수에 따라 늘림
+    d = tempfile.mkdtemp(prefix="iu20h_")
+    try:
+        root = os.path.join(d, "root")          # 1단계 40개(처음부터 더 깊이 나누지 않는 수) 중 A 만 무겁다
+        for i in range(39):
+            os.makedirs(os.path.join(root, "t%02d" % i, "x"))
+        for i in range(30):
+            os.makedirs(os.path.join(root, "A", "AB", "b%02d" % i))
+        for k in ("AA1", "AA2"):
+            for i in range(120):
+                p = os.path.join(root, "A", "AA", k, "d%03d" % i)
+                os.makedirs(p)
+                with open(os.path.join(p, "f"), "w") as fh:
+                    fh.write("x" * 7)
+        plain = pscan.parallel_scan(root, processes=6, size_mode="apparent", spill_secs=0)
+        db = os.path.join(d, "s.db")
+        DB.init_db(db)
+        with _Slow(0.02):                       # A 는 혼자 훑으면 약 5.5초
+            t0 = time.time()
+            r = pscan.parallel_scan(root, processes=6, size_mode="apparent", checkpoint={"db": db, "run_id": 1})
+            took = time.time() - t0
+        assert _tot(r) == _tot(plain), (_tot(r)[:5], _tot(plain)[:5])                                   # H2 합계 동일
+        assert r["spilled_dirs"] > 20 and r["units"] > 60, (r["spilled_dirs"], r["units"])               # 실제로 나뉨
+        c = DB.connect(db)
+        paths = [os.path.relpath(DB.fs_text(x[0]), root) for x in c.execute("SELECT path FROM pscan_units")]
+        c.close()
+        deep = [p for p in paths if p.startswith("A/AA/") and p.count("/") >= 3]
+        assert "A" in paths and deep, paths[:8]            # H3 A 의 단위가 나뉘고, 그 아래(AA 안쪽)도 다시 단위가 된다
+        # (소요 시간은 단언하지 않는다 — 실행 환경에 따라 달라진다. 예전 기본 20초면 이 트리는 아예 나뉘지 않았다.)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    print("[H1~H3] OK  다시 나누기 — 기본 2초·단위 수에 따라 증가, A 의 하위가 되풀이해 나뉨(합계 동일, %.1f초)" % took)
+
+
+SECTIONS = [check_h_respill, check_a_mounts_module, check_b_engine_same_totals, check_c_failover, check_d_hardlink_dev_alias,
             check_e_stop_resume, check_f_server, check_g_cli_ui]
 
 
