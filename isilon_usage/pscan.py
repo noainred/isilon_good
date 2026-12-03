@@ -21,6 +21,7 @@ native 처럼 다른 파일시스템 디렉터리를 세지도 내려가지도 �
 """
 
 import os
+import threading
 import time
 from typing import Callable, List, Optional
 
@@ -116,7 +117,42 @@ def _skip_shared(ctx, nprocs: int) -> dict:
     return {"n": n, "gen": ctx.RawValue("i", 0), "len": ctx.RawValue("i", 0), "buf": ctx.RawArray("c", SKIP_BUF_SIZE),
             "pids": ctx.RawArray("i", n), "enter": ctx.RawArray("d", n), "beat": ctx.RawArray("d", n),
             "plen": ctx.RawArray("i", n), "pbuf": ctx.RawArray("c", n * SLOT_PATH), "lock": ctx.Lock(),
-            "flag": ctx.RawArray("i", n)}        # 1 = 직속 파일만 세는 단위(펼친 부모)
+            "flag": ctx.RawArray("i", n),        # 1 = 직속 파일만 세는 단위(펼친 부모)
+            "seq": ctx.RawArray("q", n)}         # 칸을 쓰는 동안 홀수 — 읽는 쪽이 '쓰는 중'·'그 사이 바뀜'을 알아챈다
+
+
+_SLOT_WLOCK = threading.Lock()   # 스레드판은 한 프로세스의 여러 스레드가 같은 칸을 쓴다 — 순번이 엇갈리지 않게
+
+
+def _reset_slot_lock() -> None:
+    """fork 로 생긴 워커는 새 잠금으로 시작한다(부모의 다른 스레드가 잠근 채로 물려받으면 영영 풀리지 않는다)."""
+    global _SLOT_WLOCK
+    _SLOT_WLOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):     # 파이썬 3.7+
+    os.register_at_fork(after_in_child=_reset_slot_lock)
+
+
+def _slot_write(sh, i: int, data, direct: bool = False) -> None:
+    """칸 i 에 '지금 연 폴더'(data: 경로 바이트, None 이면 비움)를 쓴다. 쓰는 동안 순번을 홀수로 두고 끝나면 짝수로
+    올린다. 예전엔 길이만 0 으로 내렸다 올렸는데, 길이가 같은 두 경로가 이어지면 읽는 쪽이 '옛 경로 + 새 표시(직속
+    여부·들어간 시각)'를 한 묶음으로 받았다(2.0.1 CI 에서 발견 — 강제 건너뛰기가 '직속만'을 잘못 고를 수 있는 값)."""
+    with _SLOT_WLOCK:
+        seq = sh["seq"]
+        seq[i] = seq[i] | 1
+        try:
+            if data is None:
+                sh["plen"][i] = 0
+            else:
+                sh["flag"][i] = 1 if direct else 0
+                sh["pbuf"][i * SLOT_PATH:i * SLOT_PATH + len(data)] = data
+                now = time.monotonic()
+                sh["enter"][i] = now
+                sh["beat"][i] = now
+                sh["plen"][i] = len(data)
+        finally:
+            seq[i] = (seq[i] | 1) + 1
 
 
 def _slots_snapshot(sh) -> list:
@@ -126,16 +162,22 @@ def _slots_snapshot(sh) -> list:
         return out
     now = time.monotonic()
     try:
+        seq = sh["seq"]
         for i in range(sh["n"]):
-            n = sh["plen"][i]
-            if n <= 0:
-                continue
-            raw = sh["pbuf"][i * SLOT_PATH:i * SLOT_PATH + n]
-            if sh["plen"][i] != n:
-                continue                            # 쓰는 중 — 다음에
-            out.append({"pid": int(sh["pids"][i]), "dir": raw.decode("utf-8", "surrogateescape"),
-                        "direct": bool(sh["flag"][i]),
-                        "in_secs": max(0.0, now - sh["enter"][i]), "stale_secs": max(0.0, now - sh["beat"][i])})
+            for _try in range(3):                   # 쓰는 중이거나 읽는 사이 바뀌었으면 다시(그래도 안 되면 다음 보고에)
+                s1 = seq[i]
+                if s1 & 1:
+                    continue
+                n = sh["plen"][i]
+                if n <= 0:
+                    break
+                raw = sh["pbuf"][i * SLOT_PATH:i * SLOT_PATH + n]
+                direct, t_in, t_beat = bool(sh["flag"][i]), sh["enter"][i], sh["beat"][i]
+                if seq[i] != s1:
+                    continue
+                out.append({"pid": int(sh["pids"][i]), "dir": raw.decode("utf-8", "surrogateescape"), "direct": direct,
+                            "in_secs": max(0.0, now - t_in), "stale_secs": max(0.0, now - max(t_beat, t_in))})
+                break
     except Exception:  # noqa: BLE001
         pass
     return out
@@ -219,13 +261,7 @@ class _Skips:
             data = self.logical(d).encode("utf-8", "surrogateescape")
             if len(data) >= SLOT_PATH:
                 data = b""
-            sh["plen"][i] = 0                   # 쓰는 동안 읽지 않게
-            sh["flag"][i] = 1 if direct else 0
-            sh["pbuf"][i * SLOT_PATH:i * SLOT_PATH + len(data)] = data
-            now = time.monotonic()
-            sh["enter"][i] = now
-            sh["beat"][i] = now
-            sh["plen"][i] = len(data)
+            _slot_write(sh, i, data, direct)
         except Exception:  # noqa: BLE001
             pass
 
@@ -233,7 +269,7 @@ class _Skips:
         sh, i = self.sh, self.slot
         if sh is not None and i is not None:
             try:
-                sh["plen"][i] = 0
+                _slot_write(sh, i, None)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -383,7 +419,7 @@ def _idle_slot(opts) -> None:
     i = _MY_SLOT.get(tok) if tok else None
     if sh is not None and isinstance(i, int) and i >= 0:
         try:
-            sh["plen"][i] = 0
+            _slot_write(sh, i, None)
         except Exception:  # noqa: BLE001
             pass
 
