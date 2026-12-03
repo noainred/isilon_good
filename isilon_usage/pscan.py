@@ -26,6 +26,18 @@ from typing import Callable, List, Optional
 
 from . import excludes as _excl
 
+# 마운트·전송 문제로 볼 오류 번호 — 권한 없음·없는 파일처럼 '어느 마운트로 가도 같은' 오류와 구분한다. 분산 마운트로 훑던
+# 단위에서 나오면 그 단위의 값은 버리고 기본 경로로 다시 훑는다(스캔 도중 죽은 마운트의 작은 값을 받아들이지 않게 —
+# 2.0.0 리뷰). ESTALE 은 뺀다: 훑는 사이 지워진 파일에서도 흔하다(단위 루트가 그러면 목록 실패로 따로 잡힌다).
+import errno as _errno
+_MOUNT_ERRNOS = frozenset(getattr(_errno, _n) for _n in (
+    "EIO", "ETIMEDOUT", "ENOTCONN", "ECONNRESET", "ECONNREFUSED", "EHOSTDOWN", "EHOSTUNREACH",
+    "ENETDOWN", "ENETUNREACH", "ENXIO", "ENODEV", "EREMOTEIO") if hasattr(_errno, _n))
+
+
+def _mount_trouble(exc) -> bool:
+    return getattr(exc, "errno", None) in _MOUNT_ERRNOS
+
 
 def _entry_bytes(st, size_mode: str) -> int:
     if size_mode == "apparent":
@@ -178,7 +190,7 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
     errors = 0
     acc = 0
     ref_dev = None
-    root_err = False                           # 단위 루트 목록을 못 읽음(분산 마운트 장애 판별 — 코디네이터가 기본 경로로 다시)
+    root_err = False                           # 단위 루트 목록을 못 읽었거나 마운트·전송 오류가 있었다(분산 마운트 장애 판별)
     t_unit = time.time()
     spill_after = float(_opt(opts, "spill_secs", 0) or 0)
     next_chk = t_unit + spill_after
@@ -212,9 +224,11 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
             # 링크로 준 경우)면 가리키는 디렉터리를 센다 — 스레드 엔진과 같은 값(예전엔 링크 자체 95B)
             dst = os.stat(d, follow_symlinks=(d == path))
             total_bytes += _entry_bytes(dst, size_mode)
-        except OSError:
+        except OSError as _e:
             errors += 1
             stat_failed = True
+            if _mount_trouble(_e):
+                root_err = True
         try:
             with os.scandir(d) as it:
                 for e in it:
@@ -242,12 +256,14 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
                                 _maybe_report(path, files, total_bytes, d)   # 거대 평면 디렉터리 안에서도
                                 if deadline and time.time() >= deadline:
                                     break              # 시간상자(커널 안 NFS 호출은 끊지 못함)
-                    except OSError:
+                    except OSError as _e:
                         errors += 1
-        except OSError:
+                        if _mount_trouble(_e):
+                            root_err = True
+        except OSError as _e:
             if not stat_failed:                # 같은 폴더를 두 번 세지 않는다(경로가 너무 긴 폴더 등 — 2026-11 점검)
                 errors += 1
-            if d == path:
+            if d == path or _mount_trouble(_e):
                 root_err = True
     _maybe_report(path, files, total_bytes, path, force=True)
     return (path, total_bytes, files, dirs, errors, hl.open(), spilled, time.time() - t_unit, n_excl, xpaths,
@@ -308,9 +324,11 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
             try:                                # 디렉터리 자기 inode 분(단위 루트가 링크면 가리키는 디렉터리)
                 dst = os.stat(d, follow_symlinks=(d == path))
                 lb += _entry_bytes(dst, size_mode)
-            except OSError:
+            except OSError as _e:
                 le += 1
                 stat_failed = True
+                if _mount_trouble(_e):
+                    tot["rerr"] = 1
             try:
                 with os.scandir(d) as it:       # I/O — 락 밖
                     for e in it:
@@ -337,13 +355,15 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                                         _maybe_report(path, tot["f"] + lf, tot["b"] + lb, d)
                                     if deadline and time.time() >= deadline:
                                         break
-                        except OSError:
+                        except OSError as _e:
                             le += 1
-            except OSError:
+                            if _mount_trouble(_e):
+                                tot["rerr"] = 1
+            except OSError as _e:
                 if not stat_failed:             # 같은 폴더를 두 번 세지 않는다
                     le += 1
-                if d == path:
-                    tot["rerr"] = 1             # 단위 루트 목록을 못 읽음
+                if d == path or _mount_trouble(_e):
+                    tot["rerr"] = 1             # 단위 루트 목록을 못 읽었거나 마운트·전송 오류
             with lock:                          # 카운터/큐/하드링크만 — 짧게
                 for st, eb in links:
                     lb += hl.bytes_for(st, eb)
@@ -420,9 +440,11 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
     try:
         dst = os.stat(path, follow_symlinks=True)   # 단위 루트(링크로 준 스캔 루트면 가리키는 디렉터리)
         total_bytes += _entry_bytes(dst, size_mode)
-    except OSError:
+    except OSError as _e:
         errors += 1
         stat_failed = True
+        if _mount_trouble(_e):
+            root_err = True
     try:
         with os.scandir(path) as it:
             for e in it:
@@ -444,8 +466,10 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
                             _maybe_report(path, files, total_bytes, path)
                             if _expired(deadline):
                                 break
-                except OSError:
+                except OSError as _e:
                     errors += 1
+                    if _mount_trouble(_e):
+                        root_err = True
     except OSError:
         if not stat_failed:                    # 같은 폴더를 두 번 세지 않는다
             errors += 1
@@ -739,7 +763,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                   threads_per_proc: int = 1, max_seconds: float = 0.0,
                   on_progress: Optional[Callable[[dict], None]] = None,
                   one_file_system: bool = False, hardlink_dedup: bool = True,
-                  spill_secs: float = 20.0, exclude=None, stop_event=None,
+                  spill_secs: float = 2.0, exclude=None, stop_event=None,
                   checkpoint: Optional[dict] = None) -> dict:
     """root 를 1단계 자식 단위로 쪼개 processes 개 프로세스로 병렬 스캔한다.
 
@@ -750,6 +774,10 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
     지연을 은닉**한다(고지연 NAS 에서 프로세스×스레드 2단 병렬 = 동시 in-flight stat 을
     processes×T 로 키워 처리량을 끌어올림). 로컬 빠른 저장소에선 스레드가 이득 없으니 1 유지.
     spill_secs: 이보다 오래 돈 단위는 노는 프로세스가 있으면 안 연 하위 폴더를 돌려보내 나눠 받게 한다(롱테일 분할).
+    돌려받은 폴더도 단위가 되어 같은 규칙을 따른다(다시 나누기가 되풀이된다). 도는 단위는 0.5초마다 노는 프로세스가
+    있는지 본다. 기본 2초(2.0.0 — 예전 20초: 새로 나뉜 단위도 20초를 돌아야 또 나눌 수 있어 그동안 프로세스가 놀았다.
+    측정: 한 폴더만 무거운 트리에서 13.5초 → 4.7초, 합계 동일). 단위가 많아질수록 기다리는 시간을 늘린다
+    (단위 5,000개마다 +1배) — 며칠 도는 거대 스캔에서 단위 수(저장 행·메모리)가 끝없이 불어나지 않게.
     exclude: 제외 디렉터리 규칙(excludes.py) — 내려가지도 세지도 않는다.
     stop_event: 설정되면 새 단위를 넣지 않고 도는 워커를 끝내 '중지(부분)' 결과를 돌려준다.
     checkpoint={"db", "run_id"}: 단위가 끝날 때마다 결과를 저장하고, 같은 run 의 저장분이 있으면 끝난 단위를 건너뛰고
@@ -799,7 +827,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
             if _dev is not None and _rdev is not None and _dev != _rdev:
                 dev_alias[_dev] = _rdev
             pool.append({"path": _nm, "dev": _dev, "inflight": 0, "assigned": 0, "suspect": 0, "units": 0,
-                         "files": 0, "bytes": 0, "secs": 0.0, "errors": 0, "fails": 0, "dead": None})
+                         "files": 0, "bytes": 0, "secs": 0.0, "errors": 0, "fails": 0, "revived": 0, "dead": None})
 
     def _mstat(st, f_, b_, secs_, e_):
         st["units"] += 1
@@ -965,6 +993,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
             next_j = 0
             retry: list = []            # 기본 경로로 다시 훑을 단위 [(논리 경로, top, rec, uid, 실패한 마운트 번호)]
             sp_nm: dict = {}            # 훑는 경로 → 그 마운트 경로(진행 보고의 경로를 논리 경로로 되돌린다)
+            live_sp: set = set()        # 지금 돌고 있는 단위의 훑는 경로 — 끝난 단위의 늦은 보고를 버린다
 
             opts_by_nm: dict = {}
 
@@ -1014,8 +1043,11 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     if nm == root:
                         nm = None
                     sp = _remap(upath, root, nm) if nm else upath
+                    _o = _opts_for(nm)
+                    if _o["spill_secs"]:               # 단위가 많아질수록 다시 나누기까지 더 기다린다(단위 수 폭증 방지)
+                        _o = dict(_o, spill_secs=_o["spill_secs"] * (1.0 + len(units) / 5000.0))
                     try:
-                        f = ex.submit(scan_subtree, sp, size_mode, 0, tpp if rec else 1, rec, deadline, _opts_for(nm))
+                        f = ex.submit(scan_subtree, sp, size_mode, 0, tpp if rec else 1, rec, deadline, _o)
                     except (RuntimeError, OSError) as exc_:   # BrokenProcessPool(워커가 죽음)도 RuntimeError
                         # 워커가 죽어 풀이 깨지면 남은 단위는 '실패'로 남기고 멈춘다 — 예전처럼 부분 결과를 돌려준다
                         # (창으로 바꾼 뒤 BrokenProcessPool 이 전체를 중단시켰다, 24회차 점검)
@@ -1030,6 +1062,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         next_j = len(units)
                         return
                     futs[f] = (top, upath, sp, mi, uid, rec, retry_of)
+                    live_sp.add(sp)
                     if nm:
                         sp_nm[sp] = nm
                     if mi is not None:
@@ -1051,6 +1084,10 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         pid, unit, f, b, cur, ts = q.get_nowait()
                     except Exception:  # noqa: BLE001 — 비었거나 닫힘
                         return
+                    if unit not in live_sp:
+                        # 이미 끝난 단위의 늦은 보고(워커의 마지막 보고가 결과보다 늦게 도착) — 받으면 끝난 단위가
+                        # '도는 중'으로 남아 현재 경로·진행 파일 수가 어긋난다(분산 마운트에선 마운트 경로 그대로 보였다)
+                        continue
                     _nmu = sp_nm.get(unit)
                     if _nmu and cur:               # 분산 마운트 경로 → 스캔 루트 기준 경로(화면·기록은 한 이름공간)
                         _nmr = _nmu.rstrip("/")
@@ -1061,6 +1098,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
             def _handle(fut):
                 nonlocal total_bytes, total_files, total_dirs, errors, hl_dup_bytes, n_spilled, done_n, n_failover
                 top, upath, sp, mi, uid, rec, retry_of = futs.pop(fut)
+                live_sp.discard(sp)
                 workers_live.pop(sp, None)
                 nm = sp_nm.pop(sp, None)       # 기본 경로와 다른 마운트로 훑었으면 그 경로
                 m = pool[mi] if mi is not None else None
@@ -1080,6 +1118,8 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                 except Exception as exc_:    # noqa: BLE001 — 한 단위 실패가 전체를 막지 않되, 성공으로 위장하지 않는다
                     if stopped:
                         return                 # 중지하며 끝낸 워커 — 실패가 아니라 미완료(재개 때 다시)
+                    if retry_of is not None:   # 다시 훑던 단위가 예외로 끝남 — 그 마운트의 '확인 중' 표시를 푼다
+                        pool[retry_of]["suspect"] = max(0, pool[retry_of]["suspect"] - 1)
                     failed_units.append({"path": upath, "top": top,
                                          "error": "%s: %s" % (type(exc_).__name__, exc_)})
                     _acc(top)[3] += 1
@@ -1088,9 +1128,13 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         ck.fail(uid, "%s: %s" % (type(exc_).__name__, exc_))
                     done_n += 1
                     return
-                if nm and root_err and not stopped:
-                    # 분산 마운트로 이 단위의 루트를 읽지 못했다(마운트 끊김 등) → 그 값은 버리고 기본 경로로 다시 훑는다.
-                    # 버린 값은 어디에도 더하지 않았으므로 중복·누락이 없다. 마운트 탓인지는 다시 훑은 결과로 판단한다.
+                if nm and root_err:
+                    # 분산 마운트로 이 단위의 루트를 읽지 못했거나 마운트·전송 오류가 있었다 → 그 값은 버린다(어디에도
+                    # 더하지 않으므로 중복·누락이 없다). 중지 중이면 저장분에 '미완료'로 남겨 재개 때 다시 훑고 —
+                    # 예전 초안은 중지 순간 도착한 빈 값을 '완료'로 저장해 그 폴더가 재개 뒤에도 빠졌다(2.0.0 리뷰) —
+                    # 아니면 기본 경로로 다시 훑는다. 마운트 탓인지는 다시 훑은 결과로 판단한다.
+                    if stopped:
+                        return
                     m["suspect"] += 1
                     retry.append((upath, top, rec, uid, mi))
                     return
@@ -1101,7 +1145,19 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         n_failover += 1
                         _bm["fails"] += 1
                         if _bm["fails"] >= 3 and not _bm["dead"]:
-                            _bm["dead"] = "단위 3개를 연속으로 읽지 못해 쓰지 않음(기본 경로로 이어서 스캔)"
+                            # 잠깐 끊겼다 돌아온 마운트를 스캔 끝까지 버리지 않게, 빼기 전에 지금 상태를 한 번 더 본다
+                            # (같은 폴더로 확인되면 다시 쓴다 — 최대 3번). 응답이 없거나 다른 폴더면 뺀다.
+                            _again = False
+                            if _bm["revived"] < 3 and not stopped:
+                                try:
+                                    _again = bool(_mounts.probe_many(root, [_bm["path"]], timeout=3.0)[0][0])
+                                except Exception:  # noqa: BLE001
+                                    _again = False
+                            if _again:
+                                _bm["revived"] += 1
+                                _bm["fails"] = 0
+                            else:
+                                _bm["dead"] = "단위 3개를 연속으로 읽지 못해 쓰지 않음(기본 경로로 이어서 스캔)"
                 elif m is not None:
                     m["fails"] = 0
                 new_hl = []

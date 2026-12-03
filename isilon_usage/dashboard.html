@@ -2078,7 +2078,7 @@ function mountStatsOf(r) {            // 개요(roots)는 객체, 스캔 목록(
   return (m && typeof m === "object" && Array.isArray(m.mounts)) ? m : null;
 }
 function mountStatsHtml(ms, running) {
-  const rows = ms.mounts || [];
+  const rows = (ms.mounts || []).filter(m => m && typeof m === "object");   // 이상한 값 하나가 화면 전체를 멈추지 않게
   const rate = m => (m.secs > 0 ? m.files / m.secs : 0);
   const top = Math.max(1e-9, ...rows.map(rate));
   const body = rows.map(m => `<tr>
@@ -2098,7 +2098,7 @@ function mountStatsHtml(ms, running) {
   if (ms.failovers) notes.push("마운트가 읽지 못해 기본 경로로 다시 훑은 단위 " + fmtNum(ms.failovers) + "개 — 합계에는 한 번만 들어갑니다");
   if (ms.distinct != null && rows.length && ms.distinct < rows.filter(m => !m.prior).length)
     notes.push("서로 다른 연결은 " + ms.distinct + "개입니다 — 같은 서버·같은 내보내기 마운트는 연결을 함께 써서 분산 효과가 없습니다");
-  (ms.dropped || []).forEach(d => notes.push("쓰지 않음: " + (d.mount || "") + " — " + (d.reason || "")));
+  (ms.dropped || []).forEach(d => { if (d && typeof d === "object") notes.push("쓰지 않음: " + (d.mount || "") + " — " + (d.reason || "")); });
   return `<div style="overflow-x:auto;"><table class="mnttable">
       <thead><tr><th>마운트</th>${running ? '<th class="num" title="지금 이 마운트에 맡긴 단위(기다리는 것 포함)">맡은 단위</th>' : ""}<th class="num">끝난 단위</th><th class="num">파일</th><th class="num">용량</th>
         <th class="num" title="이 마운트로 훑은 단위들의 작업 시간 합 — 여러 프로세스가 동시에 훑으면 실제 경과보다 큽니다">작업 시간</th>
@@ -2110,7 +2110,7 @@ const _mntOpen = new Set();           // 진행 카드에서 펼친 스캔(다�
 function mountRunBox(r) {             // 홈 진행 카드의 접이식 표
   const ms = mountStatsOf(r);
   if (!ms || !(ms.mounts || []).length) return "";
-  const n = ms.mounts.filter(m => !m.prior).length;
+  const n = ms.mounts.filter(m => m && !m.prior).length;
   return `<details class="mntbox" data-mnt="${r.scan_id}"${_mntOpen.has(r.scan_id) ? " open" : ""}>
       <summary>분산 마운트 ${n}개로 나눠 훑는 중 — 마운트별 처리 보기</summary>${mountStatsHtml(ms, true)}</details>`;
 }
@@ -4593,13 +4593,30 @@ function populateSchedulePaths() {
 }
 
 let _mountCardSig = "";
+const _mountStatsCache = {};        // 스캔 id → 마운트별 처리량(끝난 스캔은 한 번만 묻는다. false = 값 없음)
 function renderMountCard() {
   const card = $("mountCard");
   if (!card) return;
   const r = (allScans || []).find(x => x.id === selectedScan);
-  const ms = r ? mountStatsOf(r) : null;
+  let ms = null, running = false;
+  if (r && r.mount_count) {
+    running = runningSet.has(r.id);
+    // 그 루트의 최신 스캔이면 개요(roots)에 실려 온다(진행 중이면 실시간). 지난 회차는 한 번만 따로 묻는다 —
+    // 스캔 목록에는 마운트 수만 온다(폴링마다 이력 전체의 값을 받지 않게).
+    const root = (_ovRootsLatest || []).find(x => x.scan_id === r.id);
+    ms = root ? mountStatsOf(root) : null;
+    if (!ms) {
+      const c = _mountStatsCache[r.id];
+      if (c === undefined) {
+        const sid = r.id;
+        _mountStatsCache[sid] = null;                 // 묻는 중
+        fetch("/api/mountstats?scan=" + sid, {cache: "no-store"}).then(x => x.json())
+          .then(j => { _mountStatsCache[sid] = (j && j.mount_stats) || false; renderMountCard(); })
+          .catch(() => { delete _mountStatsCache[sid]; });
+      } else if (c) ms = mountStatsOf({mount_stats: c});
+    }
+  }
   if (!ms || !(ms.mounts || []).length) { if (_mountCardSig !== "") { card.style.display = "none"; _mountCardSig = ""; } return; }
-  const running = runningSet.has(r.id);
   const html = mountStatsHtml(ms, running);
   if (html === _mountCardSig) return;          // 값이 그대로면 다시 그리지 않는다(표를 읽는 중 깜빡이지 않게)
   _mountCardSig = html;
@@ -4627,7 +4644,7 @@ function renderHistory(scans) {
       <td class="num">${durTxt}</td>
       <td class="num">${fmtBytes(r.scanned_bytes)}</td>
       <td class="num">${fmtNum(r.total_files)}</td>
-      <td>${statusKo[r.status] || r.status}${(ms => ms ? ` <span class="badge" title="분산 마운트 ${ms.mounts.length}개로 나눠 훑은 스캔 — '결과'의 '분산 마운트별 처리'에서 마운트별 값을 봅니다">분산 ${ms.mounts.length}</span>` : "")(mountStatsOf(r))}</td>
+      <td>${statusKo[r.status] || r.status}${r.mount_count ? ` <span class="badge" title="분산 마운트 ${fmtNum(r.mount_count)}개로 나눠 훑은 스캔 — '결과'의 '분산 마운트별 처리'에서 마운트별 값을 봅니다">분산 ${fmtNum(r.mount_count)}</span>` : ""}</td>
       <td><a href="#" class="goScan" data-scan="${r.id}">📊 #${r.id} 결과</a></td>
     </tr>`;
   }).join("");
@@ -4998,6 +5015,7 @@ function selectScan(id) {
   window._treeErr = null;      // 다른 스캔을 고르면 옛 스캔의 트리 재조회는 버린다
   selectedScan = id; userPicked = true;
   $("scanSelect").value = String(id);
+  renderMountCard();           // 다음 갱신을 기다리지 않고 고른 스캔의 마운트별 표로
   poll();
 }
 

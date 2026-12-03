@@ -914,6 +914,7 @@ def cmd_pscan(args: argparse.Namespace) -> int:
     m_label = {}
     if node_mounts:
         from . import mounts as mountsmod
+        node_mounts = [os.path.abspath(m) for m in node_mounts]     # 상대 경로도 받는다(예전 동작 유지)
         _mv = mountsmod.validate(node_mounts)
         if _mv:
             print("오류: " + _mv, file=sys.stderr)

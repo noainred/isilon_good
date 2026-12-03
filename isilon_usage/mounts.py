@@ -8,8 +8,8 @@
   same_dir              두 경로가 '같은 디렉터리'인가 — 폴더 번호(inode)와 항목 표본(이름·번호·종류)으로 확인.
                         다른 저장소를 잘못 등록하면 다른 트리를 세게 되므로 확인되지 않은 마운트는 쓰지 않는다.
   equivalents           스캔 루트에 대응하는 각 마운트 안의 경로 찾기(/mnt/hadoop/proj ↔ /mnt/n3/proj)
-  nested_mounts         스캔 루트 아래에 이 서버가 따로 마운트한 다른 파일시스템 — 다른 마운트로는 보이지 않아
-                        분산하면 값이 달라지므로, 있으면 분산하지 않는다.
+  nested_mounts         스캔 루트 아래에 이 서버가 따로 마운트해 둔 지점 — 있으면 분산하지 않는다(값·하드링크·-x 판정이
+                        마운트에 따라 갈린다).
 """
 
 import os
@@ -25,28 +25,58 @@ PROBE_TIMEOUT = 8.0    # 마운트 확인 제한 시간(초) — 응답 없는 �
 _NO_REPLY = "응답 없음(%d초 안에 확인하지 못함 — 마운트가 멈춰 있을 수 있습니다)"
 
 
-def _run_all(jobs, timeout: float) -> list:
-    """jobs(인자 없는 함수들)를 동시에 돌려 결과 목록을 돌려준다 — 제한 시간 안에 못 끝난 것은 None, 예외는 None.
+_STUCK: dict = {}          # 확인이 끝나지 않은(멈춘) 스레드 — 키(마운트 경로)당 하나만 둔다
+_STUCK_LOCK = threading.Lock()
+
+
+class _Failed:
+    """확인 함수가 예외로 끝남(응답 없음과 구분)."""
+    def __init__(self, exc):
+        self.exc = exc
+
+
+def _run_all(jobs, timeout: float, keys=None) -> list:
+    """jobs(인자 없는 함수들)를 동시에 돌려 결과 목록을 돌려준다 — 제한 시간 안에 못 끝난 것은 None, 예외는 _Failed.
 
     응답 없는 NFS 마운트(hard)에서는 stat 이 끝없이 기다린다. 확인을 그냥 부르면 스캔 시작(잠금을 쥔 채)이나
-    코디네이터가 통째로 멈추므로 별도 스레드에서 돌리고 기다리는 시간을 제한한다. 멈춘 스레드는 데몬으로 남는다."""
+    코디네이터가 통째로 멈추므로 별도 스레드에서 돌리고 기다리는 시간을 제한한다. 멈춘 스레드는 데몬으로 남는데,
+    keys(작업마다의 이름 — 마운트 경로)를 주면 같은 이름의 멈춘 스레드가 살아 있는 동안은 새로 띄우지 않고 바로
+    None 을 돌려준다 — 죽은 마운트를 확인할 때마다(예약 스캔·화면의 확인 버튼) 스레드가 하나씩 쌓이지 않게."""
     res = [None] * len(jobs)
 
     def run(i, fn):
         try:
             res[i] = (fn(),)
-        except Exception:  # noqa: BLE001
-            res[i] = None
+        except Exception as exc:  # noqa: BLE001
+            res[i] = (_Failed(exc),)
 
     ts = []
     for i, fn in enumerate(jobs):
+        k = keys[i] if keys else None
+        if k is not None:
+            with _STUCK_LOCK:
+                old = _STUCK.get(k)
+                if old is not None and old.is_alive():
+                    ts.append(None)                 # 앞선 확인이 아직 응답을 기다리는 중
+                    continue
+                _STUCK.pop(k, None)
         t = threading.Thread(target=run, args=(i, fn), daemon=True, name="mount-probe")
         t.start()
         ts.append(t)
     end = time.time() + max(0.1, float(timeout))
-    for t in ts:
+    for i, t in enumerate(ts):
+        if t is None:
+            continue
         t.join(max(0.0, end - time.time()))
+        if t.is_alive() and keys and keys[i] is not None:
+            with _STUCK_LOCK:
+                _STUCK[keys[i]] = t
     return [r[0] if r is not None else None for r in list(res)]
+
+
+def _is_snapshot_path(p: str) -> bool:
+    """스냅샷 안의 경로인가 — 스냅샷은 폴더 번호·항목 번호가 원본과 같아 '같은 폴더'로 보이지만 내용은 과거 시점이다."""
+    return "/.snapshot/" in (p.rstrip("/") + "/")
 
 
 def normalize(mounts) -> List[str]:
@@ -151,31 +181,32 @@ def probe_many(root: str, paths, timeout: float = PROBE_TIMEOUT) -> list:
                 dev = None
         return ok, why, dev
     out = []
-    for r in _run_all([(lambda p=p: one(p)) for p in paths], timeout):
-        out.append(r if r is not None else (False, _NO_REPLY % int(timeout), None))
+    for p, r in zip(paths, _run_all([(lambda p=p: one(p)) for p in paths], timeout, keys=list(paths))):
+        if _is_snapshot_path(p):
+            out.append((False, "스냅샷 안의 경로는 쓸 수 없습니다(과거 시점의 내용)", None))
+        elif r is None:
+            out.append((False, _NO_REPLY % max(1, int(round(timeout))), None))
+        elif isinstance(r, _Failed):
+            out.append((False, "확인 중 오류(%s)" % type(r.exc).__name__, None))
+        else:
+            out.append(r)
     return out
 
 
 def nested_mounts(root: str) -> List[str]:
-    """root 아래에 이 서버가 따로 마운트한 '다른' 파일시스템의 마운트 지점들.
+    """root 아래에 이 서버가 따로 마운트해 둔 지점들(지금 마운트 표 기준).
 
-    같은 서버의 하위 경로가 자동으로 붙은 것(NFS 하위 마운트 — 어느 노드 마운트로 들어가도 똑같이 생긴다)은 뺀다.
-    마운트 표를 못 읽으면 빈 목록."""
+    하나라도 있으면 분산하지 않는다 — 다른 파일시스템이면 다른 마운트로는 보이지 않아 값이 달라지고, 같은 서버의
+    하위 경로라도 마운트마다 장치 번호가 따로 생겨 하드링크 중복 제거와 -x(한 파일시스템) 판정이 마운트에 따라
+    갈린다(2.0.0 리뷰). 마운트 표를 못 읽으면 빈 목록."""
     try:
-        from .scanner import mount_table, mount_info
+        from .scanner import mount_table
         table = mount_table()
         if not table:
             return []
         r = os.path.realpath(root)
         pre = "/" if r == "/" else r + "/"
-        src = (mount_info(r)[2] or "").rstrip("/")
-        out = []
-        for mp, (_fs, s) in table.items():
-            if mp != r and mp.startswith(pre):
-                if src and (s or "").startswith(src + "/"):
-                    continue                      # 같은 내보내기의 하위 경로(자동 하위 마운트)
-                out.append(mp)
-        return sorted(out)
+        return sorted(mp for mp in table if mp != r and mp.startswith(pre))
     except Exception:  # noqa: BLE001 — 판별 실패가 스캔을 막지 않는다
         return []
 
@@ -215,6 +246,8 @@ def equivalents(root: str, mounts, limit=None, timeout: float = PROBE_TIMEOUT) -
     rels = ["."] + ["/".join(parts[i:]) for i in range(len(parts) - 1, -1, -1)]   # '.', 'proj', 'hadoop/proj', …
 
     def find(m):
+        if _is_snapshot_path(m):
+            return None, "스냅샷 안의 경로는 쓸 수 없습니다(과거 시점의 내용)", None
         if not os.path.isdir(m):
             return None, "마운트 경로가 없거나 폴더가 아님", None
         why = "이 마운트 안에서 같은 폴더를 찾지 못함"
@@ -234,11 +267,15 @@ def equivalents(root: str, mounts, limit=None, timeout: float = PROBE_TIMEOUT) -
             why = r
         return None, why, None
 
-    found_all = _run_all([(lambda m=m: find(m)) for m in ms], timeout)
+    found_all = _run_all([(lambda m=m: find(m)) for m in ms], timeout, keys=list(ms))
     seen = set()
     devs: dict = {}
     for m, r in zip(ms, found_all):
-        found, why, dev = r if r is not None else (None, _NO_REPLY % int(timeout), None)
+        if r is None:
+            r = (None, _NO_REPLY % max(1, int(round(timeout))), None)
+        elif isinstance(r, _Failed):
+            r = (None, "확인 중 오류(%s)" % type(r.exc).__name__, None)
+        found, why, dev = r
         if found is None:
             out["dropped"].append({"mount": m, "reason": why})
             continue

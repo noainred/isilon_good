@@ -85,6 +85,18 @@ def _path_readonly(path: str) -> bool:
         return False
 
 
+def _slim_scan_rows(rows):
+    """스캔 목록 행에서 마운트별 처리량(JSON)을 빼고 마운트 수만 남긴다 — 목록은 1.5초마다 통째로 가므로,
+    분산 스캔 이력이 쌓일수록 응답이 불어난다(마운트 8개면 스캔당 약 2KB). 값은 /api/mountstats?scan=N 으로."""
+    out = []
+    for r in rows:
+        r = dict(r)
+        ms = mgrmod._json_obj(r.pop("mount_stats", None))
+        r["mount_count"] = len([m_ for m_ in (ms or {}).get("mounts") or [] if isinstance(m_, dict)])
+        out.append(r)
+    return out
+
+
 def _scans_with_partial(scans, ctrl, key="id"):
     """/api/scans 행에 '부분 집계 진행 중' 표시를 붙인다(부분 집계 시각은 관리 DB 컬럼에 있음).
     scans 목록은 key="id", overall.roots(이력 표가 쓰는 행)는 key="scan_id"."""
@@ -2918,15 +2930,27 @@ class ScanController:
                         "failovers": int(failovers or 0), "primary": primary,
                         "distinct": eq["distinct"], "registered": len(mounts)})
 
+                def _save_mstats(ms, failovers=0, primary=None, dropped=()):
+                    """마운트별 처리량 기록 — 부가 정보라 실패해도 진행·완료 기록을 막지 않는다(따로 연결·따로 예외 처리)."""
+                    try:
+                        _c = dbmod.connect(mdb)
+                        try:
+                            mgrmod.update_scan(_c, scan_id, mount_stats=_mstats(ms, failovers, primary, dropped))
+                            _c.commit()
+                        finally:
+                            _c.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+
                 def _prog(p):
                     # parallel_scan 이 ≥1초 간격으로 호출(워커 보고를 모아서) — 작업 단위 완료 때만이
                     # 아니라 큰 디렉터리 안에서도 파일 수/바이트/현재 경로가 올라온다.
                     wl = p.get("workers") or []
                     wdirs = [dbmod.db_text(w.get("dir") or "") for w in wl]   # 비 UTF-8 경로도 저장
+                    if eq is not None:
+                        _save_mstats(p.get("mounts") or [], p.get("failovers"))
                     try:
                         c = dbmod.connect(mdb)
-                        if eq is not None:
-                            mgrmod.update_scan(c, scan_id, mount_stats=_mstats(p.get("mounts") or [], p.get("failovers")))
                         mgrmod.update_scan(c, scan_id, processed_dirs=int(p.get("done", 0)),
                                            total_dirs=int(p.get("units", 0)),
                                            discovered_dirs=int(p.get("units", 0)),
@@ -2983,13 +3007,12 @@ class ScanController:
                     fs_source = _mi[2] or _mi[0]
                 except Exception:  # noqa: BLE001
                     fs_source = None
+                if eq is not None:
+                    _save_mstats(res.get("mounts") or [], res.get("mount_failovers"), res.get("primary"),
+                                 res.get("mounts_dropped") or [])
                 c = dbmod.connect(mdb)
                 if fs_source:
                     mgrmod.update_scan(c, scan_id, fs_source=fs_source)
-                if eq is not None:
-                    mgrmod.update_scan(c, scan_id, mount_stats=_mstats(
-                        res.get("mounts") or [], res.get("mount_failovers"), res.get("primary"),
-                        res.get("mounts_dropped") or []))
                 if fin_status == "paused":   # 중지 결과는 하한값 — 화면의 '부분 값' 배지(threads 의 멈춘 자료 집계와 같은 칸)
                     mgrmod.update_scan(c, scan_id, partial_agg_at=time.time())
                 mgrmod.update_scan(c, scan_id, status=fin_status, phase=fin_status, error=fin_err,
@@ -3273,6 +3296,8 @@ class ScanController:
                 r_mounts = mountsmod.normalize(json.loads(dict(row).get("opt_mounts") or "[]"))
             except (TypeError, ValueError):
                 r_mounts = []
+            _reg = mountsmod.normalize(self.settings.get("node_mounts"))
+            r_mounts = [m_ for m_ in r_mounts if m_ in _reg]   # 그 사이 설정에서 뺀 마운트는 쓰지 않는다
             self._launch_pscan(scan_id, row["db_path"], dbmod.fs_text(row["root_path"]), row["size_mode"],
                                one_file_system=bool(dict(row).get("opt_one_fs") or 0),
                                resume=_ck, exclude=r_excl, mounts=r_mounts)
@@ -4177,7 +4202,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "version": __version__,
                     "server_time": time.time(),   # 화면이 서버 시계 기준으로 경과를 계산(브라우저 시계와 다를 때)
                     "overall": overall,
-                    "scans": _scans_with_partial(mgrmod.list_scans(mconn), ctrl),
+                    "scans": _scans_with_partial(_slim_scan_rows(mgrmod.list_scans(mconn)), ctrl),
                     "running": ctrl.running_ids() if ctrl else [],
                     "auto_restart": ctrl.auto_restart_ids() if ctrl else [],
                     "mount_bases": ctrl.mount_bases if ctrl else [],
@@ -4187,6 +4212,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     **(ctrl.op_temp_info() if ctrl else {"op_temp": False, "op_info_path": ""}),
                     "show_update_popup": bool(ctrl and ctrl.settings.get("show_update_popup")),
                 })
+                return
+
+            if path == "/api/mountstats":   # 고른 스캔의 분산 마운트별 처리량(없으면 null)
+                _sid = self._query_int(qs, "scan")
+                _row = mgrmod.get_scan(mconn, _sid) if _sid is not None else None
+                self._send_json({"ok": True, "scan_id": _sid,
+                                 "mount_stats": mgrmod._json_obj(dict(_row).get("mount_stats")) if _row is not None else None})
                 return
 
             if path == "/api/mounts":
