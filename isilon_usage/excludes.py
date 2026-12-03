@@ -77,6 +77,15 @@ def contains_rule(word: str) -> str:
     return "*" + "".join("[" + c + "]" if c in "*?[" else c for c in w) + "*"
 
 
+def literal_path_rule(path: str) -> str:
+    """절대 경로 → '정확히 그 경로'만 맞는 규칙. 이름에 패턴 문자(* ? [)가 든 폴더를 그대로 규칙으로 넣으면 패턴으로
+    읽혀 자기 자신에 맞지 않거나(a[1]) 형제 폴더까지 맞는다(x*) — 글자 그대로 맞게 감싼다(스캔 중 건너뛴 폴더용)."""
+    p = os.path.normpath(str(path))
+    if not any(c in p for c in _GLOB):
+        return p
+    return "".join("[" + c + "]" if c in "*?[" else c for c in p)
+
+
 def _contains_word(rule: str) -> Optional[str]:
     """`*단어*` 꼴(안쪽에 다른 패턴 없음)이면 그 단어, 아니면 None."""
     if rule.startswith("/") or len(rule) < 3 or not (rule.startswith("*") and rule.endswith("*")):

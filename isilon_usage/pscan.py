@@ -71,47 +71,127 @@ XP_UNIT_MAX = 500           # 작업 단위 하나가 경로까지 돌려주는 
 
 # ---- 스캔 중 건너뛰기(2.0.1) ----
 # 코디네이터가 '건너뛸 폴더' 목록을 공유 메모리에 쓰고 세대 번호를 올린다(fork 로 물려받음). 워커는 폴더를 열 때와
-# 목록을 읽는 중(항목 16개마다) 세대 번호만 보고(값 하나 읽기 — 싸다), 바뀌었으면 목록을 다시 읽는다.
-# 건너뛴 폴더는 '센 것 없음'이다(제외한 폴더와 같다): 목록을 읽던 중이면 그 폴더에서 센 값을 버리고, 아직 열지 않은
-# 하위 폴더도 열지 않는다. 이미 끝까지 훑은 폴더의 값은 그대로 둔다.
-_SKIP_GEN = None
-_SKIP_LEN = None
-_SKIP_BUF = None
-SKIP_BUF_SIZE = 65536       # 건너뛸 경로 목록(줄바꿈으로 이은 UTF-8) 크기 상한
-SPLIT_LIST_MAX = 10000      # 처음 나눌 때 코디네이터가 한 폴더에서 읽는 항목 수 상한(넘으면 워커에게 통째로)
-SPLIT_LIST_SECS = 2.0       # 〃 시간 상한(초)
+# 목록을 읽는 중(0.5초마다) 세대 번호만 보고(값 하나 읽기 — 싸다), 바뀌었으면 목록을 다시 읽는다.
+# 건너뛰는 것은 '정확히 그 폴더'다: 목록을 읽는 중이면 거기서 센 값·찾은 하위를 버리고, 아직 열지 않았으면 열지 않는다
+# → 그 폴더는 '센 것 없음'(처음부터 제외한 것과 같다). 이미 목록을 다 읽은 폴더는 건너뛰지 않는다 — 하위 폴더만 빼면
+# 그 폴더가 일부만 세어져, 나중에 따로 스캔한 값을 합계에 더할 때 어긋난다(2.0.1 리뷰).
+# 공유 상태는 스캔마다 따로 둔다(_SKIP_REG[토큰]) — 서로 다른 스캔이 동시에 돌아도 섞이지 않게.
+#   gen·len·buf : 건너뛸 경로 목록(줄바꿈으로 이은 UTF-8, 스캔 루트 기준 경로)
+#   pids·enter·beat·plen·pbuf : 워커마다 '지금 연 폴더'와 그 시각·마지막으로 살아 있던 시각(단조 시계).
+#     폴더를 열기 직전에 쓰므로(간격 제한 없음) 폴더 안에서 응답이 멈추면 이 칸이 그 폴더를 가리킨다 — 큐로 보내는
+#     진행 보고는 간격 제한이 있어 '멈춘 폴더'가 아닌 직전 폴더를 가리킬 수 있었다(2.0.1 리뷰).
+_SKIP_REG: dict = {}
+_MY_SLOT: dict = {}         # 이 프로세스가 맡은 워커 칸(토큰 → 번호)
+SKIP_BUF_SIZE = 65536       # 건너뛸 경로 목록 크기 상한
+SLOT_PATH = 4096            # 워커 칸의 경로 크기(넘는 경로는 비워 둔다 — 감지에서 빠진다)
+SPLIT_LIST_MAX = 200000     # 처음 나눌 때 코디네이터가 한 폴더에서 읽는 항목 수 상한(넘으면 워커에게 통째로)
+SPLIT_LIST_SECS = 2.0       # 〃 시간 상한(초) — 느린·응답 없는 폴더는 여기서 걸린다
+
+
+def _bind_worker(opts) -> None:
+    """워커 프로세스가 '자기 스캔'의 진행 큐·노는 프로세스 신호를 쓰게 한다. 이 둘은 fork 때 모듈 전역으로 물려받는데,
+    풀은 워커를 필요할 때 띄우므로(파이썬 3.9+) 그 사이 다른 스캔이 전역을 바꿨으면 엉뚱한 스캔의 것을 물려받는다
+    (서로 다른 경로를 동시에 스캔할 때 — 진행 보고·건너뜀 알림이 다른 스캔 큐로 갔다). 스캔별 등록부에서 다시 잡는다."""
+    global _PROG_Q, _HUNGRY
+    tok = _opt(opts, "skip_token", None)
+    sh = _SKIP_REG.get(tok) if tok else None
+    if sh is None or _MY_SLOT.get("bound") == tok:
+        return
+    try:
+        import multiprocessing
+        if multiprocessing.current_process().name == "MainProcess":
+            return                              # 서버(코디네이터) 자신의 전역은 건드리지 않는다
+    except Exception:  # noqa: BLE001
+        return
+    _MY_SLOT["bound"] = tok
+    if "q" in sh:
+        _PROG_Q = sh["q"]
+    if "hungry" in sh:
+        _HUNGRY = sh["hungry"]
+
+
+def _skip_shared(ctx, nprocs: int) -> dict:
+    """스캔 하나의 건너뛰기 공유 메모리(코디네이터가 풀을 만들기 전에 준비 — fork 로 물려받는다)."""
+    n = max(1, int(nprocs))
+    return {"n": n, "gen": ctx.RawValue("i", 0), "len": ctx.RawValue("i", 0), "buf": ctx.RawArray("c", SKIP_BUF_SIZE),
+            "pids": ctx.RawArray("i", n), "enter": ctx.RawArray("d", n), "beat": ctx.RawArray("d", n),
+            "plen": ctx.RawArray("i", n), "pbuf": ctx.RawArray("c", n * SLOT_PATH), "lock": ctx.Lock()}
+
+
+def _slots_snapshot(sh) -> list:
+    """워커들이 지금 연 폴더 [{pid, dir(스캔 루트 기준), in_secs(그 폴더에 머문 시간), stale_secs(마지막 소식 뒤)}]."""
+    out = []
+    if sh is None:
+        return out
+    now = time.monotonic()
+    try:
+        for i in range(sh["n"]):
+            n = sh["plen"][i]
+            if n <= 0:
+                continue
+            raw = sh["pbuf"][i * SLOT_PATH:i * SLOT_PATH + n]
+            if sh["plen"][i] != n:
+                continue                            # 쓰는 중 — 다음에
+            out.append({"pid": int(sh["pids"][i]), "dir": raw.decode("utf-8", "surrogateescape"),
+                        "in_secs": max(0.0, now - sh["enter"][i]), "stale_secs": max(0.0, now - sh["beat"][i])})
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 class _Skips:
     """워커 쪽 건너뛰기 상태. lroot/mroot: 분산 마운트로 훑을 때 훑는 경로 → 스캔 루트 기준 경로로 바꾸는 접두사.
     limit: 한 폴더의 목록 읽기 시간 제한(초, 0=없음 — 넘으면 스스로 건너뛴다)."""
-    __slots__ = ("gen", "paths", "lroot", "mroot", "limit", "roots", "dropped")
+    __slots__ = ("gen", "paths", "lroot", "mroot", "limit", "roots", "dropped", "unit", "sh", "slot")
 
-    def __init__(self, opts) -> None:
+    def __init__(self, opts, unit: str = "") -> None:
         self.gen = 0
-        self.paths = ()
+        self.paths = frozenset()
         self.lroot = str(_opt(opts, "lroot", "") or "").rstrip("/")
         self.mroot = str(_opt(opts, "mroot", "") or "").rstrip("/")
         self.limit = float(_opt(opts, "dir_secs", 0) or 0)
         self.roots = set()          # 이 단위에서 건너뛴 것으로 남긴 폴더(스캔 루트 기준 경로)
         self.dropped = []           # [(훑던 경로, 사유)] — 앞 XP_UNIT_MAX 개(수는 호출한 쪽이 센다)
+        self.unit = unit
+        tok = _opt(opts, "skip_token", None)
+        self.sh = _SKIP_REG.get(tok) if tok else None
+        self.slot = None
+        if self.sh is not None:
+            self.slot = _MY_SLOT.get(tok, -1)
+            if self.slot == -1:                     # 이 프로세스의 칸을 한 번만 정한다
+                self.slot = None
+                try:
+                    pid = os.getpid()
+                    with self.sh["lock"]:
+                        pids = self.sh["pids"]
+                        for i in range(self.sh["n"]):
+                            if pids[i] == pid:
+                                self.slot = i
+                                break
+                            if pids[i] == 0 and self.slot is None:
+                                self.slot = i
+                        if self.slot is not None:
+                            pids[self.slot] = pid
+                except Exception:  # noqa: BLE001
+                    self.slot = None
+                _MY_SLOT[tok] = self.slot
 
     def _poll(self) -> None:
-        g = _SKIP_GEN
-        if g is None:
+        sh = self.sh
+        if sh is None:
             return
         try:
-            v = g.value
+            v = sh["gen"].value
             if v == self.gen:
                 return
             raw = b""
             for _ in range(3):                  # 쓰는 중에 읽었으면 다시(쓰는 쪽은 목록 → 길이 → 세대 순)
-                raw = _SKIP_BUF[:_SKIP_LEN.value]
-                if g.value == v:
+                raw = sh["buf"][:sh["len"].value]
+                if sh["gen"].value == v:
                     break
-                v = g.value
+                v = sh["gen"].value
             self.gen = v
-            self.paths = tuple(x for x in raw.decode("utf-8", "surrogateescape").split("\n") if x)
+            self.paths = frozenset(x for x in raw.decode("utf-8", "surrogateescape").split("\n") if x)
         except Exception:  # noqa: BLE001
             pass
 
@@ -125,14 +205,43 @@ class _Skips:
         return d
 
     def hit(self, d: str) -> bool:
-        lp = self.logical(d)
-        for s_ in self.paths:
-            if lp == s_ or lp.startswith(s_ + "/"):
-                return True
-        return False
+        return self.logical(d) in self.paths    # 정확히 그 폴더만(하위는 건너뛰지 않는다 — 위 설명)
+
+    def enter(self, d: str) -> None:
+        """폴더 d 를 열기 직전 — 이 워커의 칸에 '지금 이 폴더'와 시각을 쓴다(멈추면 이 칸이 그 폴더를 가리킨다)."""
+        sh, i = self.sh, self.slot
+        if sh is None or i is None:
+            return
+        try:
+            data = self.logical(d).encode("utf-8", "surrogateescape")
+            if len(data) >= SLOT_PATH:
+                data = b""
+            sh["plen"][i] = 0                   # 쓰는 동안 읽지 않게
+            sh["pbuf"][i * SLOT_PATH:i * SLOT_PATH + len(data)] = data
+            now = time.monotonic()
+            sh["enter"][i] = now
+            sh["beat"][i] = now
+            sh["plen"][i] = len(data)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def idle(self) -> None:
+        sh, i = self.sh, self.slot
+        if sh is not None and i is not None:
+            try:
+                sh["plen"][i] = 0
+            except Exception:  # noqa: BLE001
+                pass
 
     def in_dir(self, d: str, t_dir: float):
-        """목록을 읽는 중인 폴더 d 를 건너뛸 사유(없으면 None) — 요청("manual") 또는 시간 제한("timeout")."""
+        """목록을 읽는 중인 폴더 d 를 건너뛸 사유(없으면 None) — 요청("manual") 또는 시간 제한("timeout").
+        부를 때마다 '살아 있음' 시각도 갱신한다."""
+        sh, i = self.sh, self.slot
+        if sh is not None and i is not None:
+            try:
+                sh["beat"][i] = time.monotonic()
+            except Exception:  # noqa: BLE001
+                pass
         self._poll()
         if self.paths and self.hit(d):
             return "manual"
@@ -141,16 +250,20 @@ class _Skips:
         return None
 
     def record(self, d: str, why: str) -> bool:
-        """건너뛴 폴더로 남긴다 — 이미 남긴 폴더의 하위면 남기지 않는다(거짓). 참이면 호출한 쪽이 수를 센다."""
+        """건너뛴 폴더로 남긴다(같은 폴더는 한 번만). 참이면 호출한 쪽이 수를 센다. 코디네이터에게 바로 알린다 —
+        단위가 끝날 때까지 기다리면 그 사이 중지·재시작 때 '건너뛴 사실'이 사라져 재개가 같은 폴더를 다시 훑는다."""
         lp = self.logical(d)
-        q = lp
-        while q and q != "/":
-            if q in self.roots:
-                return False
-            q = os.path.dirname(q)
+        if lp in self.roots:
+            return False
         self.roots.add(lp)
         if len(self.dropped) < XP_UNIT_MAX:
             self.dropped.append((d, why))
+        q = _PROG_Q
+        if q is not None:
+            try:
+                q.put_nowait(("skip", self.unit, d, why))
+            except Exception:  # noqa: BLE001
+                pass
         return True
 
 
@@ -165,22 +278,6 @@ def _maybe_report(unit: str, files: int, nbytes: int, cur_dir: str, force: bool 
     try:
         q.put_nowait((os.getpid(), unit, int(files), int(nbytes), cur_dir, now))
     except Exception:  # noqa: BLE001 — 큐가 차거나 닫혔으면 이번 보고는 버린다
-        pass
-
-
-def _report_dir(unit: str, files: int, nbytes: int, cur_dir: str) -> None:
-    """폴더를 열기 직전에 '지금 이 폴더'를 알린다(0.2초 간격) — 그 폴더에서 응답이 멈추면 마지막 보고가 그 폴더를
-    가리킨다(건너뛰기·멈춤 감지가 어느 폴더인지 알 수 있게). 큰 폴더 안의 진행은 _maybe_report 가 2초마다."""
-    q = _PROG_Q
-    if q is None:
-        return
-    now = time.time()
-    if (now - _PROG_LAST[0]) < 0.2:
-        return
-    _PROG_LAST[0] = now
-    try:
-        q.put_nowait((os.getpid(), unit, int(files), int(nbytes), cur_dir, now))
-    except Exception:  # noqa: BLE001
         pass
 
 
@@ -294,6 +391,7 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
     open_hardlinks: {(dev, ino): bytes} — 이 단위에서 링크를 다 못 본 inode(코디네이터가 단위 간 중복 차감).
     """
     _bind_to_parent()
+    _bind_worker(opts)
     if not recursive:
         return _scan_shallow(path, size_mode, deadline, opts)
     if threads and threads > 1 and not per_file_work:
@@ -320,8 +418,8 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
             ref_dev = dst0.st_dev
     except OSError:
         pass
-    sk = _Skips(opts)
-    _maybe_report(path, 0, 0, path, force=True)    # 시작 보고 — 첫 폴더에서 멈춰도 '어디서'가 보이게
+    sk = _Skips(opts, path)
+    _maybe_report(path, 0, 0, path, force=True)    # 시작 보고 — 단위가 돌기 시작했음을 알린다
     stack = [path]
     while stack:
         if deadline and time.time() >= deadline:   # 시간상자 만료(오토튜닝)
@@ -334,11 +432,11 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
                     spilled, stack = stack, []
                     break
         d = stack.pop()
-        if sk.live() and sk.hit(d):                # 건너뛰기로 한 폴더(또는 그 하위) — 열지 않는다
+        if sk.live() and sk.hit(d):                # 건너뛰기로 한 폴더 — 열지 않는다
             if sk.record(d, "manual"):
                 n_excl += 1
             continue
-        _report_dir(path, files, total_bytes, d)   # 지금 여는 폴더(0.2초 간격) — 멈췄을 때 어느 폴더인지 알 수 있게
+        sk.enter(d)                                # 지금 여는 폴더 — 여기서 멈추면 이 폴더가 가리켜진다
         # 이 폴더의 값은 목록을 끝까지 읽은 뒤에 합친다 — 읽는 중에 건너뛰면 통째로 버릴 수 있게
         lb = lf = le = lx = 0
         lxp: list = []
@@ -416,6 +514,7 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
         dirs += 1
         if (dirs & 255) == 0:
             _maybe_report(path, files, total_bytes, d)
+    sk.idle()
     _maybe_report(path, files, total_bytes, path, force=True)
     return (path, total_bytes, files, dirs, errors, hl.open(), spilled, time.time() - t_unit, n_excl, xpaths,
             root_err, sk.dropped)
@@ -451,7 +550,7 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
     exc = _excl.Matcher(_opt(opts, "exclude", ()))
     tot["x"] = 0
     xpaths: list = []
-    sk = _Skips(opts)                           # 건너뛰기(목록 갱신·기록은 락 안에서)
+    sk = _Skips(opts, path)                     # 건너뛰기(목록 갱신·기록은 락 안에서)
     _maybe_report(path, 0, 0, path, force=True)
 
     def worker():
@@ -477,7 +576,7 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
             with lock:
                 skip_why = "manual" if (sk.live() and sk.hit(d)) else None
                 if not skip_why:
-                    _report_dir(path, tot["f"], tot["b"], d)
+                    sk.enter(d)                         # 스레드가 여럿이면 마지막으로 연 폴더가 남는다
             t_dir = time.time() if sk.limit else 0.0
             hb = time.time() + 0.5
             if skip_why:                                # 건너뛰기로 한 폴더(또는 그 하위) — 열지 않는다
@@ -591,6 +690,7 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                 break
             if _it is not None:                         # 깨우기 신호는 폴더가 아니다
                 spilled.append(_it)
+    sk.idle()
     _maybe_report(path, tot["f"], tot["b"], path, force=True)
     return (path, tot["b"], tot["f"], tot["d"], tot["e"], hl.open(), spilled, time.time() - t_unit, tot["x"], xpaths,
             bool(tot["rerr"]), sk.dropped)
@@ -619,15 +719,17 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
     xpaths: list = []
     exc = _excl.Matcher(_opt(opts, "exclude", ()))
     stat_failed = False
-    sk = _Skips(opts)
+    sk = _Skips(opts, path)
     _maybe_report(path, 0, 0, path, force=True)
 
     def _skipped(why):
         # 직속 파일만 세는 단위를 건너뜀 — 센 값을 버린다. 하위 폴더는 따로 단위라 여기서 정하지 않는다(":direct")
         sk.record(path, why + ":direct")
+        sk.idle()
         return (path, 0, 0, 0, 0, {}, [], time.time() - t_unit, 1, [], False, sk.dropped)
     if sk.live() and sk.hit(path):
         return _skipped("manual")
+    sk.enter(path)
     hb = time.time() + 0.5
     try:
         dst = os.stat(path, follow_symlinks=True)   # 단위 루트(링크로 준 스캔 루트면 가리키는 디렉터리)
@@ -673,6 +775,7 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
         if not stat_failed:                    # 같은 폴더를 두 번 세지 않는다
             errors += 1
         root_err = True
+    sk.idle()
     return (path, total_bytes, files, 1, errors, hl.open(), [], time.time() - t_unit, n_excl, xpaths, root_err,
             sk.dropped)
 
@@ -1060,29 +1163,27 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                          "files": 0, "bytes": 0, "secs": 0.0, "errors": 0, "fails": 0, "revived": 0, "dead": None})
 
     # ---- 스캔 중 건너뛰기 ----
-    skip_paths: list = []       # 건너뛰기로 한 폴더(스캔 루트 기준 경로)
+    skip_paths: list = []       # 건너뛰기로 한 폴더(스캔 루트 기준 경로) — 워커에게 알린 순서
+    skip_set: set = set()
     skipped_all: list = []      # 실제로 건너뛴 폴더 [{"path", "reason", "direct"}] — direct: 직속 파일만 버림(하위는 따로)
-    skip_roots: set = set()     # skipped_all 의 경로(중복·하위 기록 방지)
-
-    def _under_skip(lp):
-        for s_ in skip_paths:
-            if lp == s_ or lp.startswith(s_ + "/"):
-                return True
-        return False
+    skip_seen: set = set()      # skipped_all 에 넣은 (경로, direct) — 같은 폴더는 한 번만
+    skip_sh = None              # 이 스캔의 건너뛰기 공유 메모리(_skip_shared) — 풀을 만들 때 준비
+    skip_tok = None
 
     def _note_skip(lp, why) -> bool:
-        """건너뛴 폴더로 남긴다(통째로 건너뛴 폴더의 하위면 남기지 않는다)."""
+        """건너뛴 폴더로 남긴다(같은 폴더는 한 번만 — 워커의 즉시 알림과 단위 결과가 같은 폴더를 두 번 보낸다)."""
         direct = why.endswith(":direct")
-        q_ = lp
-        while q_ and q_ != "/":
-            if q_ in skip_roots:
-                return False
-            q_ = os.path.dirname(q_)
-        if not direct:
-            skip_roots.add(lp)
+        if (lp, direct) in skip_seen:
+            return False
+        skip_seen.add((lp, direct))
         skipped_all.append({"path": lp, "reason": why.split(":")[0], "direct": direct})
         if len(xp_all) < _excl.LOG_MAX:
             xp_all.append((lp, lp))
+        if ck is not None:
+            try:
+                ck.log_excluded([(lp, lp)])
+            except Exception:  # noqa: BLE001
+                pass
         return True
 
     def _mstat(st, f_, b_, secs_, e_):
@@ -1236,7 +1337,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
     if units:
         import multiprocessing
         from concurrent.futures import ProcessPoolExecutor
-        global _PROG_Q, _HUNGRY, _SKIP_GEN, _SKIP_LEN, _SKIP_BUF
+        global _PROG_Q, _HUNGRY
         q = None
         ex = None
         hungry = None
@@ -1244,10 +1345,19 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
             ctx = multiprocessing.get_context("fork")
             q = ctx.Queue()
             _PROG_Q = q                       # fork 자식이 물려받는다
-            if skip_ctl is not None:          # 건너뛸 폴더 목록(공유 메모리 — 워커는 세대 번호만 보고 바뀌면 다시 읽는다)
-                _SKIP_GEN = ctx.RawValue("i", 0)
-                _SKIP_LEN = ctx.RawValue("i", 0)
-                _SKIP_BUF = ctx.RawArray("c", SKIP_BUF_SIZE)
+            # 이 스캔의 공유 상태(건너뛸 폴더 목록·워커별 '지금 연 폴더'·진행 큐·노는 프로세스 신호)를 토큰으로 등록한다 —
+            # 동시에 도는 다른 스캔과 섞이지 않는다. 풀을 만들기 전에 등록해야 fork 된 워커가 물려받는다.
+            try:
+                skip_sh = _skip_shared(ctx, procs)
+                skip_sh["q"] = q
+                if hungry is not None:
+                    skip_sh["hungry"] = hungry
+                skip_tok = "%d-%d-%d" % (os.getpid(), id(skip_sh), int(t0 * 1000))
+                _SKIP_REG[skip_tok] = skip_sh
+                opts["skip_token"] = skip_tok
+            except Exception:  # noqa: BLE001 — 공유 메모리를 못 쓰는 환경: 건너뛰기만 못 쓰고 스캔은 그대로 돈다
+                skip_sh = skip_tok = None
+                opts.pop("skip_token", None)
             if opts["spill_secs"]:
                 hungry = _HUNGRY = ctx.Event()
             try:
@@ -1257,9 +1367,17 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
         except (ValueError, AttributeError, OSError):   # fork 불가 환경 — 진행 보고 없이 진행
             _PROG_Q = None
             _HUNGRY = hungry = None
-            _SKIP_GEN = _SKIP_LEN = _SKIP_BUF = None
+            if skip_tok is not None:
+                _SKIP_REG.pop(skip_tok, None)
+            skip_sh = skip_tok = None
+            opts.pop("skip_token", None)
             q = None
             ex = ProcessPoolExecutor(max_workers=procs)
+        if skip_ctl is not None:
+            try:
+                skip_ctl.supported = skip_sh is not None     # fork 를 못 쓰는 환경이면 요청을 받을 수 없다(요청 쪽이 알린다)
+            except Exception:  # noqa: BLE001
+                pass
         try:
             # 한꺼번에 다 넣고 wait(남은 전부)를 반복하면 완료마다 남은 수만큼 돌아 O(N²)였다 — 루트 아래 폴더 4만 개에 74초,
             # 30만 개는 5분 넘게 안 끝났다(23회차 점검). 진행 중 작업 수를 창(window)으로 묶고, 끝난 작업은 콜백이 큐에
@@ -1296,31 +1414,37 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     opts_by_nm[nm] = o
                 return o
 
+            skip_data = [b""]
+
             def _take_skips():
-                """새 건너뛰기 요청을 받아 워커에게 알린다(공유 메모리에 목록 → 길이 → 세대 순으로 쓴다)."""
-                if skip_ctl is None or _SKIP_GEN is None:
+                """새 건너뛰기 요청을 받아 워커에게 알린다(공유 메모리에 목록 → 길이 → 세대 순으로 쓴다 — 목록은 뒤에만
+                붙으므로 쓰는 중에 읽혀도 앞부분은 그대로다). 목록에 다 못 싣는 요청은 받지 않는다(워커와 코디네이터가
+                다른 목록을 보지 않게)."""
+                if skip_ctl is None or skip_sh is None:
                     return
                 try:
                     new = list(skip_ctl.take() or [])
                 except Exception:  # noqa: BLE001
                     new = []
+                data = skip_data[0]
                 changed = False
                 for p_ in new:
                     p_ = os.path.abspath(str(p_))
-                    if p_ != root and p_.startswith(root.rstrip("/") + "/") and p_ not in skip_paths:
-                        skip_paths.append(p_)
-                        changed = True
-                if not changed:
-                    return
-                data = b""
-                for p_ in skip_paths:
+                    if p_ == root or not p_.startswith(root.rstrip("/") + "/") or p_ in skip_set or "\n" in p_:
+                        continue
                     line = p_.encode("utf-8", "surrogateescape") + b"\n"
                     if len(data) + len(line) > SKIP_BUF_SIZE:
-                        break                              # 넘치는 요청은 버린다(경로를 중간에서 자르지 않는다)
+                        continue
                     data += line
-                _SKIP_BUF[:len(data)] = data
-                _SKIP_LEN.value = len(data)
-                _SKIP_GEN.value += 1
+                    skip_paths.append(p_)
+                    skip_set.add(p_)
+                    changed = True
+                if not changed:
+                    return
+                skip_data[0] = data
+                skip_sh["buf"][:len(data)] = data
+                skip_sh["len"].value = len(data)
+                skip_sh["gen"].value += 1
 
             def _pick():
                 """한가한 마운트(맡은 단위가 가장 적은 곳) — 느린 노드엔 일이 쌓여 덜 간다. 같으면 지금까지 덜 받은 곳.
@@ -1345,8 +1469,8 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         upath, top, rec, uid = units[next_j]
                         retry_of = None
                         mi = _pick() if pool else None
-                    if skip_paths and _under_skip(upath):
-                        # 건너뛰기로 한 폴더(또는 그 하위)의 단위 — 훑지 않는다(센 것 없음)
+                    if skip_set and upath in skip_set:
+                        # 건너뛰기로 한 폴더가 아직 기다리는 단위다 — 훑지 않는다(센 것 없음)
                         if _note_skip(upath, "manual" if rec else "manual:direct"):
                             n_excl[0] += 1
                             _acc(top)[6] += 1
@@ -1402,9 +1526,22 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     return
                 while True:
                     try:
-                        pid, unit, f, b, cur, ts = q.get_nowait()
+                        _item = q.get_nowait()
                     except Exception:  # noqa: BLE001 — 비었거나 닫힘
                         return
+                    if _item and _item[0] == "skip":
+                        # 워커가 폴더를 건너뛰었다는 즉시 알림 — 단위가 끝나기 전에 남긴다(그 사이 중지·재시작해도
+                        # 재개가 그 폴더를 다시 훑지 않게 서버가 바로 제외 규칙에 넣는다). 끝난 단위 것은 결과로 이미 받았다.
+                        _, unit, _sp, _why = _item
+                        if unit in live_sp:
+                            _nmu = sp_nm.get(unit)
+                            if _nmu:
+                                _nmr = _nmu.rstrip("/")
+                                if _sp == _nmr or _sp.startswith(_nmr + "/"):
+                                    _sp = root.rstrip("/") + _sp[len(_nmr):]
+                            _note_skip(_sp, _why)
+                        continue
+                    pid, unit, f, b, cur, ts = _item
                     if unit not in live_sp:
                         # 이미 끝난 단위의 늦은 보고(워커의 마지막 보고가 결과보다 늦게 도착) — 받으면 끝난 단위가
                         # '도는 중'으로 남아 현재 경로·진행 파일 수가 어긋난다(분산 마운트에선 마운트 경로 그대로 보였다)
@@ -1516,8 +1653,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         _nmr, _rr = nm.rstrip("/"), root.rstrip("/")
                         if _sp == _nmr or _sp.startswith(_nmr + "/"):
                             _sp = _rr + _sp[len(_nmr):]
-                    if _note_skip(_sp, _why) and ck is not None:
-                        ck.log_excluded([(_sp, _sp)])
+                    _note_skip(_sp, _why)
                 if uxp:                    # 제외한 폴더 경로 — 노드 마운트 경로면 논리 경로·원래 규칙으로 되돌려 남긴다
                     if nm:
                         _nmr, _rr = nm.rstrip("/"), root.rstrip("/")
@@ -1579,6 +1715,8 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                                              "errors": m_["errors"], "dead": m_["dead"]} for m_ in pool],
                                  "failovers": n_failover,
                                  "skipped": list(skipped_all),
+                                 # 워커마다 지금 연 폴더·머문 시간·마지막 소식 뒤 시간(멈춘 폴더 찾기 — 큐 보고와 별개)
+                                 "slots": _slots_snapshot(skip_sh),
                                  "elapsed": now - t0, "active_secs": prior_secs + (now - t0),
                                  "files": total_files + sum(w["files"] for w in live),
                                  "bytes": total_bytes + sum(w["bytes"] for w in live),
@@ -1592,7 +1730,8 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                 pass
             _PROG_Q = None
             _HUNGRY = None
-            _SKIP_GEN = _SKIP_LEN = _SKIP_BUF = None
+            if skip_tok is not None:
+                _SKIP_REG.pop(skip_tok, None)
             if q is not None:
                 try:
                     q.close()
