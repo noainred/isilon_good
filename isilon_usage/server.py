@@ -2986,8 +2986,10 @@ class ScanController:
                                 rules.append(r_)
                         _c = dbmod.connect(mdb)
                         try:
+                            # ASCII 로 저장 — 건너뛴 경로가 비 UTF-8 이름이면 대리 문자가 들어 있어, 그대로 넣으면
+                            # DB 저장이 실패해 기록이 통째로 사라졌다(2차 리뷰). 읽을 때 원래 문자열로 돌아온다.
                             mgrmod.update_scan(_c, scan_id, skipped=json.dumps(merged),
-                                               opt_exclude=json.dumps(rules, ensure_ascii=False))
+                                               opt_exclude=json.dumps(rules))
                             _c.commit()
                         finally:
                             _c.close()
@@ -3021,7 +3023,15 @@ class ScanController:
                     # 워커마다 지금 연 폴더(공유 메모리 칸 — 폴더를 열기 직전에 쓰므로 멈춘 폴더를 정확히 가리킨다).
                     # 화면의 '현재 경로'는 가장 오래 머문 폴더로 — 여러 워커 중 문제가 되는 폴더가 보이게(예전엔 첫 워커 것).
                     slots = [x for x in (p.get("slots") or []) if x.get("dir")]
-                    cur = max(slots, key=lambda x: x.get("in_secs") or 0) if slots else None
+                    with self._lock:               # 강제 건너뛰기가 '직속 파일만 세는 단위'인지 알 수 있게 최신 값을 둔다
+                        _rec = self._scans.get(scan_id)
+                        if _rec is not None:
+                            _rec["slots"] = slots
+                    # 응답 없는 워커(15초 넘게 소식 없음)가 있으면 그중 가장 오래된 것을, 없으면 가장 오래 머문 폴더를 보인다 —
+                    # 살아서 큰 폴더를 읽는 워커 때문에 다른 폴더에서 멈춘 워커가 가려지지 않게(2차 리뷰)
+                    _stuck = [x for x in slots if float(x.get("stale_secs") or 0) > 15]
+                    cur = (max(_stuck, key=lambda x: x.get("stale_secs") or 0) if _stuck
+                           else (max(slots, key=lambda x: x.get("in_secs") or 0) if slots else None))
                     cur_dir = dbmod.db_text(cur["dir"]) if cur else (wdirs[0] if wdirs else None)
                     cur_info = (json.dumps({"dir": cur_dir, "in_secs": round(float(cur.get("in_secs") or 0), 1),
                                             "stale_secs": round(float(cur.get("stale_secs") or 0), 1)}) if cur else None)
@@ -3067,6 +3077,8 @@ class ScanController:
                                              hardlink_dedup=hl_dedup, exclude=exclude,
                                              stop_event=stop, node_mounts=node_paths or None,
                                              skip_ctl=skip_ctl, skip_dir_secs=dir_secs,
+                                             skip_direct=[x.get("path") for x in prev_skipped
+                                                          if x.get("direct") and x.get("forced") and x.get("path")],
                                              # 단위별 결과 저장 — 중지·재시작 뒤 끝난 단위는 건너뛴다
                                              checkpoint={"db": db_path, "run_id": run_id})
                 if not res.get("ok"):
@@ -3721,11 +3733,14 @@ class ScanController:
             if rec.get("forcing"):
                 return {"ok": False, "reason": "이미 강제 건너뛰기를 처리하는 중입니다."}
             rec["forcing"] = True
-        threading.Thread(target=self._force_skip, args=(scan_id, path, reason, rec),
+        # 그 폴더를 '직속 파일만 세는 단위'(하위 폴더는 다른 단위)가 맡고 있으면 직속 파일만 뺀다 — 제외 규칙으로 빼면
+        # 하위 폴더까지 빠지는데, 이미 끝난 하위 값은 합계에 남아 '통째로 건너뜀'과 어긋난다(2차 리뷰)
+        direct = any(sl.get("dir") == path and sl.get("direct") for sl in (rec.get("slots") or []))
+        threading.Thread(target=self._force_skip, args=(scan_id, path, reason, rec, direct),
                          name="skip-%d" % scan_id, daemon=True).start()
         return {"ok": True, "scan_id": scan_id, "path": path, "forced": True}
 
-    def _force_skip(self, scan_id: int, path: str, reason: str, rec: dict) -> None:
+    def _force_skip(self, scan_id: int, path: str, reason: str, rec: dict, direct: bool = False) -> None:
         """응답 없는 폴더 강제 건너뛰기 = 중지 → 그 폴더를 제외 규칙에 → 재개. 반복(자동 재시작) 설정은 유지한다.
         그 사이 사용자가 직접 멈췄으면 재개하지 않는다."""
         self._log("scan #%d 강제 건너뛰기(%s): %s — 멈추고 그 폴더를 뺀 뒤 이어서 합니다" % (scan_id, reason, path))
@@ -3752,13 +3767,20 @@ class ScanController:
                 except (TypeError, ValueError):
                     rules = []
                 rule = exclmod.literal_path_rule(path)      # 이름에 * ? [ 가 있어도 정확히 그 경로만
-                if rule not in rules and len(rules) < exclmod.MAX_RULES + SKIP_RULES_MAX:
+                if not direct and rule not in rules:
+                    if len(rules) >= exclmod.MAX_RULES + SKIP_RULES_MAX:
+                        # 규칙을 더 넣을 수 없다 — 그대로 재개하면 같은 폴더에서 또 멈춘다. 멈춘 채 두고 알린다.
+                        mgrmod.update_scan(mc, scan_id, error="건너뛸 폴더를 제외 규칙에 더 넣을 수 없어 멈췄습니다(규칙 수 상한). "
+                                                              "스캔을 새로 시작하며 제외 규칙을 정리하세요.")
+                        mc.commit()
+                        self._log("scan #%d 강제 건너뛰기 실패: 제외 규칙 수 상한" % scan_id)
+                        return
                     rules.append(rule)
                 sk = mgrmod._json_list(dict(row).get("skipped"))
-                if path not in [x.get("path") for x in sk if not x.get("direct")]:
-                    sk.append({"path": path, "reason": reason, "direct": False, "forced": True, "at": time.time()})
-                mgrmod.update_scan(mc, scan_id, opt_exclude=json.dumps(rules, ensure_ascii=False),
-                                   skipped=json.dumps(sk))
+                if (path, bool(direct)) not in [(x.get("path"), bool(x.get("direct"))) for x in sk]:
+                    sk.append({"path": path, "reason": reason, "direct": bool(direct), "forced": True, "at": time.time()})
+                # ASCII 로 저장(비 UTF-8 이름의 대리 문자가 DB 저장을 막지 않게 — 실패하면 스캔이 멈춘 채 남았다)
+                mgrmod.update_scan(mc, scan_id, opt_exclude=json.dumps(rules), skipped=json.dumps(sk))
                 mc.commit()
             finally:
                 mc.close()
@@ -4008,6 +4030,7 @@ class ScanController:
         with self._lock:
             recs = list(self._scans.values())
         for rec in recs:
+            rec["user_stop"] = True         # 종료 중 — 진행 중이던 강제 건너뛰기가 스캔을 다시 띄우지 않는다
             rec["stop"].set()
 
 

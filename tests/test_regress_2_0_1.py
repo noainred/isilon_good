@@ -10,6 +10,9 @@
   F. 리뷰 반영: 이름에 * ? [ 가 든 폴더(규칙이 글자 그대로 맞아야 한다), 이미 목록을 다 읽은 폴더는 건너뛰지 않음
      (하위만 빠져 일부만 세어지지 않게), 건너뛴 사실을 단위가 끝나기 전에 기록, 워커별 '지금 연 폴더', 동시에 도는
      스캔끼리 섞이지 않음, 사용자가 멈춘 스캔을 강제 건너뛰기가 되살리지 않음.
+  G. 2차 리뷰 반영: 비 UTF-8 이름의 폴더도 기록된다, '노는 프로세스' 신호가 스캔별로 묶인다, 응답 없는 워커의 폴더를
+     먼저 보인다, 서버 종료 중에는 되살리지 않는다, 직속 파일만 세는 단위를 강제로 건너뛰면 직속 파일만 빠진다,
+     단위가 예외로 끝나도 워커 칸이 비워진다.
 직접 실행: python3 tests/test_regress_2_0_1.py
 """
 
@@ -553,7 +556,144 @@ def check_f_review() -> None:
     print("[F1~F6] OK  리뷰 반영 — 특수문자 폴더명·이미 읽은 폴더는 건너뛰지 않음·즉시 기록·워커 칸·동시 스캔 분리·사용자 중지 존중")
 
 
-SECTIONS = [check_f_review, check_a_engine_skip, check_b_split_cap, check_c_resume_drops_excluded_units, check_d_server, check_e_api_ui]
+def check_g_review2() -> None:
+    import multiprocessing
+    # G1 비 UTF-8 이름(EUC-KR 등) 폴더를 건너뛰어도 기록·규칙이 저장된다(대리 문자 때문에 DB 저장이 실패했다)
+    d = tempfile.mkdtemp(prefix="iu201g_")
+    try:
+        root = os.path.join(d, "root")
+        name = os.fsdecode(b"big_\xc7\xd1\xb1\xdb")
+        odd = os.path.join(root, name)
+        os.makedirs(os.fsencode(odd))
+        for f in range(900):
+            with open(os.fsencode(os.path.join(odd, "f%04d" % f)), "w") as fh:
+                fh.write("k" * 10)
+        for i in range(8):
+            p = os.path.join(root, "t%02d" % i)
+            os.makedirs(p)
+            with open(os.path.join(p, "f"), "w") as fh:
+                fh.write("a")
+        data = os.path.join(d, "edge")
+        ctl = SV.ScanController(data)
+
+        def wait(t=120):
+            t0 = time.time()
+            while ctl.running_ids() and time.time() - t0 < t:
+                time.sleep(0.05)
+
+        def row(sid):
+            mc = DB.connect(M.manager_db_path(data))
+            try:
+                return dict(M.get_scan(mc, sid))
+            finally:
+                mc.close()
+        with _SlowBig(0.003, names=(name,)):
+            for force in (False, True):
+                a = ctl.start_scan(root, engine="pscan", size_mode="apparent", exclude=[])
+                time.sleep(0.8)
+                assert ctl.skip_dir(a["scan_id"], odd, force=force)["ok"]
+                time.sleep(1.0)
+                wait()
+                time.sleep(0.4)
+                wait()
+                r = row(a["scan_id"])
+                assert r["status"] == "done" and r["total_files"] == 8, (force, r["status"], r["total_files"])
+                assert [x["path"] for x in json.loads(r["skipped"])] == [odd], (force, r["skipped"])
+                assert json.loads(r["opt_exclude"]) == [odd], (force, r["opt_exclude"])
+    finally:
+        os.scandir = _REAL_SCANDIR
+        shutil.rmtree(d, ignore_errors=True)
+    # G2 '노는 프로세스' 신호도 스캔별 등록부에 들어간다(다시 나누기를 쓰는 스캔)
+    d = tempfile.mkdtemp(prefix="iu201g2_")
+    try:
+        root, big = _tree(d, big_files=50)
+        seen = []
+        pscan.parallel_scan(root, processes=2, size_mode="apparent",
+                            on_progress=lambda p: seen.extend(v.get("hungry") is not None and "q" in v
+                                                              for v in pscan._SKIP_REG.values()))
+        assert seen and all(seen), seen
+        assert pscan._SKIP_REG == {}
+        # G5 직속 파일만 세는 단위를 강제로 건너뛴 경우 — 재개가 그 단위(직속 파일)만 빼고 하위 폴더 단위는 훑는다
+        full = pscan.parallel_scan(root, processes=8, size_mode="apparent", spill_secs=0)
+        dirs = [os.path.join(root, n) for n in sorted(os.listdir(root))]
+        plan = pscan._split_units(dirs, 8)              # 프로세스 8개 기준 — big 은 펼친 부모(직속 파일만) + 하위 단위
+        byp = {p_: rec for p_, _t, rec in plan}
+        assert byp[big] is False and byp[os.path.join(big, "sub0")] is True, byp
+
+        def fresh(name):
+            """모든 단위가 미완료인 저장분(중지 직후 상태)을 만든다."""
+            db_ = os.path.join(d, name)
+            DB.init_db(db_)
+            ck_ = pscan._Checkpoint({"db": db_, "run_id": 1})
+            ck_.init(os.stat(root).st_size, 0, 0, 0, set(), plan)
+            ck_.close()
+            return {"db": db_, "run_id": 1}
+        base = pscan.parallel_scan(root, processes=8, size_mode="apparent", checkpoint=fresh("b.db"), spill_secs=0)
+        assert base["resumed"] and _tot(base) == _tot(full), (_tot(base), _tot(full))          # 만든 저장분이 전체 스캔과 같다
+        r1 = pscan.parallel_scan(root, processes=8, size_mode="apparent", checkpoint=fresh("s.db"), spill_secs=0,
+                                 skip_direct=[big])
+        assert r1["resumed"] and r1["skipped"] == [{"path": big, "reason": "hang", "direct": True}], r1["skipped"]
+        # 직속 파일 50개와 big 자신만 빠진다(하드링크 f00000 의 용량은 다른 링크가 갖는다) — 하위 sub0~2 는 센다
+        assert r1["total_files"] == full["total_files"] - 50 and r1["total_dirs"] == full["total_dirs"] - 1, (
+            r1["total_files"], full["total_files"], r1["total_dirs"], full["total_dirs"])
+        slots = []
+        with _SlowBig(0.02):                            # 직속 파일만 세는 단위가 big 을 읽는 동안 칸에 direct 로 보인다
+            pscan.parallel_scan(root, processes=8, size_mode="apparent", checkpoint=fresh("t.db"), spill_secs=0,
+                                on_progress=lambda p: slots.extend(p.get("slots") or []))
+        assert any(x["dir"] == big and x["direct"] is True for x in slots), [x for x in slots if x["dir"] == big][:3]
+        assert not any(x["direct"] for x in slots if x["dir"] != big)
+    finally:
+        os.scandir = _REAL_SCANDIR
+        shutil.rmtree(d, ignore_errors=True)
+    # G6 단위가 예외로 끝나도 워커 칸이 비워진다(남으면 노는 워커가 멈춘 것으로 보인다)
+    ctx = multiprocessing.get_context("fork")
+    sh = pscan._skip_shared(ctx, 1)
+    pscan._SKIP_REG["tok-g6"] = sh
+    pscan._MY_SLOT["tok-g6"] = 0
+    real_unit = pscan._scan_unit
+    try:
+        sh["plen"][0] = 5
+
+        def _boom(*a, **k):
+            raise RuntimeError("boom")
+        pscan._scan_unit = _boom
+        try:
+            pscan.scan_subtree("/nonexistent", "apparent", 0, 1, True, 0.0, {"skip_token": "tok-g6"})
+        except RuntimeError:
+            pass
+        assert sh["plen"][0] == 0
+    finally:
+        pscan._scan_unit = real_unit
+        pscan._SKIP_REG.pop("tok-g6", None)
+        pscan._MY_SLOT.pop("tok-g6", None)
+    # G3·G4·G6b (서버 흐름 — 코드로 확인) + stop_all 이 '되살리지 않음' 표시를 남긴다
+    src, ps = _read("server.py"), _read("pscan.py")
+    assert "_stuck = [x for x in slots if float(x.get(\"stale_secs\") or 0) > 15]" in src
+    assert "opt_exclude=json.dumps(rules))" in src and "opt_exclude=json.dumps(rules), skipped=json.dumps(sk))" in src
+    assert 'direct = any(sl.get("dir") == path and sl.get("direct") for sl in (rec.get("slots") or []))' in src
+    assert ps.index("hungry = _HUNGRY = ctx.Event()") < ps.index('skip_sh["hungry"] = hungry')
+    assert "_drain()                   # 방금 도착한 '건너뜀' 알림을 받아 둔다" in ps
+    d = tempfile.mkdtemp(prefix="iu201g4_")
+    try:
+        root, big = _tree(d)
+        ctl = SV.ScanController(os.path.join(d, "edge"))
+        with _SlowBig(0.003):
+            a = ctl.start_scan(root, engine="pscan", size_mode="apparent", exclude=[])
+            time.sleep(0.5)
+            with ctl._lock:
+                rec = ctl._scans[a["scan_id"]]
+            ctl.stop_all()
+            assert rec.get("user_stop") is True and rec["stop"].is_set()
+            t0 = time.time()
+            while ctl.running_ids() and time.time() - t0 < 60:
+                time.sleep(0.05)
+    finally:
+        os.scandir = _REAL_SCANDIR
+        shutil.rmtree(d, ignore_errors=True)
+    print("[G1~G6] OK  2차 리뷰 반영 — 비 UTF-8 이름 기록·신호 스캔별 묶음·멈춘 워커 우선 표시·종료 중 되살리지 않음·직속 파일만·칸 정리")
+
+
+SECTIONS = [check_g_review2, check_f_review, check_a_engine_skip, check_b_split_cap, check_c_resume_drops_excluded_units, check_d_server, check_e_api_ui]
 
 
 def main() -> int:
