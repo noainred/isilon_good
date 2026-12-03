@@ -49,6 +49,7 @@ from . import powerstore_api as powerstoremod
 from . import storage_status as storagemod
 from . import auth as authmod
 from . import excludes as exclmod
+from . import mounts as mountsmod
 from . import audit as auditmod
 from . import upgrade as upgrademod
 from . import ask as askmod
@@ -174,6 +175,7 @@ OP_PROTECTED_POSTS = frozenset({
     "/api/settings", "/api/schedules/stagger", "/api/audit",
     "/api/scan/delete", "/api/prune", "/api/upgrade/install",
     "/api/troubleshoot/history/clear", "/api/gentest/start",
+    "/api/mounts/check",
 })
 
 
@@ -1897,6 +1899,10 @@ class ScanController:
             _xe = exclmod.validate(new.get("scan_exclude"))
             if _xe:
                 return {"ok": False, "_status": 400, "reason": _xe}
+        if "node_mounts" in new:           # 분산 마운트 목록 검사(전체 경로만)
+            _me = mountsmod.validate(new.get("node_mounts"))
+            if _me:
+                return {"ok": False, "_status": 400, "reason": _me}
         # 작업 보호 비밀번호: op_lock(체크) + op_password(새 비번)
         #  - op_lock 거짓 → 보호 해제(비밀번호 제거)
         #  - op_lock 참 + 새 비번 있음 → 설정/변경(+info.MD 기록)
@@ -2604,7 +2610,7 @@ class ScanController:
                            one_file_system=None, engine=None,
                            processes=None, threads=None, confirm_outside=False,
                            auto_restart=False, fold_depth=None, allow_empty=False, exclude=None,
-                           excluded_folder=False) -> dict:
+                           excluded_folder=False, mounts=None) -> dict:
         path = os.path.abspath(path)
         ok, err = self.scan_path_check(path, confirm_outside)
         if not ok:
@@ -2654,6 +2660,20 @@ class ScanController:
             engine = self.settings.get("default_engine") or "threads"
         if engine not in ("threads", "pscan"):
             engine = "threads"
+        # 분산 마운트(같은 저장소를 다른 노드로 마운트한 경로 — 설정 node_mounts): None=등록된 것 전부,
+        # 숫자=앞에서 그 수만큼, 목록=등록된 것 중 그 경로들, 0·빈 목록=쓰지 않음. 빠른 병렬 스캔(pscan)만 쓴다.
+        use_mounts = self.pick_mounts(mounts)
+        mounts_note = None
+        mounts_info = None
+        if use_mounts and engine != "pscan":
+            mounts_note = "분산 마운트는 빠른 병렬 스캔에서만 씁니다 — 이번 스캔은 마운트 하나로 진행합니다."
+            use_mounts = []
+        elif use_mounts:
+            # 같은 폴더로 확인된 마운트만 쓴다(확인은 제한 시간 안에 — 응답 없는 마운트가 시작을 붙잡지 않게).
+            # 하나도 확인되지 않으면 마운트 하나로 진행한다(스캔은 막지 않는다).
+            mounts_info = mountsmod.equivalents(path, use_mounts)
+            if not mounts_info["use"]:
+                mounts_note = "확인된 분산 마운트가 없어 마운트 하나로 진행합니다."
 
         mgrmod.init_manager(self.data_dir)
         db_path = mgrmod.make_run_db_path(self.data_dir, path)
@@ -2668,6 +2688,7 @@ class ScanController:
                     "path": path, "backend": backend, "size_mode": size_mode,
                     "one_file_system": one_file_system, "engine": engine,
                     "processes": processes, "threads": threads, "exclude": list(exclude),
+                    "mounts": list(use_mounts),
                 }
             self._save_auto_restart()       # 재시작·업그레이드 후에도 반복이 살아남도록 디스크에 기록
         self._log("scan #%d start: %s (engine=%s, backend=%s, size=%s, x=%s, ro=%s, loop=%s)" % (
@@ -2695,7 +2716,7 @@ class ScanController:
         if engine == "pscan":
             self._launch_pscan(scan_id, db_path, path, size_mode,
                                processes=processes, threads=threads,
-                               one_file_system=one_file_system, exclude=exclude)
+                               one_file_system=one_file_system, exclude=exclude, mounts=use_mounts)
         else:
             self._launch(scan_id, db_path, path, backend, size_mode,
                          one_file_system, resume=False, fold_depth=fold_depth, exclude=exclude)
@@ -2703,7 +2724,29 @@ class ScanController:
                 "exclude_dropped": exclude_self,     # 이 폴더 자신에 맞아 이번 스캔에서 뺀 규칙(따로 스캔일 때만)
                 "root_path": path, "backend": backend, "size_mode": size_mode,
                 "engine": engine, "processes": processes, "threads": threads,
-                "mount_readonly": readonly}
+                "mount_readonly": readonly,
+                # 분산 마운트: 쓰는 마운트·쓰지 않는 마운트(사유)·서로 다른 연결 수 — 화면이 시작 직후 알린다
+                "mounts": ({"use": [e["mount"] for e in mounts_info["use"]], "dropped": mounts_info["dropped"],
+                            "distinct": mounts_info["distinct"]} if mounts_info else None),
+                "mounts_note": mounts_note}
+
+    def pick_mounts(self, mounts) -> list:
+        """이번 스캔에 쓸 분산 마운트(등록된 경로) 목록. None·빈 문자열=등록된 것 전부, 참/거짓=전부/없음,
+        숫자=앞에서 그 수만큼, 목록=등록된 것 중 그 경로들(등록되지 않은 경로는 버린다)."""
+        reg = mountsmod.normalize(self.settings.get("node_mounts"))
+        if mounts is None or mounts == "":
+            return reg
+        if isinstance(mounts, bool):
+            return reg if mounts else []
+        if isinstance(mounts, str) and re.match(r"^\s*\d+\s*$", mounts):
+            mounts = int(mounts)
+        if isinstance(mounts, (int, float)):
+            try:
+                return reg[:max(0, int(mounts))]
+            except (TypeError, ValueError, OverflowError):
+                return []
+        want = mountsmod.normalize(mounts)
+        return [m for m in reg if m in want]
 
     def _launch(self, scan_id, db_path, path, backend, size_mode,
                 one_file_system, *, resume: bool, fold_depth=None, max_depth=None, exclude=None) -> None:
@@ -2792,7 +2835,8 @@ class ScanController:
         return None
 
     def _launch_pscan(self, scan_id, db_path, path, size_mode,
-                      processes=None, threads=None, one_file_system=False, resume=False, exclude=None) -> None:
+                      processes=None, threads=None, one_file_system=False, resume=False, exclude=None,
+                      mounts=None) -> None:
         """멀티프로세스(pscan) 엔진으로 '빠른 용량' 스캔을 실행한다.
 
         GIL 우회로 스레드 대비 처리량이 크게 오른다(측정 4워커 5.48배). 깊은 트리는
@@ -2805,10 +2849,12 @@ class ScanController:
             try:   # 시작 옵션 기록(재개 때도 같은 -x·제외 규칙으로)
                 mc = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
                 mgrmod.update_scan(mc, scan_id, opt_one_fs=1 if one_file_system else 0,
-                                   opt_exclude=json.dumps(list(exclude or []), ensure_ascii=False))
+                                   opt_exclude=json.dumps(list(exclude or []), ensure_ascii=False),
+                                   opt_mounts=json.dumps(list(mounts or [])))   # 재개도 같은 마운트 목록으로
                 mc.commit(); mc.close()
             except Exception:  # noqa: BLE001
                 pass
+        mounts = list(mounts or [])
         hl_dedup = bool(self.settings.get("hardlink_dedup", True))
         procs = max(1, int(processes or self.settings.get("scan_workers", 4) or 4))
         # 프로세스당 stat 스레드(고지연 NAS 왕복 은닉). 오토튜닝 값이 있으면 그것, 없으면 설정.
@@ -2855,6 +2901,23 @@ class ScanController:
                                        interval=self.sample_interval,
                                        stop_event=mon_stop).start()
 
+                # 분산 마운트: 이 루트와 같은 폴더로 확인된 마운트 안의 경로(…/n3/proj)만 엔진에 넘긴다
+                try:
+                    eq = mountsmod.equivalents(path, mounts) if mounts else None
+                except Exception:  # noqa: BLE001 — 확인 실패가 스캔을 막지 않는다(마운트 하나로 진행)
+                    eq = None
+                node_paths = [e["path"] for e in eq["use"]] if eq else []
+                m_label = {e["path"]: e["mount"] for e in eq["use"]} if eq else {}
+
+                def _mstats(ms, failovers=0, primary=None, dropped=()):
+                    """마운트별 처리량을 기록용 JSON 으로(등록한 마운트 이름으로 표시)."""
+                    return json.dumps({
+                        "mounts": [dict(m_, mount=m_label.get(m_.get("path"), m_.get("path"))) for m_ in ms],
+                        "dropped": list(eq["dropped"]) + [{"mount": m_label.get(x.get("path"), x.get("path")),
+                                                          "reason": x.get("reason")} for x in dropped],
+                        "failovers": int(failovers or 0), "primary": primary,
+                        "distinct": eq["distinct"], "registered": len(mounts)})
+
                 def _prog(p):
                     # parallel_scan 이 ≥1초 간격으로 호출(워커 보고를 모아서) — 작업 단위 완료 때만이
                     # 아니라 큰 디렉터리 안에서도 파일 수/바이트/현재 경로가 올라온다.
@@ -2862,6 +2925,8 @@ class ScanController:
                     wdirs = [dbmod.db_text(w.get("dir") or "") for w in wl]   # 비 UTF-8 경로도 저장
                     try:
                         c = dbmod.connect(mdb)
+                        if eq is not None:
+                            mgrmod.update_scan(c, scan_id, mount_stats=_mstats(p.get("mounts") or [], p.get("failovers")))
                         mgrmod.update_scan(c, scan_id, processed_dirs=int(p.get("done", 0)),
                                            total_dirs=int(p.get("units", 0)),
                                            discovered_dirs=int(p.get("units", 0)),
@@ -2892,7 +2957,7 @@ class ScanController:
                                              size_mode=size_mode, on_progress=_prog,
                                              one_file_system=bool(one_file_system),
                                              hardlink_dedup=hl_dedup, exclude=exclude,
-                                             stop_event=stop,
+                                             stop_event=stop, node_mounts=node_paths or None,
                                              # 단위별 결과 저장 — 중지·재시작 뒤 끝난 단위는 건너뛴다
                                              checkpoint={"db": db_path, "run_id": run_id})
                 if not res.get("ok"):
@@ -2921,6 +2986,10 @@ class ScanController:
                 c = dbmod.connect(mdb)
                 if fs_source:
                     mgrmod.update_scan(c, scan_id, fs_source=fs_source)
+                if eq is not None:
+                    mgrmod.update_scan(c, scan_id, mount_stats=_mstats(
+                        res.get("mounts") or [], res.get("mount_failovers"), res.get("primary"),
+                        res.get("mounts_dropped") or []))
                 if fin_status == "paused":   # 중지 결과는 하한값 — 화면의 '부분 값' 배지(threads 의 멈춘 자료 집계와 같은 칸)
                     mgrmod.update_scan(c, scan_id, partial_agg_at=time.time())
                 mgrmod.update_scan(c, scan_id, status=fin_status, phase=fin_status, error=fin_err,
@@ -3021,7 +3090,8 @@ class ScanController:
                                 one_file_system=ar_cfg["one_file_system"],
                                 engine=ar_cfg["engine"], processes=ar_cfg["processes"],
                                 threads=ar_cfg["threads"], confirm_outside=True,
-                                auto_restart=True, exclude=ar_cfg.get("exclude"))
+                                auto_restart=True, exclude=ar_cfg.get("exclude"),
+                                mounts=ar_cfg.get("mounts"))
             from . import notify as notifymod
             webhook = self.settings.get("notify_webhook", "")
             if webhook:
@@ -3199,9 +3269,13 @@ class ScanController:
                     os.remove(row["db_path"])   # 깨끗한 per-run DB 로 다시 기록(혼선 방지)
                 except OSError:
                     pass
+            try:   # 시작 때 고른 분산 마운트 목록으로 이어서(그 사이 멈춘 마운트는 확인에서 빠진다)
+                r_mounts = mountsmod.normalize(json.loads(dict(row).get("opt_mounts") or "[]"))
+            except (TypeError, ValueError):
+                r_mounts = []
             self._launch_pscan(scan_id, row["db_path"], dbmod.fs_text(row["root_path"]), row["size_mode"],
                                one_file_system=bool(dict(row).get("opt_one_fs") or 0),
-                               resume=_ck, exclude=r_excl)
+                               resume=_ck, exclude=r_excl, mounts=r_mounts)
         else:
             # 시작 때 옵션으로 이어 간다(예전엔 one_file_system 이 항상 False → 재개분이 하위 마운트로 넘어가
             # 과대 계상, fold/max_depth 는 현재 설정값). 옛 스캔(opt_* 없음)은 기존처럼 설정값.
@@ -5097,8 +5171,31 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     exclude=body.get("exclude"),         # 제외 디렉터리(None 이면 설정 scan_exclude)
                     # '제외해 둔 폴더만 따로 스캔' — 그 폴더 자신에 맞는 규칙은 이 스캔에서 뺀다(1.99.51)
                     excluded_folder=_truthy(body.get("excluded_folder")),
+                    mounts=body.get("mounts"),           # 분산 마운트(None=설정대로, 숫자=앞에서 그 수만큼, 0=안 씀)
                 )
                 self._send_json(result, status=200 if result.get("ok") else 400)
+                return
+
+            if path == "/api/mounts/check":   # 분산 마운트 확인 — 이 스캔 경로와 같은 폴더인지(설정 화면, 로그인 필요)
+                _mp = body.get("path")
+                _mp = _mp.strip() if isinstance(_mp, str) else ""
+                _ml = body.get("mounts")
+                if _ml is None:
+                    _ml = self.controller.settings.get("node_mounts") or []
+                _me = mountsmod.validate(_ml)
+                if _me:
+                    self._send_json({"ok": False, "reason": _me}, status=400)
+                    return
+                if not _mp:
+                    self._send_json({"ok": False, "reason": "확인할 스캔 경로를 입력하세요."}, status=400)
+                    return
+                _ok, _why = self.controller.path_allowed(os.path.abspath(_mp))
+                if not _ok:
+                    self._send_json({"ok": False, "reason": _why}, status=400)
+                    return
+                res = mountsmod.equivalents(os.path.abspath(_mp), _ml)
+                res["ok"] = True
+                self._send_json(res)
                 return
 
             if path == "/api/benchmark-workers":

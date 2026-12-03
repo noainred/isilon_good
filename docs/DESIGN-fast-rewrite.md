@@ -47,26 +47,32 @@ python3 -m isilon_usage pscan /mnt/hadoop --processes 8           # 병렬 스�
 python3 -m isilon_usage pscan /mnt/hadoop --compare              # 1·2·4·8 확장성 비교
 ```
 
-## 3. 멀티노드 — 아이실론 여러 노드로 부하 분산
+## 3. 분산 마운트 — 아이실론 여러 노드로 부하 분산 (2.0.0)
 
-아이실론은 스케일아웃(단일 네임스페이스, 여러 노드). 외부에서 한 노드로만 RPC를
-보내면 그 노드가 병목이다. pscan 은 `--node-mount` 로 **같은 트리의 다른 노드
-마운트**를 받아 작업 단위를 **라운드로빈 분산**한다 → 메타데이터 부하가 전 노드로.
+아이실론은 스케일아웃(단일 네임스페이스, 여러 노드)이다. 마운트 하나로만 스캔하면 모든 요청이 그 노드 하나·연결 하나로
+몰린다. 같은 내보내기를 노드마다 따로 마운트해 두고 등록하면 pscan 이 작업 단위를 그 마운트들에 나눠 훑는다.
 
 ```bash
-# 같은 /ifs 를 노드별로 마운트(SmartConnect 존 또는 노드 IP)
-mount -o nconnect=8 node1:/ifs/data /mnt/n1
-mount -o nconnect=8 node2:/ifs/data /mnt/n2
-mount -o nconnect=8 node3:/ifs/data /mnt/n3
-python3 -m isilon_usage pscan /mnt/n1 --processes 12 \
-        --node-mount /mnt/n1 --node-mount /mnt/n2 --node-mount /mnt/n3
+# 같은 내보내기를 노드별로 마운트(노드 IP 마다 하나)
+mount node1:/ifs/data /mnt/n1
+mount node2:/ifs/data /mnt/n2
+mount node3:/ifs/data /mnt/n3
 ```
 
-- 여기에 **`nconnect`(마운트당 TCP 다중화)** + **`sunrpc.tcp_slot_table_entries`**
-  를 올리면(→ `🔧 튜닝 점검` 메뉴) 노드당 동시 RPC도 늘어 효과가 배가된다.
-- **여러 클라이언트 호스트**로도 확장 가능: 네임스페이스를 호스트별로 쪼개 각 호스트가
-  다른 노드를 물면 호스트×프로세스×노드의 곱으로 병렬. (기성 도구 `mpiFileUtils dwalk`
-  가 이 방식 — 외부 워킹의 상한.)
+- **등록**: 대시보드 설정 → 스캔 → '분산 마운트'에 한 줄에 하나(`/mnt/n1` …). '같은 저장소인지 확인'으로 검사한다.
+  CLI 는 `python3 -m isilon_usage pscan <경로> --node-mount /mnt/n1 --node-mount /mnt/n2 …`.
+- **확인된 마운트만 쓴다**(`mounts.py` — 단일 소스): 스캔 경로와 폴더 번호(inode)가 같고 항목 표본(이름·번호·종류)이
+  맞아야 한다. 마운트 지점을 등록해도 그 안에서 스캔 경로에 대응하는 폴더를 찾는다(`/mnt/hadoop/proj` ↔ `/mnt/n3/proj`).
+  다른 저장소를 잘못 등록하면 다른 트리를 세게 되므로, 확인되지 않으면 쓰지 않는다.
+- **한가한 마운트에 먼저** 배정한다(고정 순번이 아니다). 마운트가 단위의 폴더를 읽지 못하면 그 값은 버리고 기본 경로로 다시
+  훑으며, 3번 확인되면 그 마운트를 남은 스캔에서 뺀다. 합계는 마운트 수와 무관하게 같다(회귀 테스트로 고정).
+- **하드링크**: 마운트마다 장치 번호(st_dev)가 달라 (dev, ino) 키가 어긋난다 → 기본 경로의 장치 번호로 맞춘다.
+- **효과는 측정으로 확인한다.** 스캔마다 마운트별 단위·파일·작업 시간·파일/초를 기록한다(디렉터리 분석 → '분산 마운트별
+  처리'). 현장 1차 측정(마운트 1개 대 8개를 동시에 5분)은 비슷했고 조건이 흐렸다 — 실제 향상은 아직 확인되지 않았다.
+  노드 하나의 연결이 한계일 때 빨라질 수 있고, 엣지 CPU·클러스터 디스크가 한계이거나 한 폴더에 파일이 납작하게 몰려 있으면
+  빨라지지 않는다. `nconnect`·`sunrpc.tcp_slot_table_entries`(→ 튜닝 점검)는 마운트 하나의 동시 요청 수를 늘리는 별개의 레버다.
+- **여러 클라이언트 호스트**로도 확장 가능: 네임스페이스를 호스트별로 쪼개 각 호스트가 다른 노드를 물면 호스트×프로세스×노드의
+  곱으로 병렬(기성 도구 `mpiFileUtils dwalk` 방식 — 외부 워킹의 상한). 이 도구는 아직 한 호스트만 쓴다.
 
 ## 4. 더 빠른 정답 — 아이실론 네이티브(FSA·SmartQuotas)
 
