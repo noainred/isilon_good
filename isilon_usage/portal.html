@@ -228,6 +228,13 @@ canvas{ width:100%; height:90px; display:block; }
 .attnlist li:first-child{ padding-top:0; }
 .attnlist li:last-child{ border-bottom:0; padding-bottom:0; }
 .attnlist .linkbtn, .attnlist .link{ min-height:44px; display:inline-flex; align-items:center; }
+.mnttable{ width:100%; }
+.mnttable th:first-child, .mnttable td:first-child{ min-width:200px; }   /* 좁은 카드에서 경로가 한 글자씩 꺾이지 않게(넘치면 가로 스크롤) */
+.mnttable .num{ white-space:nowrap; }
+.mnttable td .bar.thin{ margin-top:4px; }
+.mntbox{ border:1px solid var(--line); border-radius:10px; padding:10px 14px; background:var(--panel); }
+.mntbox > summary{ cursor:pointer; font-weight:600; min-height:28px; }
+.mntbox[open] > summary{ margin-bottom:10px; }
 .steps{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
 .steps .on{ padding:2px 10px; border-radius:12px; background:var(--accent-weak); color:var(--accent-ink); font-weight:600; }
 .steps .done{ color:var(--ok); font-weight:500; }

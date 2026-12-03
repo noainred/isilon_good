@@ -108,6 +108,7 @@ DEFAULTS: dict = {
     "sample_interval": 2.0,             # 자원 샘플링 주기(초)
     "mount_bases": [],                  # 웹에서 스캔 허용할 경로 목록(빈 목록=전체 허용)
     "scan_exclude": [],                 # 스캔에서 뺄 디렉터리(절대 경로·이름·패턴, excludes.py) — 모든 스캔의 기본값
+    "node_mounts": [],                  # 분산 마운트 — 같은 저장소를 다른 노드로 마운트한 경로들(mounts.py, pscan 이 나눠 훑는다)
     "top_n": 20,                        # 상위 디렉터리 표시 개수
     "refresh_ms": 1500,                 # 대시보드 자동 새로고침 주기(ms)
     "scan_workers": 4,                  # 동시 스캔 스레드 수(디렉터리 단위 병렬, NFS 가속, 더 올릴수록 빠름)
@@ -271,6 +272,8 @@ def sanitize(raw: dict) -> dict:
 
     from . import excludes as _excl   # 제외 디렉터리 — 잘못된 값(숫자 등)은 빈 목록, 상한까지만
     s["scan_exclude"] = _excl.normalize(s.get("scan_exclude"))[:_excl.MAX_RULES]
+    from . import mounts as _mnt      # 분산 마운트 — 전체 경로만, 상한까지
+    s["node_mounts"] = [m for m in _mnt.normalize(s.get("node_mounts")) if m.startswith("/") and m != "/"][:_mnt.MAX_MOUNTS]
 
     s["schedules"] = _sanitize_schedules(s.get("schedules"))
     s["storage_arrays"] = _sanitize_storage_arrays(s.get("storage_arrays"))

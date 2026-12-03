@@ -2705,7 +2705,7 @@ def check_bl_round23_engine() -> None:
     finally:
         shutil.rmtree(d, ignore_errors=True)
     ps = _read("pscan.py")                                                                           # NN1
-    assert "doneq" in ps and "wait(pending" not in ps and "window = max(64, procs * 8)" in ps
+    assert "doneq" in ps and "wait(pending" not in ps and "else max(64, procs * 8)" in ps   # 2.0.0: 분산 마운트를 쓸 때만 더 작은 창
     assert "실패해도 아래 관리 DB 기록은 시도한다" in _read("scanner.py")                                # NN7
     print("[NN1~NN7] OK  pscan 선형·du 최대 깊이/중복 제거·fold 와 최대 깊이·옛 정지 사유·링크 루트·디스크 가득")
 
