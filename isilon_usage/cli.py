@@ -910,11 +910,28 @@ def cmd_pscan(args: argparse.Namespace) -> int:
         print("  (NAS 에서는 프로세스 수만큼 메타데이터 처리량이 늘어야 정상)")
         return 0
 
-    print("pscan(PoC) — 멀티프로세스 병렬 스캔")
+    # 분산 마운트: 마운트 지점(/mnt/n1)이든 같은 폴더(/mnt/n1/하위)든 받아, 이 루트와 같은 폴더로 확인된 것만 쓴다
+    m_label = {}
+    if node_mounts:
+        from . import mounts as mountsmod
+        node_mounts = [os.path.abspath(m) for m in node_mounts]     # 상대 경로도 받는다(예전 동작 유지)
+        _mv = mountsmod.validate(node_mounts)
+        if _mv:
+            print("오류: " + _mv, file=sys.stderr)
+            return 2
+        _eq = mountsmod.equivalents(root, node_mounts)
+        for _d in _eq["dropped"]:
+            print("  ⚠ 분산 마운트 %s 는 쓰지 않습니다 — %s" % (_d["mount"], _d["reason"]), file=sys.stderr)
+        m_label = {e["path"]: e["mount"] for e in _eq["use"]}
+        node_mounts = [e["path"] for e in _eq["use"]] or None
+        if node_mounts and _eq["distinct"] < len(node_mounts):
+            print("  ⚠ 분산 마운트 %d개 중 서로 다른 연결은 %d개입니다(같은 서버·같은 내보내기는 연결을 함께 씁니다)."
+                  % (len(node_mounts), _eq["distinct"]), file=sys.stderr)
+    print("pscan — 멀티프로세스 병렬 스캔")
     print("  대상: %s  ·  프로세스: %d × 스레드: %d (동시 %d)  ·  size-mode: %s%s" % (
         root, args.processes, args.threads, args.processes * args.threads,
         args.size_mode,
-        ("  ·  노드마운트 %d개" % len(node_mounts)) if node_mounts else ""))
+        ("  ·  분산 마운트 %d개" % len(node_mounts)) if node_mounts else ""))
 
     def _prog(p):
         sys.stdout.write("\r  진행: %d/%d 단위  (%.1fs)" % (p["done"], p["units"], p["elapsed"]))
@@ -948,6 +965,17 @@ def cmd_pscan(args: argparse.Namespace) -> int:
         print("  상위 디렉터리(용량순):")
         for t in res["per_top"][:10]:
             print("    %10s  %s  (파일 %d)" % (_human(t["bytes"]), t["path"], t["files"]))
+    if res.get("mounts"):
+        # 마운트별 처리 — 파일/초는 그 마운트로 훑은 단위들의 '작업 시간' 기준(여러 프로세스가 동시에 훑으면 합이 경과보다 크다)
+        print("  분산 마운트별 처리(작업 시간 기준):")
+        for m in res["mounts"]:
+            print("    %-28s 단위 %5d · 파일 %10d · %8.0f 파일/초%s" % (
+                m_label.get(m["path"], m["path"]), m["units"], m["files"], m.get("files_per_sec") or 0,
+                ("  ⚠ " + m["dead"]) if m.get("dead") else ""))
+        if (res.get("primary") or {}).get("units"):
+            print("    %-28s 단위 %5d · 파일 %10d" % ("(기본 경로)", res["primary"]["units"], res["primary"]["files"]))
+        if res.get("mount_failovers"):
+            print("    ⚠ 마운트가 읽지 못해 기본 경로로 다시 훑은 단위: %d개" % res["mount_failovers"])
     print("-" * 56)
     # 일부 단위(하위 트리)가 실패하면(OOM·프로세스 풀 깨짐 등) 합계가 모자란다 — 성공처럼 보이지 않게 알리고 종료코드 1
     failed = res.get("failed_units") or []
@@ -1296,7 +1324,8 @@ def build_parser() -> argparse.ArgumentParser:
                           "bench_walk 로 고른 값 사용(예: 8)")
     pps.add_argument("--size-mode", choices=["disk", "apparent"], default="disk")
     pps.add_argument("--node-mount", action="append", default=None,
-                     help="멀티노드: 같은 트리의 다른 노드 마운트(여러 번 지정 → 라운드로빈 분산)")
+                     help="분산 마운트: 같은 저장소를 다른 노드로 마운트한 경로(여러 번 지정). 마운트 지점(/mnt/n1)을 "
+                          "주면 스캔 경로와 같은 폴더를 그 안에서 찾고, 확인된 것만 써서 한가한 마운트에 나눠 훑는다")
     pps.add_argument("--one-file-system", "-x", action="store_true",
                      help="다른 파일시스템(하위 마운트)으로 넘어가지 않음(native 의 -x 와 같음)")
     pps.add_argument("--no-hardlink-dedup", action="store_true",

@@ -11,9 +11,12 @@
 /* ============================================================================
    The Davinci NAS Management — 따뜻한 라이트 테마 (2026-12 재디자인 · 엣지/포탈 공통 토큰)
    - 아이보리 바탕·먹색 글자·테라코타 강조 한 가지·명조 제목(시안: 디자인 캔버스 'NAS 관리 화면 재디자인 시안').
-   - 폐쇄망 운영이라 웹폰트를 내려받지 않는다 — 제목 명조·본문 고딕 모두 PC 에 설치된 글꼴 스택.
+   - 본문 글꼴은 Pretendard(The.DVC 와 같은 파일, SIL OFL 1.1) — 패키지에 실어 엣지·포탈이 직접 내려준다
+     (폐쇄망에서도 외부 사이트에 접속하지 않는다). 글꼴을 못 받으면 PC 에 설치된 고딕으로 보인다. 제목 명조는 PC 글꼴.
    - 마크업 id·클래스 이름은 그대로(기존 JS 호환), 모양만 새로 정의한다.
    ============================================================================ */
+@font-face{ font-family:"Pretendard Variable"; src:url("/fonts/PretendardVariable.woff2?v=1.3.9") format("woff2-variations");
+  font-weight:45 920; font-style:normal; font-display:swap; }
 :root{
   --bg:#FAF9F5; --panel:#FFFFFF; --panel2:#F5F4ED; --line:#E8E6DC; --line-strong:#D1CFC5;
   --field:#87867F;
@@ -26,7 +29,7 @@
   --danger:#A1302A; --danger-weak:#F6E1DE;
   --focus:#2A78D6;
   --side:#F0EEE6; --side-text:#4D4C48; --side-hover:#E8E6DC; --side-active:#FFFFFF; --side-active-text:#141413;
-  --sans:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --sans:"Pretendard Variable","Pretendard","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --serif:"Noto Serif KR","Noto Serif CJK KR","Nanum Myeongjo","AppleMyungjo","Batang","BatangChe",Georgia,"Times New Roman",serif;
   --mono-ui:ui-monospace,"D2Coding","SFMono-Regular",Menlo,Consolas,monospace;
   --radius:12px; --side-w:236px;
@@ -228,6 +231,13 @@ canvas{ width:100%; height:90px; display:block; }
 .attnlist li:first-child{ padding-top:0; }
 .attnlist li:last-child{ border-bottom:0; padding-bottom:0; }
 .attnlist .linkbtn, .attnlist .link{ min-height:44px; display:inline-flex; align-items:center; }
+.mnttable{ width:100%; }
+.mnttable th:first-child, .mnttable td:first-child{ min-width:200px; }   /* 좁은 카드에서 경로가 한 글자씩 꺾이지 않게(넘치면 가로 스크롤) */
+.mnttable .num{ white-space:nowrap; }
+.mnttable td .bar.thin{ margin-top:4px; }
+.mntbox{ border:1px solid var(--line); border-radius:10px; padding:10px 14px; background:var(--panel); }
+.mntbox > summary{ cursor:pointer; font-weight:600; min-height:28px; }
+.mntbox[open] > summary{ margin-bottom:10px; }
 .steps{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
 .steps .on{ padding:2px 10px; border-radius:12px; background:var(--accent-weak); color:var(--accent-ink); font-weight:600; }
 .steps .done{ color:var(--ok); font-weight:500; }
@@ -645,6 +655,10 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
           <span class="setlbl">깊이 접기 N (0=끔) — N까지 저장, 아래는 용량만 합산</span>
           <input id="setFoldDepth" type="number" min="0" max="100000" class="setinput" />
         </label>
+        <label title="빠른 병렬 스캔에서, 한 폴더의 목록을 읽는 데 이 시간(분)을 넘기면 그 폴더를 자동으로 건너뜁니다. 워커가 이 시간 동안 응답하지 않으면(멈춤) 스캔을 잠깐 멈추고 그 폴더를 뺀 뒤 이어서 합니다. 건너뛴 폴더는 용량·파일 수에 들어가지 않고 '제외한 폴더' 목록에 남습니다. 0이면 자동으로 건너뛰지 않습니다.">
+          <span class="setlbl">한 폴더에서 이 시간(분)을 넘기면 자동으로 건너뛰기 (0=끔)</span>
+          <input id="setSkipMin" type="number" min="0" max="100000" class="setinput" />
+        </label>
         <label><span class="setlbl">DB 최대 GB 초과 시 자동 일시정지(0=off)</span>
           <input id="setDbMaxGb" type="number" min="0" max="1000000" class="setinput" />
         </label>
@@ -854,6 +868,21 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <span class="sub">'/' 로 시작하면 그 경로(와 하위 전체), 이름만 쓰면 어디에 있든 그 이름의 폴더, '*단어*' 는 이름에 그 단어가 든 폴더, '*'·'?' 패턴 가능.
           제외한 폴더는 내려가지도 세지도 않아 용량·파일 수에 들어가지 않습니다. 예약·포탈·반복 스캔에도 적용되고, 새 스캔 화면에서 이번 스캔만 바꿀 수 있습니다.</span>
       </label></div>
+      <!-- 분산 마운트(2.0.0) — 같은 저장소를 다른 노드로 마운트한 경로들. 빠른 병렬 스캔이 작업을 나눠 훑는다 -->
+      <div data-scat="scan" style="margin-top:12px;">
+        <label for="setNodeMounts" style="display:block;">분산 마운트 — 같은 저장소를 다른 노드로 마운트한 경로, 한 줄에 하나</label>
+        <textarea id="setNodeMounts" rows="4" class="setinput mono" style="width:100%; resize:vertical;"
+                  placeholder="/mnt/n1&#10;/mnt/n2&#10;/mnt/n3"></textarea>
+        <span class="sub">빠른 병렬 스캔이 작업을 이 마운트들에 나눠 훑습니다(한가한 마운트에 먼저). 스캔 경로와 <b>같은 폴더로 확인된 마운트만</b> 쓰고,
+          용량·파일 수 합계는 마운트 수와 무관하게 같습니다. 비우면 마운트 하나로 스캔합니다. 자세히 스캔(threads)에는 쓰이지 않습니다.
+          실제로 빨라지는지는 저장소·서버에 따라 다릅니다 — 스캔 뒤 '분산 마운트별 처리' 표로 확인하세요.</span>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px;">
+          <label for="setNodeMountsPath" class="sub">확인할 스캔 경로</label>
+          <input id="setNodeMountsPath" class="setinput mono" style="flex:1 1 260px; min-width:0;" placeholder="/mnt/hadoop" />
+          <button type="button" id="setNodeMountsCheck">같은 저장소인지 확인</button>
+        </div>
+        <div id="setNodeMountsOut" class="sub" role="status" style="margin-top:8px;"></div>
+      </div>
 
       <div data-scat="alert" style="margin-top:14px; border-top:1px solid var(--line); padding-top:10px;">
         <div class="sub" style="margin-bottom:6px;">예약 스캔(반복) — 기존에 스캔한 루트를 골라 “시작 + 반복주기”로 자동 스캔</div>
@@ -1000,6 +1029,13 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <div class="sub" id="slowNote" style="margin-top:6px;"></div>
   </section>
 
+  <!-- 분산 마운트별 처리(2.0.0) — 이 스캔이 마운트마다 얼마나 훑었는지 -->
+  <section class="card" id="mountCard" aria-labelledby="mountTitle" style="margin-top:14px; display:none;">
+    <h2 id="mountTitle">분산 마운트별 처리</h2>
+    <div class="sub" style="margin:-4px 0 10px;">이 스캔이 마운트마다 훑은 양입니다. 파일/초가 다른 곳보다 뚜렷이 낮은 마운트는 그 노드가 느리거나 맡은 폴더가 무거운 것입니다.</div>
+    <div id="mountCardBody"></div>
+  </section>
+
   <!-- 디렉터리 탐색(드릴다운) + 검색 -->
   <div class="card" id="secTree" style="margin-top:14px;">
     <h2>디렉터리 탐색 (드릴다운) · 검색</h2>
@@ -1132,6 +1168,11 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
                 <button type="button" class="exclopen" data-target="optExclude" data-scope="이번 스캔에만 적용합니다. 기본값은 설정 → 스캔에서 바꿉니다.">규칙 편집 창</button></span>
               <textarea id="optExclude" rows="2" class="setinput mono" style="width:100%; resize:vertical;"
                         placeholder="/mnt/hadoop/NFS/airflow/airflow_cluster_logs"></textarea>
+            </label>
+            <label class="sub" id="optMountsWrap" style="display:none; flex-direction:column; gap:4px;"
+                   title="설정 → 스캔의 '분산 마운트'에 등록한 마운트 중 이번 스캔에 쓸 수. 빠른 병렬 스캔에서만 씁니다(오토튜닝으로 시작하면 등록한 것을 모두 씁니다).">
+              분산 마운트(이번 스캔)
+              <select id="optMounts" class="optsel"></select>
             </label>
           </div>
         </details>
@@ -2037,6 +2078,113 @@ function fmtDurFine(s) {
   return fmtDur(s);
 }
 // 진행 카드의 제외 규칙 안내(무엇을 빼고 세는지)
+// ---- 분산 마운트별 처리(2.0.0) — 진행 카드·디렉터리 분석·스캔 이력이 같은 표를 쓴다(단일 소스) ----
+function mountStatsOf(r) {            // 개요(roots)는 객체, 스캔 목록(scans)은 JSON 문자열로 온다
+  let m = r && r.mount_stats;
+  if (typeof m === "string") { try { m = JSON.parse(m); } catch (e) { m = null; } }
+  return (m && typeof m === "object" && Array.isArray(m.mounts)) ? m : null;
+}
+function mountStatsHtml(ms, running) {
+  const rows = (ms.mounts || []).filter(m => m && typeof m === "object");   // 이상한 값 하나가 화면 전체를 멈추지 않게
+  const rate = m => (m.secs > 0 ? m.files / m.secs : 0);
+  const top = Math.max(1e-9, ...rows.map(rate));
+  const body = rows.map(m => `<tr>
+      <td class="mono" style="overflow-wrap:anywhere;">${escHtml(m.mount || m.path || "")}${m.prior ? ' <span class="sub">(재개 전)</span>' : ""}</td>
+      ${running ? `<td class="num">${fmtNum(m.inflight || 0)}</td>` : ""}
+      <td class="num">${fmtNum(m.units || 0)}</td>
+      <td class="num">${fmtNum(m.files || 0)}</td>
+      <td class="num">${fmtBytes(m.bytes || 0)}</td>
+      <td class="num">${_secsKo(m.secs || 0)}</td>
+      <td class="num" style="min-width:120px;">${fmtNum(Math.round(rate(m)))}
+        <div class="bar thin" aria-hidden="true"><span style="width:${(rate(m) / top * 100).toFixed(1)}%"></span></div></td>
+      <td class="sub">${m.dead ? '<span style="color:var(--warn)">' + escHtml(m.dead) + '</span>' : (m.errors ? "읽기 오류 " + fmtNum(m.errors) : "")}</td>
+    </tr>`).join("");
+  const pr = ms.primary;
+  const notes = [];
+  if (pr && pr.units) notes.push("기본 경로로 훑은 단위 " + fmtNum(pr.units) + "개(파일 " + fmtNum(pr.files || 0) + "개)");
+  if (ms.failovers) notes.push("마운트가 읽지 못해 기본 경로로 다시 훑은 단위 " + fmtNum(ms.failovers) + "개 — 합계에는 한 번만 들어갑니다");
+  if (ms.distinct != null && rows.length && ms.distinct < rows.filter(m => !m.prior).length)
+    notes.push("서로 다른 연결은 " + ms.distinct + "개입니다 — 같은 서버·같은 내보내기 마운트는 연결을 함께 써서 분산 효과가 없습니다");
+  (ms.dropped || []).forEach(d => { if (d && typeof d === "object") notes.push("쓰지 않음: " + (d.mount || "") + " — " + (d.reason || "")); });
+  return `<div style="overflow-x:auto;"><table class="mnttable">
+      <thead><tr><th>마운트</th>${running ? '<th class="num" title="지금 이 마운트에 맡긴 단위(기다리는 것 포함)">맡은 단위</th>' : ""}<th class="num">끝난 단위</th><th class="num">파일</th><th class="num">용량</th>
+        <th class="num" title="이 마운트로 훑은 단위들의 작업 시간 합 — 여러 프로세스가 동시에 훑으면 실제 경과보다 큽니다">작업 시간</th>
+        <th class="num" title="파일 수 ÷ 작업 시간 — 마운트끼리 견주는 값(맡은 폴더의 모양에 따라 달라집니다)">파일/초</th><th>비고</th></tr></thead>
+      <tbody>${body || `<tr><td colspan="${running ? 8 : 7}" class="sub">아직 끝난 단위가 없습니다.</td></tr>`}</tbody></table></div>
+    ${notes.length ? '<ul class="sub" style="margin:8px 0 0; padding-left:18px;">' + notes.map(n => "<li>" + escHtml(n) + "</li>").join("") + "</ul>" : ""}`;
+}
+// ---- 스캔 중 건너뛰기(2.0.1) — 지금 훑는 폴더를 이번 스캔에서 뺀다(빠른 병렬 스캔) ----
+const _skipAsked = {};                // 스캔 id → {path, at} — 요청한 뒤에도 그 폴더에 머물러 있으면 '강제로'를 보인다
+const _SKIP_WHY = {manual: "직접 건너뜀", timeout: "시간 초과로 건너뜀", hang: "응답이 없어 건너뜀"};
+function skipBtnHtml(r) {
+  const a = _skipAsked[r.scan_id];
+  // 이 폴더를 맡은 워커의 마지막 소식 뒤 시간(서버가 워커별로 잰 값). 살아 있으면 0.5초마다 갱신되므로,
+  // 15초 넘게 없으면 폴더 안에서 멈춘 것이다 — 요청으로는 건너뛸 수 없어 '강제로'를 보인다.
+  const stale = Number(r.current_stale_secs) || 0, inSecs = Number(r.current_dir_secs) || 0;
+  const stuck = stale > 15;
+  const waiting = !stuck && a && a.path === r.current_dir && (Date.now() - a.at) < 10000;
+  const note = stuck ? `<span class="sub" style="color:var(--warn); align-self:center;">이 폴더에서 ${fmtDur(stale)}째 응답이 없습니다</span>`
+    : (inSecs > 60 ? `<span class="sub" style="align-self:center;">이 폴더에서 ${fmtDur(inSecs)}째</span>` : "");
+  if (waiting) return '<button type="button" disabled>건너뛰는 중…</button>' + note;
+  return `<button type="button" data-skipdir="${escHtml(r.current_dir)}" data-skipscan="${r.scan_id}"${stuck ? ' data-skipforce="1"' : ""}
+    title="${stuck ? "폴더 안에서 응답이 멈췄습니다. 스캔을 잠깐 멈추고 이 폴더를 뺀 뒤 이어서 합니다 — 돌고 있던 작업 몇 개는 처음부터 다시 훑습니다." : "지금 목록을 읽고 있는 이 폴더를 이번 스캔에서 뺍니다 — 용량·파일 수에 들어가지 않고, 나머지는 계속 스캔합니다. 목록을 이미 다 읽은 폴더는 건너뛰지 않습니다(그 하위 폴더는 계속 스캔)."}">${stuck ? "응답 없음 — 강제로 건너뛰기" : "이 폴더 건너뛰기"}</button>` + note;
+}
+function skippedLine(r) {             // 진행 카드: 이번 스캔에서 건너뛴 폴더
+  const sk = (r && Array.isArray(r.skipped)) ? r.skipped.filter(x => x && typeof x === "object") : [];
+  if (!sk.length) return "";
+  const last = sk[sk.length - 1];
+  return `<div class="sub" title="${escHtml(sk.map(x => (x.path || "") + " — " + (_SKIP_WHY[x.reason] || x.reason || "")).join("\n"))}">건너뛴 폴더 ${fmtNum(sk.length)}곳 — 용량·파일 수에 들어가지 않습니다(최근: <span class="mono">${escHtml(last.path || "")}</span> · ${escHtml(_SKIP_WHY[last.reason] || last.reason || "")})</div>`;
+}
+async function skipDir(scanId, path, force) {
+  const msg = force
+    ? "이 폴더에서 응답이 없습니다. 강제로 건너뜁니다.\n\n• 폴더: " + path + "\n• 스캔을 잠깐 멈추고 이 폴더를 뺀 뒤 이어서 합니다.\n• 돌고 있던 작업 몇 개는 처음부터 다시 훑습니다(끝난 작업은 그대로).\n\n계속할까요?"
+    : "지금 훑는 폴더를 이번 스캔에서 건너뜁니다.\n\n• 폴더: " + path + "\n• 이 폴더(와 하위)는 용량·파일 수에 들어가지 않습니다.\n• 나머지는 계속 스캔합니다.\n• '디렉터리 분석 → 제외한 폴더'에 남고, 나중에 '이 폴더만 스캔'으로 따로 재면 합계에 더해집니다.\n\n건너뛸까요?";
+  if (!confirm(msg)) return;
+  try {
+    const j = await (await fetch("/api/scan/skip", {method: "POST", headers: {"Content-Type": "application/json"},
+                                 body: JSON.stringify({scan_id: scanId, path, force: !!force})})).json();
+    if (j.ok) {
+      _skipAsked[scanId] = {path, at: Date.now()};
+      showToast(force ? "강제로 건너뜁니다 — 스캔이 잠깐 멈췄다가 이어집니다." : "건너뛰기를 요청했습니다 — 그 폴더의 목록을 읽는 중이면 곧 넘어갑니다.", 5000);
+    } else showToast("건너뛰지 못했습니다: " + (j.reason || j.error || ""), 7000);
+  } catch (e) { showToast("요청 오류: " + String(e), 7000); }
+  poll();
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("button[data-skipdir]");
+  if (b) skipDir(parseInt(b.dataset.skipscan), b.dataset.skipdir, b.dataset.skipforce === "1");
+});
+const _mntOpen = new Set();           // 진행 카드에서 펼친 스캔(다시 그려도 유지)
+function mountRunBox(r) {             // 홈 진행 카드의 접이식 표
+  const ms = mountStatsOf(r);
+  if (!ms || !(ms.mounts || []).length) return "";
+  const n = ms.mounts.filter(m => m && !m.prior).length;
+  return `<details class="mntbox" data-mnt="${r.scan_id}"${_mntOpen.has(r.scan_id) ? " open" : ""}>
+      <summary>분산 마운트 ${n}개로 나눠 훑는 중 — 마운트별 처리 보기</summary>${mountStatsHtml(ms, true)}</details>`;
+}
+if ($("setNodeMountsCheck")) $("setNodeMountsCheck").addEventListener("click", async () => {
+  const out = $("setNodeMountsOut"), path = $("setNodeMountsPath").value.trim();
+  const mounts = $("setNodeMounts").value.split("\n").map(x => x.trim()).filter(Boolean);
+  if (!mounts.length) { out.innerHTML = '<span class="err">분산 마운트를 한 줄에 하나씩 입력하세요.</span>'; return; }
+  if (!path) { out.innerHTML = '<span class="err">확인할 스캔 경로를 입력하세요(예: 평소 스캔하는 경로).</span>'; return; }
+  out.textContent = "확인 중…";
+  try {
+    const j = await (await fetch("/api/mounts/check", {method: "POST", headers: {"Content-Type": "application/json"},
+                                 body: JSON.stringify({path, mounts})})).json();
+    if (!j.ok) { out.innerHTML = '<span class="err">' + escHtml(j.reason || j.error || "확인 실패") + '</span>'; return; }
+    const use = j.use || [], dr = j.dropped || [];
+    let h = `<b style="color:var(--text)">${escHtml(path)}</b> 기준 — 쓸 수 있는 마운트 ${use.length}개`
+      + (use.length ? `, 서로 다른 연결 ${j.distinct}개` : "") + (dr.length ? `, 쓸 수 없는 마운트 ${dr.length}개` : "") + ".";
+    h += '<ul style="margin:6px 0 0; padding-left:18px;">'
+      + use.map(u => `<li><span style="color:var(--ok)">✓</span> <span class="mono">${escHtml(u.mount)}</span>`
+          + (u.path !== u.mount ? ` → <span class="mono">${escHtml(u.path)}</span>` : "")
+          + (u.same_conn_as ? ` <span style="color:var(--warn)">(${escHtml(u.same_conn_as)} 와 같은 연결 — 분산 효과 없음)</span>` : "") + "</li>").join("")
+      + dr.map(d => `<li><span style="color:var(--danger)">✗</span> <span class="mono">${escHtml(d.mount)}</span> — ${escHtml(d.reason || "")}</li>`).join("")
+      + "</ul>";
+    if (use.length) h += "저장하려면 아래 '설정 저장'을 누르세요.";
+    out.innerHTML = h;
+  } catch (e) { out.innerHTML = '<span class="err">' + escHtml(String(e)) + '</span>'; }
+});
 function _exclRulesLine(r) {
   let rules = [];
   try { rules = JSON.parse((r && r.opt_exclude) || "[]") || []; } catch (e) { rules = []; }
@@ -2149,6 +2297,7 @@ async function loadSettings() {
     $("setWorkers").value = s.scan_workers;
     _cfgWorkers = parseInt(s.scan_workers) || 0;   // 실행 중 스캔과 비교용
     $("setFoldDepth").value = s.fold_depth || 0;
+    if ($("setSkipMin")) $("setSkipMin").value = s.skip_dir_minutes || 0;
     $("setDbMaxGb").value = s.db_max_gb || 0;
     $("setMaxDepth").value = s.scan_max_depth || 0;
     $("setMinFreeGb").value = s.min_free_gb || 0;
@@ -2178,6 +2327,10 @@ async function loadSettings() {
     $("setPsVerify").value = String(s.powerstore_verify_ssl === true);
     $("setMounts").value = (s.mount_bases || []).join("\n");
     if ($("setExclude")) $("setExclude").value = (s.scan_exclude || []).join("\n");
+    if ($("setNodeMounts")) $("setNodeMounts").value = (s.node_mounts || []).join("\n");
+    if ($("setNodeMountsPath") && !$("setNodeMountsPath").value)
+      $("setNodeMountsPath").value = ((s.last_scan && s.last_scan.path) || (s.mount_bases || [])[0] || "");
+    fillOptMounts((s.node_mounts || []).length);
     if ($("optExclude") && !$("optExclude").dataset.touched) $("optExclude").value = (s.scan_exclude || []).join("\n");
     // 경로 / 메일(SMTP)
     $("setDataDir").value = (j.server && j.server.data_dir) || "";
@@ -2963,6 +3116,7 @@ function _collectSettingsPayload() {
     scan_workers: parseInt($("setWorkers").value),
     scan_max_depth: parseInt($("setMaxDepth").value) || 0,
     fold_depth: parseInt($("setFoldDepth").value) || 0,
+    skip_dir_minutes: $("setSkipMin") ? (parseInt($("setSkipMin").value) || 0) : undefined,
     db_max_gb: parseInt($("setDbMaxGb").value) || 0,
     min_free_gb: parseInt($("setMinFreeGb").value) || 0,
     hardlink_dedup: $("setHardlink").value === "true",
@@ -2986,6 +3140,7 @@ function _collectSettingsPayload() {
     powerstore_verify_ssl: $("setPsVerify").value === "true",
     mount_bases: $("setMounts").value.split("\n").map(x => x.trim()).filter(Boolean),
     scan_exclude: $("setExclude") ? $("setExclude").value.split("\n").map(x => x.trim()).filter(Boolean) : undefined,
+    node_mounts: $("setNodeMounts") ? $("setNodeMounts").value.split("\n").map(x => x.trim()).filter(Boolean) : undefined,
     schedules: schedules,
     storage_arrays: storageArrays,
     log_path: $("setLogPath").value.trim(),
@@ -3218,9 +3373,39 @@ async function reqScanStart(path, confirmOut) {
       engine: $("optEngine") ? $("optEngine").value : "threads",
       auto_restart: $("optAutoRestart") ? $("optAutoRestart").checked : false,
       exclude: excludeRules(),
+      mounts: optMountsValue(),
       confirm_outside: confirmOut,
     }),
   })).json();
+}
+// 새 스캔 화면의 '분산 마운트(이번 스캔)' — 설정에 등록한 수 n 에 맞춰 고르는 칸을 채운다(없으면 숨김)
+function fillOptMounts(n) {
+  const sel = $("optMounts"), wrap = $("optMountsWrap");
+  if (!sel || !wrap) return;
+  const cur = sel.value;
+  wrap.style.display = n > 0 ? "flex" : "none";
+  let h = `<option value="">등록한 ${n}개 모두</option>`;
+  for (let k = n - 1; k >= 1; k--) h += `<option value="${k}">앞에서 ${k}개</option>`;
+  h += '<option value="0">쓰지 않음(마운트 하나)</option>';
+  sel.innerHTML = h;
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+}
+function optMountsValue() {      // undefined = 설정대로(등록한 것 모두), 숫자 = 앞에서 그 수만큼(0 = 쓰지 않음)
+  const sel = $("optMounts");
+  if (!sel || !sel.options.length || sel.value === "") return undefined;
+  return parseInt(sel.value);
+}
+// 시작 응답의 분산 마운트 안내(쓰는 수·쓰지 않는 마운트와 사유)
+function mountsStartNote(j) {
+  if (!j) return "";
+  let t = "";
+  if (j.mounts) {
+    const u = j.mounts.use || [], d = j.mounts.dropped || [];
+    if (u.length) t += ` · 분산 마운트 ${u.length}개` + (j.mounts.distinct < u.length ? `(서로 다른 연결 ${j.mounts.distinct}개)` : "");
+    if (d.length) t += ` · <span style="color:var(--warn)">쓰지 않는 마운트 ${d.length}개: ${escHtml(d.slice(0, 3).map(x => x.mount + " — " + x.reason).join(" / "))}${d.length > 3 ? " …" : ""}</span>`;
+  }
+  if (j.mounts_note) t += ` · <span style="color:var(--warn)">${escHtml(j.mounts_note)}</span>`;
+  return t;
 }
 // 새 스캔 화면의 제외 디렉터리(설정 기본값으로 채워지고 이번 스캔만 바꿀 수 있다)
 function excludeRules() {
@@ -3249,6 +3434,11 @@ function confirmScanStart(path, useAuto) {
     "• 완료 후 자동 재시작: " + (($("optAutoRestart") && $("optAutoRestart").checked) ? "켜짐(완료되면 같은 설정으로 반복 — 중지하면 멈춤)" : "꺼짐"),
     "• 제외할 디렉터리: " + ((excludeRules() || []).length ? (excludeRules() || []).join(", ") : "없음"),
   ];
+  if ($("optMounts") && $("optMounts").options.length && $("optMountsWrap").style.display !== "none") {
+    const mv = optMountsValue(), reg = $("optMounts").options.length - 1;
+    lines.push("• 분산 마운트: " + (useAuto ? "등록한 " + reg + "개 모두(오토튜닝)"
+      : (mv === 0 ? "쓰지 않음" : ((mv == null ? reg : mv) + "개"))) + " — 빠른 병렬 스캔에서만 쓰고, 같은 폴더로 확인된 것만 씁니다");
+  }
   // pscan 도 이제 중지·재개된다(1.99.50 — 작업 단위별 결과 저장). 도는 중이던 단위만 재개 때 다시 훑는다.
   if (useAuto || engineVal === "pscan") {
     lines.push("",
@@ -3327,7 +3517,7 @@ async function _startScanImpl() {
           : (j.mount_readonly
             ? ' · <span style="color:var(--ok)">🔒 읽기전용(ro)</span>'
             : ' · <span style="color:var(--warn)">✏ 쓰기가능(rw)</span>');
-        $("startMsg").innerHTML = `<span style="color:var(--ok)">✓ 스캔 #${j.scan_id} 시작됨: ${escHtml(j.root_path)}</span>${roTxt}`;
+        $("startMsg").innerHTML = `<span style="color:var(--ok)">✓ 스캔 #${j.scan_id} 시작됨: ${escHtml(j.root_path)}</span>${roTxt}${mountsStartNote(j)}`;
         selectedScan = j.scan_id; userPicked = true;
         updateStartButton(1);   // 즉시 빨간 "스캔 중…"
       } else {
@@ -3451,6 +3641,9 @@ let pieHit = [];         // 캔버스 클릭 히트테스트용 슬라이스 각
 // 순서가 CVD 안전장치다 — 임의로 재배열하지 말 것(재배열 시 검증기 재실행).
 const PIE_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4",
                     "#008300", "#6250d6", "#e34948"];
+function _uiFont() {   // 캔버스 글자도 화면 본문과 같은 글꼴(테마의 --sans 하나)로
+  try { return getComputedStyle(document.body).fontFamily || "sans-serif"; } catch (e) { return "sans-serif"; }
+}
 function _inkOn(hex) {   // 칸 색 위에 올릴 글자색: 밝은 칸엔 진한 글자, 어두운 칸엔 흰 글자(대비 큰 쪽)
   const h = String(hex || "").replace("#", "");
   if (h.length !== 6) return "#141413";
@@ -3629,9 +3822,9 @@ function drawTreemap(canvas, slices, denom) {
     tmHit.push({x: rc.x, y: rc.y, w: rc.w, h: rc.h, slice: s});
     if (rc.w > 50 && rc.h > 24) {       // 공간 충분할 때만 라벨(클리핑)
       ctx.save(); ctx.beginPath(); ctx.rect(rc.x + 2, rc.y + 2, rc.w - 4, rc.h - 4); ctx.clip();
-      ctx.fillStyle = _inkOn(s.color); ctx.font = "600 12px system-ui,sans-serif";
+      ctx.fillStyle = _inkOn(s.color); ctx.font = "600 12px " + _uiFont();
       ctx.fillText(s.label, rc.x + 6, rc.y + 16);
-      ctx.font = "12px system-ui,sans-serif";
+      ctx.font = "12px " + _uiFont();
       ctx.fillText(fmtBytes(s.bytes) + " · " + (s.bytes / denom * 100).toFixed(0) + "%", rc.x + 5, rc.y + 28);
       ctx.restore();
     }
@@ -4285,13 +4478,17 @@ async function loadExcluded() {
     if (!ps.length && !(j.total > 0)) { card.style.display = "none"; return; }
     card.style.display = "";
     $("exclCardCount").textContent = fmtNum(Math.max(j.total || 0, ps.length));
+    const skipMap = {};
+    (j.skipped || []).forEach(x => { if (x && x.path) skipMap[x.path] = x; });
     $("exclCardBody").innerHTML = ps.map((x, i) => {
       const sc = x.scan;
       const res = sc ? `#${sc.id} · ${escHtml(statusKo[sc.status] || sc.status)} · ${fmtBytes(sc.scanned_bytes || 0)} · ${fmtNum(sc.total_files || 0)}개` : '<span class="sub">아직 없음</span>';
       const d = exclDescribe(x.rule || "");
       const running = sc && (sc.status === "discovering" || sc.status === "sizing");
+      const skw = skipMap[x.path];       // 스캔 중 건너뛴 폴더면 규칙 대신 사유를 보인다
       return `<tr><td class="mono" style="max-width:520px; overflow-wrap:anywhere;">${escHtml(x.path)}</td>
-        <td class="sub">${escHtml(d.kind)} · <span class="mono">${escHtml(d.text)}</span></td><td>${res}</td>
+        <td class="sub">${skw ? `<span class="badge">스캔 중 건너뜀</span> ${escHtml(_SKIP_WHY[skw.reason] || skw.reason || "")}${skw.direct ? " · 이 폴더의 직속 파일만" : ""}`
+          : `${escHtml(d.kind)} · <span class="mono">${escHtml(d.text)}</span>`}</td><td>${res}</td>
         <td style="text-align:right;">${running ? '<span class="sub">스캔 중</span>' : (canMutate() ? `<button type="button" data-exclscan="${i}" style="min-height:36px;">이 폴더만 스캔</button>` : "")}</td></tr>`;
     }).join("") || '<tr><td colspan="4" class="sub">경로 기록 없음</td></tr>';
     $("exclCardNote").textContent = (j.truncated ? "앞 " + fmtNum(ps.length) + "개만 표시합니다. " : "")
@@ -4452,6 +4649,37 @@ function populateSchedulePaths() {
   if (cur && roots.indexOf(cur) >= 0) sel.value = cur;   // 이전 선택 유지
 }
 
+let _mountCardSig = "";
+const _mountStatsCache = {};        // 스캔 id → 마운트별 처리량(끝난 스캔은 한 번만 묻는다. false = 값 없음)
+function renderMountCard() {
+  const card = $("mountCard");
+  if (!card) return;
+  const r = (allScans || []).find(x => x.id === selectedScan);
+  let ms = null, running = false;
+  if (r && r.mount_count) {
+    running = runningSet.has(r.id);
+    // 그 루트의 최신 스캔이면 개요(roots)에 실려 온다(진행 중이면 실시간). 지난 회차는 한 번만 따로 묻는다 —
+    // 스캔 목록에는 마운트 수만 온다(폴링마다 이력 전체의 값을 받지 않게).
+    const root = (_ovRootsLatest || []).find(x => x.scan_id === r.id);
+    ms = root ? mountStatsOf(root) : null;
+    if (!ms) {
+      const c = _mountStatsCache[r.id];
+      if (c === undefined) {
+        const sid = r.id;
+        _mountStatsCache[sid] = null;                 // 묻는 중
+        fetch("/api/mountstats?scan=" + sid, {cache: "no-store"}).then(x => x.json())
+          .then(j => { _mountStatsCache[sid] = (j && j.mount_stats) || false; renderMountCard(); })
+          .catch(() => { delete _mountStatsCache[sid]; });
+      } else if (c) ms = mountStatsOf({mount_stats: c});
+    }
+  }
+  if (!ms || !(ms.mounts || []).length) { if (_mountCardSig !== "") { card.style.display = "none"; _mountCardSig = ""; } return; }
+  const html = mountStatsHtml(ms, running);
+  if (html === _mountCardSig) return;          // 값이 그대로면 다시 그리지 않는다(표를 읽는 중 깜빡이지 않게)
+  _mountCardSig = html;
+  card.style.display = "";
+  $("mountCardBody").innerHTML = html;
+}
 function renderHistory(scans) {
   const body = $("histBody");
   if (!body) return;
@@ -4473,7 +4701,7 @@ function renderHistory(scans) {
       <td class="num">${durTxt}</td>
       <td class="num">${fmtBytes(r.scanned_bytes)}</td>
       <td class="num">${fmtNum(r.total_files)}</td>
-      <td>${statusKo[r.status] || r.status}</td>
+      <td>${statusKo[r.status] || r.status}${r.mount_count ? ` <span class="badge" title="분산 마운트 ${fmtNum(r.mount_count)}개로 나눠 훑은 스캔 — '결과'의 '분산 마운트별 처리'에서 마운트별 값을 봅니다">분산 ${fmtNum(r.mount_count)}</span>` : ""}</td>
       <td><a href="#" class="goScan" data-scan="${r.id}">📊 #${r.id} 결과</a></td>
     </tr>`;
   }).join("");
@@ -4612,8 +4840,10 @@ function renderHome(o, j) {
       </dl>
       ${(!r.slow && isPs && r.current_dir) ? `<div class="sub mono" style="overflow-wrap:anywhere;" title="지금 훑는 폴더(가장 먼저 보고한 작업)">현재: ${escHtml(r.current_dir)}</div>` : ""}
       ${slowHtml}
+      ${mountRunBox(r)}
       ${_exclRulesLine(r)}
-      ${canMutate() ? `<div style="display:flex; flex-wrap:wrap; gap:8px;"><button class="stopbtn" data-hstop="${r.scan_id}">중지</button>${r.current_dir ? `<button type="button" data-exclfrom="${escHtml(r.current_dir)}" title="이 폴더를 설정의 기본 제외 규칙에 넣습니다(다음 스캔부터 — 규칙 편집 창에서 고칠 수 있음)">이 폴더를 제외 규칙에 추가</button>` : ""}</div>` : ""}
+      ${skippedLine(r)}
+      ${canMutate() ? `<div style="display:flex; flex-wrap:wrap; gap:8px;"><button class="stopbtn" data-hstop="${r.scan_id}">중지</button>${(isPs && r.current_dir) ? skipBtnHtml(r) : ""}${r.current_dir ? `<button type="button" data-exclfrom="${escHtml(r.current_dir)}" title="이 폴더를 설정의 기본 제외 규칙에 넣습니다(다음 스캔부터 — 규칙 편집 창에서 고칠 수 있음)">이 폴더를 제외 규칙에 추가</button>` : ""}</div>` : ""}
     </div>`;
   }).join("");
   const pausedHtml = paused.map(r => {
@@ -4632,6 +4862,8 @@ function renderHome(o, j) {
   const hr = $("homeRuns");
   hr.innerHTML = (runHtml + pausedHtml) || '<div class="sub" style="padding:8px 0;">지금 진행 중인 스캔이 없습니다. <button type="button" class="linkbtn" data-goview="scanrun">새 스캔 시작</button></div>';
   hr.querySelectorAll("button[data-hstop]").forEach(b => b.addEventListener("click", () => stopScan(parseInt(b.dataset.hstop))));
+  hr.querySelectorAll("details[data-mnt]").forEach(d => d.addEventListener("toggle", () => {
+    const id = parseInt(d.dataset.mnt); if (d.open) _mntOpen.add(id); else _mntOpen.delete(id); }));
   hr.querySelectorAll("button[data-hresume]").forEach(b => b.addEventListener("click", () => scanAction("resume", parseInt(b.dataset.hresume))));
 
   // 확인이 필요한 항목 — 데이터로 확인되는 것만(추측해서 만들지 않는다)
@@ -4689,6 +4921,7 @@ function renderOverview(j) {
   autoRestartSet = new Set(j.auto_restart || []);   // 반복(자동 재시작) 중인 스캔
   updateScheduleLock();                              // 반복 중이면 예약 스캔 폼 잠금 + 빨간 안내
   renderHistory(allScans);   // 회차별 소요 시간·결과(runningSet 확정 후)
+  renderMountCard();         // 고른 스캔의 분산 마운트별 처리(같은 응답에서 — 따로 묻지 않는다)
   // 브라우저 탭 제목에 노드명 + 스캔 중 표시 — 여러 탭에서 어느 노드인지 구분.
   // 포탈에서 '열기 ↗'로 띄우면 ?node=<노드명>이 붙어오므로, 그 땐 호스트네임 대신 노드명(예: WA)을 쓴다.
   const _hostnm = ((j.hostname) || (allScans.find(s => s && s.hostname) || {}).hostname
@@ -4840,6 +5073,7 @@ function selectScan(id) {
   window._treeErr = null;      // 다른 스캔을 고르면 옛 스캔의 트리 재조회는 버린다
   selectedScan = id; userPicked = true;
   $("scanSelect").value = String(id);
+  renderMountCard();           // 다음 갱신을 기다리지 않고 고른 스캔의 마운트별 표로
   poll();
 }
 
@@ -5943,7 +6177,7 @@ function setShowCat(cat) {
   //  → 스캔 선택 카드를 파이 '위'에 둔다(어느 스캔을 보는지 먼저 고르고 파이를 본다).
   const va = $("view-analysis");
   if (va) {
-    ["scanSelectCard", "pieCard", "secTreemap", "secTopDirs", "slowCard", "secTree", "exclCard"].forEach(id => {   // 제외한 폴더는 트리 아래(1.99.51), 오래 걸린 폴더는 상위 표 아래(1.99.52)
+    ["scanSelectCard", "pieCard", "secTreemap", "secTopDirs", "slowCard", "mountCard", "secTree", "exclCard"].forEach(id => {   // 제외한 폴더는 트리 아래(1.99.51), 오래 걸린 폴더는 상위 표 아래(1.99.52)
       const el = $(id);
       if (el) va.appendChild(el);
     });
