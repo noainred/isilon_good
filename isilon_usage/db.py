@@ -187,7 +187,8 @@ CREATE TABLE IF NOT EXISTS pscan_units (
     errors    INTEGER NOT NULL DEFAULT 0,
     secs      REAL    NOT NULL DEFAULT 0,
     excluded  INTEGER NOT NULL DEFAULT 0,
-    err       TEXT
+    err       TEXT,
+    mount     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_pscan_units_run ON pscan_units(run_id, state);
 -- 제외 규칙으로 실제로 뺀 폴더(경로·맞은 규칙) — '이 폴더만 따로 스캔'·화면 목록용(스키마 15). 수가 많으면 앞의 일부만.
@@ -336,6 +337,8 @@ def init_db(db_path: str) -> None:
         # 스캔 활성 시간 누적(재개 합산)·제외 규칙(JSON) — 중지해도 소요 시간·조건이 남게
         ensure_column(conn, "scan_runs", "exclude_rules", "TEXT")
         ensure_column(conn, "scan_runs", "excluded_dirs", "INTEGER NOT NULL DEFAULT 0")
+        # 단위를 훑은 분산 마운트(스키마 16, 2.0.0) — 재개해도 마운트별 처리량이 이어진다
+        ensure_column(conn, "pscan_units", "mount", "TEXT")
         conn.execute(f"PRAGMA user_version={int(SCHEMA_VERSION)}")
         conn.commit()
     finally:

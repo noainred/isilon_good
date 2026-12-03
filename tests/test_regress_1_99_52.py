@@ -210,7 +210,7 @@ def check_e_ui() -> None:
     assert 'closest("button[data-exclfrom]")' in dh and "ensureSettingsAuth()" in dh
     # E3 오래 걸린 폴더
     assert 'id="slowCard"' in dh and "async function loadSlowDirs()" in dh and '"/api/slowdirs?scan="' in dh
-    assert '"secTopDirs", "slowCard", "secTree"' in dh and "loadErrors(); loadExcluded(); loadSlowDirs();" in dh
+    assert '"secTopDirs", "slowCard", "mountCard", "secTree"' in dh and "loadErrors(); loadExcluded(); loadSlowDirs();" in dh
     # E4 사이드바 이름
     assert '</svg>디렉터리 분석</button>' in dh and '</svg>탐색</button>' not in dh
     # E5 포탈 확인이 필요한 엣지

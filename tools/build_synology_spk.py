@@ -85,13 +85,20 @@ def _icon_png(size: int) -> bytes:
     return buf.getvalue()
 
 
-# ---- payload: app/isilon_usage/*  (.py/.html/.js/.css) ----
+# ---- payload: app/isilon_usage/*  (코드·화면·글꼴 — 목록은 isilon_usage/pkgfiles.py 한 곳) ----
+def _shipped_files() -> list:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_iu_pkgfiles", os.path.join(PKG_DIR, "pkgfiles.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.shipped_files(PKG_DIR)
+
+
 def _package_tgz() -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        for name in sorted(os.listdir(PKG_DIR)):
-            if name.endswith((".py", ".html", ".js", ".css")):   # .css: 공통 화면 테마(theme.css)
-                tf.add(os.path.join(PKG_DIR, name), arcname="app/isilon_usage/" + name)
+        for rel in _shipped_files():
+            tf.add(os.path.join(PKG_DIR, rel), arcname="app/isilon_usage/" + rel)
     return buf.getvalue()
 
 

@@ -132,6 +132,13 @@ def init_manager(data_dir: str) -> str:
         dbmod.ensure_column(conn, "scans", "opt_max_depth", "INTEGER")
         # 제외 디렉터리 규칙(JSON 목록)·제외한 수 — 재개가 같은 규칙으로 이어 가고, 화면이 '제외 N개'를 알린다
         dbmod.ensure_column(conn, "scans", "opt_exclude", "TEXT")
+        # 분산 마운트(2.0.0): 이 스캔에 쓰기로 한 마운트 목록(JSON — 재개도 같은 목록)과 마운트별 처리량(JSON)
+        dbmod.ensure_column(conn, "scans", "opt_mounts", "TEXT")
+        dbmod.ensure_column(conn, "scans", "mount_stats", "TEXT")
+        # 스캔 중 건너뛴 폴더(2.0.1) — JSON [{path, reason: manual|timeout|hang, direct, forced}]
+        dbmod.ensure_column(conn, "scans", "skipped", "TEXT")
+        # 진행 중: 가장 오래 머문 폴더와 머문 시간·마지막 소식 뒤 시간(JSON {dir, in_secs, stale_secs}) — 건너뛰기 버튼용
+        dbmod.ensure_column(conn, "scans", "cur_info", "TEXT")
         dbmod.ensure_column(conn, "scans", "excluded_dirs", "INTEGER")
         # 멈춘 이유: 'orphan' = 실행 중 프로세스가 죽어 재기동 정리로 멈춤(예약 스캔은 이어서 재개)
         dbmod.ensure_column(conn, "scans", "paused_by", "TEXT")
@@ -481,6 +488,28 @@ def sizing_window(s: dict, active: float):
     return processed, active
 
 
+def _json_obj(text):
+    """JSON 객체 문자열 → dict(아니면 None)."""
+    if not text:
+        return None
+    try:
+        v = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def _json_list(text) -> list:
+    """JSON 목록 문자열 → 객체(dict)만 든 list(아니면 빈 목록)."""
+    if not text:
+        return []
+    try:
+        v = json.loads(text)
+    except (TypeError, ValueError):
+        return []
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
 def same_exclude(a, b) -> bool:
     """두 스캔의 제외 규칙(opt_exclude JSON)이 같은가 — 없음·'[]'·NULL 은 같은 것으로."""
     def _n(v):
@@ -695,6 +724,13 @@ def overall_capacity(conn) -> dict:
             "excluded_dirs": s.get("excluded_dirs"),          # 제외 규칙으로 뺀 디렉터리 수(최신 스캔)
             "capacity_excluded_dirs": int(cap.get("excluded_dirs") or 0),   # 용량 기준 스캔에서 뺀 수(합계 안내)
             "opt_exclude": s.get("opt_exclude"),
+            "mount_stats": _json_obj(s.get("mount_stats")),   # 분산 마운트별 처리량(없으면 None — 마운트 하나로 스캔)
+            "skipped": _json_list(s.get("skipped")),          # 스캔 중 건너뛴 폴더(없으면 빈 목록)
+            # 지금 가장 오래 머문 폴더에서 보낸 시간·그 워커의 마지막 소식 뒤 시간(초) — 응답이 없으면 화면이 '강제로'를 보인다
+            "current_dir_secs": ((_json_obj(s.get("cur_info")) or {}).get("in_secs")
+                                 if s["status"] in ("discovering", "sizing") else None),
+            "current_stale_secs": ((_json_obj(s.get("cur_info")) or {}).get("stale_secs")
+                                   if s["status"] in ("discovering", "sizing") else None),
             # pscan 진행률은 작업 단위 수가 아니라 지난 완료 스캔 파일 수 대비(없으면 None — 화면은 % 를 안 보인다)
             "progress_pct": (files_progress(prev_files, s.get("total_files"))
                              if (_is_ps and s["status"] in ("discovering", "sizing")) else None),

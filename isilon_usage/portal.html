@@ -11,9 +11,12 @@
 /* ============================================================================
    The Davinci NAS Management — 따뜻한 라이트 테마 (2026-12 재디자인 · 엣지/포탈 공통 토큰)
    - 아이보리 바탕·먹색 글자·테라코타 강조 한 가지·명조 제목(시안: 디자인 캔버스 'NAS 관리 화면 재디자인 시안').
-   - 폐쇄망 운영이라 웹폰트를 내려받지 않는다 — 제목 명조·본문 고딕 모두 PC 에 설치된 글꼴 스택.
+   - 본문 글꼴은 Pretendard(The.DVC 와 같은 파일, SIL OFL 1.1) — 패키지에 실어 엣지·포탈이 직접 내려준다
+     (폐쇄망에서도 외부 사이트에 접속하지 않는다). 글꼴을 못 받으면 PC 에 설치된 고딕으로 보인다. 제목 명조는 PC 글꼴.
    - 마크업 id·클래스 이름은 그대로(기존 JS 호환), 모양만 새로 정의한다.
    ============================================================================ */
+@font-face{ font-family:"Pretendard Variable"; src:url("/fonts/PretendardVariable.woff2?v=1.3.9") format("woff2-variations");
+  font-weight:45 920; font-style:normal; font-display:swap; }
 :root{
   --bg:#FAF9F5; --panel:#FFFFFF; --panel2:#F5F4ED; --line:#E8E6DC; --line-strong:#D1CFC5;
   --field:#87867F;
@@ -26,7 +29,7 @@
   --danger:#A1302A; --danger-weak:#F6E1DE;
   --focus:#2A78D6;
   --side:#F0EEE6; --side-text:#4D4C48; --side-hover:#E8E6DC; --side-active:#FFFFFF; --side-active-text:#141413;
-  --sans:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --sans:"Pretendard Variable","Pretendard","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --serif:"Noto Serif KR","Noto Serif CJK KR","Nanum Myeongjo","AppleMyungjo","Batang","BatangChe",Georgia,"Times New Roman",serif;
   --mono-ui:ui-monospace,"D2Coding","SFMono-Regular",Menlo,Consolas,monospace;
   --radius:12px; --side-w:236px;
@@ -228,6 +231,13 @@ canvas{ width:100%; height:90px; display:block; }
 .attnlist li:first-child{ padding-top:0; }
 .attnlist li:last-child{ border-bottom:0; padding-bottom:0; }
 .attnlist .linkbtn, .attnlist .link{ min-height:44px; display:inline-flex; align-items:center; }
+.mnttable{ width:100%; }
+.mnttable th:first-child, .mnttable td:first-child{ min-width:200px; }   /* 좁은 카드에서 경로가 한 글자씩 꺾이지 않게(넘치면 가로 스크롤) */
+.mnttable .num{ white-space:nowrap; }
+.mnttable td .bar.thin{ margin-top:4px; }
+.mntbox{ border:1px solid var(--line); border-radius:10px; padding:10px 14px; background:var(--panel); }
+.mntbox > summary{ cursor:pointer; font-weight:600; min-height:28px; }
+.mntbox[open] > summary{ margin-bottom:10px; }
 .steps{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
 .steps .on{ padding:2px 10px; border-radius:12px; background:var(--accent-weak); color:var(--accent-ink); font-weight:600; }
 .steps .done{ color:var(--ok); font-weight:500; }

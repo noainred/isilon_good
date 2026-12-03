@@ -189,6 +189,14 @@
     "폴더 찾는 중": "Finding folders", "진행 중": "Running", "이 폴더를 제외 규칙에 추가": "Exclude this folder",
     "제외 규칙에 추가": "Add to exclusion rules", "오래 걸린 폴더": "Slow folders", "확인이 필요한 엣지": "Edges needing attention",
     "노드·설정에서 보기": "View in Nodes & Settings", "엣지 화면 열기 ↗": "Open edge ↗",
+    // 2.0.0 분산 마운트 — 고정 라벨
+    "분산 마운트별 처리": "Per-mount work", "분산 마운트(이번 스캔)": "Distributed mounts (this scan)",
+    "같은 저장소인지 확인": "Verify same storage", "확인할 스캔 경로": "Scan path to verify",
+    "마운트": "Mount", "맡은 단위": "Assigned", "끝난 단위": "Done units", "작업 시간": "Work time", "파일/초": "Files/s",
+    // 2.0.1 스캔 중 건너뛰기 — 고정 라벨
+    "이 폴더 건너뛰기": "Skip this folder", "응답 없음 — 강제로 건너뛰기": "No response — force skip",
+    "건너뛰는 중…": "Skipping…", "스캔 중 건너뜀": "Skipped during scan",
+    "한 폴더에서 이 시간(분)을 넘기면 자동으로 건너뛰기 (0=끔)": "Auto-skip a folder after this many minutes (0 = off)",
     "모두 정상입니다": "All clear", "여유 공간 부족·멈춘 스캔·오류가 없습니다.": "No low space, stopped scans or errors.",
     "저장소별 현황": "Storage overview", "— 용량은 각 저장소의 마지막 완료 스캔 값입니다": "— capacity is each root's last completed scan",
     "새 스캔": "New scan", "어디를 조사할까요?": "What should be scanned?", "어떤 방식으로 할까요?": "How should it scan?",
