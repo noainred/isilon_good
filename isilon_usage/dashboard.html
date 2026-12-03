@@ -11,9 +11,12 @@
 /* ============================================================================
    The Davinci NAS Management — 따뜻한 라이트 테마 (2026-12 재디자인 · 엣지/포탈 공통 토큰)
    - 아이보리 바탕·먹색 글자·테라코타 강조 한 가지·명조 제목(시안: 디자인 캔버스 'NAS 관리 화면 재디자인 시안').
-   - 폐쇄망 운영이라 웹폰트를 내려받지 않는다 — 제목 명조·본문 고딕 모두 PC 에 설치된 글꼴 스택.
+   - 본문 글꼴은 Pretendard(The.DVC 와 같은 파일, SIL OFL 1.1) — 패키지에 실어 엣지·포탈이 직접 내려준다
+     (폐쇄망에서도 외부 사이트에 접속하지 않는다). 글꼴을 못 받으면 PC 에 설치된 고딕으로 보인다. 제목 명조는 PC 글꼴.
    - 마크업 id·클래스 이름은 그대로(기존 JS 호환), 모양만 새로 정의한다.
    ============================================================================ */
+@font-face{ font-family:"Pretendard Variable"; src:url("/fonts/PretendardVariable.woff2?v=1.3.9") format("woff2-variations");
+  font-weight:45 920; font-style:normal; font-display:swap; }
 :root{
   --bg:#FAF9F5; --panel:#FFFFFF; --panel2:#F5F4ED; --line:#E8E6DC; --line-strong:#D1CFC5;
   --field:#87867F;
@@ -26,7 +29,7 @@
   --danger:#A1302A; --danger-weak:#F6E1DE;
   --focus:#2A78D6;
   --side:#F0EEE6; --side-text:#4D4C48; --side-hover:#E8E6DC; --side-active:#FFFFFF; --side-active-text:#141413;
-  --sans:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --sans:"Pretendard Variable","Pretendard","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --serif:"Noto Serif KR","Noto Serif CJK KR","Nanum Myeongjo","AppleMyungjo","Batang","BatangChe",Georgia,"Times New Roman",serif;
   --mono-ui:ui-monospace,"D2Coding","SFMono-Regular",Menlo,Consolas,monospace;
   --radius:12px; --side-w:236px;
@@ -3638,6 +3641,9 @@ let pieHit = [];         // 캔버스 클릭 히트테스트용 슬라이스 각
 // 순서가 CVD 안전장치다 — 임의로 재배열하지 말 것(재배열 시 검증기 재실행).
 const PIE_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4",
                     "#008300", "#6250d6", "#e34948"];
+function _uiFont() {   // 캔버스 글자도 화면 본문과 같은 글꼴(테마의 --sans 하나)로
+  try { return getComputedStyle(document.body).fontFamily || "sans-serif"; } catch (e) { return "sans-serif"; }
+}
 function _inkOn(hex) {   // 칸 색 위에 올릴 글자색: 밝은 칸엔 진한 글자, 어두운 칸엔 흰 글자(대비 큰 쪽)
   const h = String(hex || "").replace("#", "");
   if (h.length !== 6) return "#141413";
@@ -3816,9 +3822,9 @@ function drawTreemap(canvas, slices, denom) {
     tmHit.push({x: rc.x, y: rc.y, w: rc.w, h: rc.h, slice: s});
     if (rc.w > 50 && rc.h > 24) {       // 공간 충분할 때만 라벨(클리핑)
       ctx.save(); ctx.beginPath(); ctx.rect(rc.x + 2, rc.y + 2, rc.w - 4, rc.h - 4); ctx.clip();
-      ctx.fillStyle = _inkOn(s.color); ctx.font = "600 12px system-ui,sans-serif";
+      ctx.fillStyle = _inkOn(s.color); ctx.font = "600 12px " + _uiFont();
       ctx.fillText(s.label, rc.x + 6, rc.y + 16);
-      ctx.font = "12px system-ui,sans-serif";
+      ctx.font = "12px " + _uiFont();
       ctx.fillText(fmtBytes(s.bytes) + " · " + (s.bytes / denom * 100).toFixed(0) + "%", rc.x + 5, rc.y + 28);
       ctx.restore();
     }

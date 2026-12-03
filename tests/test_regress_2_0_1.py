@@ -13,6 +13,9 @@
   G. 2차 리뷰 반영: 비 UTF-8 이름의 폴더도 기록된다, '노는 프로세스' 신호가 스캔별로 묶인다, 응답 없는 워커의 폴더를
      먼저 보인다, 서버 종료 중에는 되살리지 않는다, 직속 파일만 세는 단위를 강제로 건너뛰면 직속 파일만 빠진다,
      단위가 예외로 끝나도 워커 칸이 비워진다.
+  H. 글꼴(사용자 요청: The.DVC 가 쓰는 글꼴로): Pretendard 원본 파일(고치지 않음)과 라이선스 전문이 패키지에 있고,
+     엣지·포탈이 직접 내려주며(외부 사이트 없음), 포탈→엣지 번들·릴리스 압축본·업그레이드 설치에 모두 실린다.
+     목록에 없는 주소는 내려주지 않는다.
 직접 실행: python3 tests/test_regress_2_0_1.py
 """
 
@@ -693,7 +696,104 @@ def check_g_review2() -> None:
     print("[G1~G6] OK  2차 리뷰 반영 — 비 UTF-8 이름 기록·신호 스캔별 묶음·멈춘 워커 우선 표시·종료 중 되살리지 않음·직속 파일만·칸 정리")
 
 
-SECTIONS = [check_g_review2, check_f_review, check_a_engine_skip, check_b_split_cap, check_c_resume_drops_excluded_units, check_d_server, check_e_api_ui]
+# 공식 배포본(npm pretendard 1.3.9 의 dist/web/variable/woff2/PretendardVariable.woff2)과 같은 파일인지 — 2026-12-03 대조.
+_FONT_SHA256 = "9599f12fd42fc0bce1cd50b47a0c022e108d7aa64dd0d1bb0ed44f3282d900b4"
+
+
+def check_h_font() -> None:
+    import hashlib
+    import io
+    import re
+    import tarfile
+    from isilon_usage import pkgfiles, upgrade
+    from isilon_usage.portal import serve_portal, agent_bundle_bytes
+    # H1 원본 그대로 + 라이선스 전문(저작권 표시·예약된 글꼴 이름·OFL 1.1)
+    with open(os.path.join(HERE, "fonts", "PretendardVariable.woff2"), "rb") as fh:
+        font = fh.read()
+    assert hashlib.sha256(font).hexdigest() == _FONT_SHA256, "글꼴 파일이 공식 배포본과 다름(고치면 'Pretendard' 이름을 쓸 수 없다)"
+    with open(os.path.join(HERE, "fonts", "Pretendard-OFL.txt"), encoding="utf-8") as fh:
+        lic = fh.read()
+    for must in ("Copyright (c) 2021, Kil Hyung-jin", "Reserved Font Name Pretendard", "SIL OPEN FONT LICENSE Version 1.1"):
+        assert must in lic, must
+    # H2 테마: 글꼴 선언이 우리 서버 주소만 가리키고(외부 사이트 없음) 본문 글꼴 첫 자리에 온다 — 두 화면에 같은 선언
+    css = _read("theme.css")
+    face = re.search(r"@font-face\{[^}]*\}", css).group(0)
+    assert 'font-family:"Pretendard Variable"' in face and 'url("/fonts/PretendardVariable.woff2?v=1.3.9")' in face
+    assert "font-display:swap" in face and "font-weight:45 920" in face
+    assert not re.search(r"url\(\s*[\"']?(https?:)?//", css), "테마가 외부 주소를 부른다(폐쇄망에서 안 됨)"
+    assert re.search(r'--sans:"Pretendard Variable","Pretendard",', css)
+    for page in ("dashboard.html", "portal.html"):
+        h = _read(page)
+        assert h.count(face) == 1, page
+        assert not re.search(r"(href|src)=[\"'](https?:)?//", h), page + ": 외부 주소에서 받는 파일"
+    assert 'ctx.font = "600 12px " + _uiFont();' in _read("dashboard.html")          # 캔버스 글자도 같은 글꼴
+    # H3 목록(단일 소스)·번들·포장
+    ship = pkgfiles.shipped_files()
+    assert "fonts/PretendardVariable.woff2" in ship and "fonts/Pretendard-OFL.txt" in ship
+    assert "server.py" in ship and "theme.css" in ship and "pkgfiles.py" in ship
+    assert pkgfiles.static_file("/fonts/../__init__.py") is None and pkgfiles.static_file("/server.py") is None
+    bundle = agent_bundle_bytes()
+    names = tarfile.open(fileobj=io.BytesIO(bundle), mode="r:gz").getnames()
+    assert "isilon_usage/fonts/PretendardVariable.woff2" in names and "isilon_usage/fonts/Pretendard-OFL.txt" in names
+    assert sorted(names) == sorted("isilon_usage/" + r for r in ship)
+    with open(os.path.join(REPO, "setup.cfg"), encoding="utf-8") as fh:
+        assert "fonts/*.woff2, fonts/*.txt" in fh.read()
+    with open(os.path.join(REPO, "tools", "build_synology_spk.py"), encoding="utf-8") as fh:
+        assert "mod.shipped_files(PKG_DIR)" in fh.read()
+    d = tempfile.mkdtemp(prefix="iu201h_")
+    cwd = os.getcwd()
+    servers = []
+    try:
+        # H4 업그레이드 설치: 묶음의 하위 폴더 파일(fonts/…)도 그대로 깔린다
+        members = upgrade._tar_members_from_bytes(bundle)
+        assert members["fonts/PretendardVariable.woff2"] == font and not upgrade.missing_members(members)
+        code = os.path.join(d, "code")
+        os.makedirs(code)
+        upgrade.apply_package(members, code)
+        with open(os.path.join(code, "isilon_usage", "fonts", "PretendardVariable.woff2"), "rb") as fh:
+            assert fh.read() == font
+        assert os.path.isfile(os.path.join(code, "isilon_usage", "fonts", "Pretendard-OFL.txt"))
+        # H5 릴리스 압축본에도 실린다
+        sys.path.insert(0, os.path.join(REPO, "tools"))
+        import make_release
+        out = os.path.join(d, "rel")
+        os.makedirs(out)
+        made = make_release.build_from(REPO, "9.9.9", out)
+        tgz = [p for p in (made if isinstance(made, (list, tuple)) else [made]) if str(p).endswith(".tar.gz")]
+        tgz = tgz[0] if tgz else os.path.join(out, "isilon_usage-9.9.9.tar.gz")
+        rel_names = tarfile.open(tgz, mode="r:gz").getnames()
+        assert "isilon_usage-9.9.9/isilon_usage/fonts/PretendardVariable.woff2" in rel_names
+        assert "isilon_usage-9.9.9/isilon_usage/fonts/Pretendard-OFL.txt" in rel_names
+        # H6 엣지·포탈이 직접 내려준다(같은 내용·형식·보관 시간), 목록 밖 주소는 404
+        os.chdir(d)
+        servers.append(SV.serve(os.path.join(d, "edge"), host="127.0.0.1", port=0, enable_scan=False))
+        servers.append(serve_portal(os.path.join(d, "hq"), host="127.0.0.1", port=0))
+        for h in servers:
+            threading.Thread(target=h.serve_forever, daemon=True).start()
+            base = "http://127.0.0.1:%d" % h.server_address[1]
+            r = urllib.request.urlopen(base + "/fonts/PretendardVariable.woff2?v=1.3.9", timeout=20)
+            assert r.status == 200 and r.headers["Content-Type"] == "font/woff2"
+            assert "max-age=604800" in r.headers["Cache-Control"] and r.headers["X-Content-Type-Options"] == "nosniff"
+            assert r.read() == font
+            r = urllib.request.urlopen(base + "/fonts/Pretendard-OFL.txt", timeout=20)
+            assert r.status == 200 and r.headers["Content-Type"].startswith("text/plain") and b"SIL OPEN FONT LICENSE" in r.read()
+            for bad in ("/fonts/other.woff2", "/fonts/../__init__.py", "/fonts/", "/fonts/..%2fserver.py"):
+                try:
+                    urllib.request.urlopen(base + bad, timeout=20)
+                    raise AssertionError("목록 밖 주소가 열림: " + bad)
+                except urllib.error.HTTPError as e:
+                    assert e.code in (400, 404), (bad, e.code)
+            page = urllib.request.urlopen(base + "/", timeout=20).read().decode("utf-8")
+            assert 'url("/fonts/PretendardVariable.woff2?v=1.3.9")' in page
+    finally:
+        for h in servers:
+            h.shutdown()
+        os.chdir(cwd)
+        shutil.rmtree(d, ignore_errors=True)
+    print("[H1~H6] OK  글꼴 — 공식 원본 그대로·라이선스 전문 동봉, 엣지·포탈 직접 제공(외부 주소 없음), 번들·압축본·업그레이드 설치에 포함")
+
+
+SECTIONS = [check_h_font, check_g_review2, check_f_review, check_a_engine_skip, check_b_split_cap, check_c_resume_drops_excluded_units, check_d_server, check_e_api_ui]
 
 
 def main() -> int:

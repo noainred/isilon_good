@@ -50,6 +50,7 @@ from . import storage_status as storagemod
 from . import auth as authmod
 from . import excludes as exclmod
 from . import mounts as mountsmod
+from . import pkgfiles
 from . import audit as auditmod
 from . import upgrade as upgrademod
 from . import ask as askmod
@@ -4367,6 +4368,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             except OSError:
                 self.send_error(404, "theme.css not found")
+            return
+
+        if path in pkgfiles.STATIC:   # 화면 글꼴(패키지에 실린 파일만 — 목록 밖 주소는 내려주지 않는다)
+            hit = pkgfiles.static_file(path)
+            if hit is None:
+                self.send_error(404, "not found")
+                return
+            body, ctype = hit
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", pkgfiles.STATIC_CACHE)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         if path == "/i18n.js":     # 영어 토글 런타임+사전(단일 소스, 대시보드·포탈 공유)

@@ -401,3 +401,10 @@ for t in tests/test_*.py; do python3 "$t"; done
   `--mount-base` 를 주지 않으면 서버 계정이 읽을 수 있는 어떤 경로든 스캔할 수
   있습니다. 폴더 탐색기는 디렉터리 이름만 나열하며 파일 내용은 읽지 않습니다.
 - 스캔 프로세스는 마운트를 읽을 수 있는 계정 권한으로 실행하세요(NFS/SMB 권한).
+
+## 함께 배포되는 제3자 구성요소
+
+- **Pretendard** 글꼴(화면 본문) — Copyright (c) 2021 Kil Hyung-jin, with Reserved Font Name Pretendard.
+  [SIL Open Font License 1.1](isilon_usage/fonts/Pretendard-OFL.txt) 로 배포되는 글꼴이며, 원본 파일을 고치지 않고
+  그대로 싣습니다(`isilon_usage/fonts/PretendardVariable.woff2`). 이 글꼴 파일에는 본 프로그램의 라이선스가 아니라
+  위 SIL OFL 1.1 이 적용됩니다. 엣지·포탈이 직접 내려주므로 화면은 외부 사이트에 접속하지 않습니다.
