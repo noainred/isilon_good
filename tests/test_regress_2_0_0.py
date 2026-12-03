@@ -522,6 +522,33 @@ def check_g_cli_ui() -> None:
         assert rl.returncode == 0 and "쓰지 않습니다" in rl.stderr, (rl.returncode, rl.stderr)
     finally:
         shutil.rmtree(d, ignore_errors=True)
+    # G4 거대 디렉터리 측정 도구(tools/bench_flatdir.py) — 읽기 전용, 같은 폴더로 확인된 마운트만 사용
+    d = tempfile.mkdtemp(prefix="iu20g4_")
+    try:
+        flat = os.path.join(d, "flat")
+        os.makedirs(os.path.join(flat, "sub"))
+        for i in range(900):
+            with open(os.path.join(flat, "f%04d" % i), "w") as fh:
+                fh.write("x")
+        os.symlink(flat, os.path.join(d, "alias"))
+        before = sorted(os.listdir(flat))
+        tool = os.path.join(REPO, "tools", "bench_flatdir.py")
+
+        def bench(*args):
+            return subprocess.run([sys.executable, tool] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  cwd=d, universal_newlines=True)
+        r = bench(flat, "--processes", "3", "--seq", "100", "--sample", "500", "--chunk", "100", "--list-all",
+                  "--mount", os.path.join(d, "alias"), "--mount", d)
+        assert r.returncode == 0, r.stderr
+        for t in ("① 이름만 읽기        : 901개", "② 지금 방식(차례로)  : 100개", "③ 나눠 훑기          : 500개",
+                  "마운트 2개", "결과: 나눠 훑기는 지금 방식의", "전체 901개 예상"):
+            assert t in r.stdout, (t, r.stdout)
+        assert "쓰지 않습니다" in r.stderr and sorted(os.listdir(flat)) == before        # 다른 폴더는 제외·아무것도 안 바꿈
+        assert bench(os.path.join(d, "nope")).returncode == 2
+        small = bench(os.path.join(flat, "sub"))
+        assert small.returncode == 0 and "잴 것이 없습니다" in small.stdout
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
     dh, css, js = _read("dashboard.html"), _read("theme.css"), _read("i18n_en.js")
     for s in ('id="setNodeMounts"', 'id="setNodeMountsCheck"', 'id="optMounts"', 'id="mountCard"', "function mountStatsHtml(ms, running)",
               "function mountStatsOf(r)", "function fillOptMounts(n)", "mounts: optMountsValue(),", "${mountRunBox(r)}",
@@ -532,7 +559,7 @@ def check_g_cli_ui() -> None:
     assert ".mnttable" in css and ".mntbox" in css
     assert '"분산 마운트별 처리": ' in js
     assert __version__.split(".")[0] == "2"
-    print("[G1~G3] OK  CLI(마운트 지점을 받아 확인·합계 동일·마운트별 출력)·화면(설정·새 스캔·진행 카드·분석 카드)")
+    print("[G1~G4] OK  CLI(마운트 지점을 받아 확인·합계 동일·마운트별 출력)·거대 디렉터리 측정 도구·화면(설정·새 스캔·진행 카드·분석 카드)")
 
 
 def check_h_respill() -> None:
