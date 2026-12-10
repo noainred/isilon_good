@@ -110,6 +110,13 @@ DEFAULTS: dict = {
     "scan_exclude": [],                 # 스캔에서 뺄 디렉터리(절대 경로·이름·패턴, excludes.py) — 모든 스캔의 기본값
     "skip_dir_minutes": 0,              # 한 폴더에서 이 분을 넘기면 자동으로 건너뜀(0=끔) — 빠른 병렬 스캔(pscan)
     "node_mounts": [],                  # 분산 마운트 — 같은 저장소를 다른 노드로 마운트한 경로들(mounts.py, pscan 이 나눠 훑는다)
+    # 파일 찾기(2.1.0, findfiles.py) — 스캔하면서 파일 이름을 찾아 목록을 저장한다(빠른 병렬 스캔)
+    "find_patterns": [],                # 기본으로 찾을 이름(한 줄에 하나 — 특수문자는 글자 그대로, * ? 만 와일드카드)
+    "find_case": True,                  # 대소문자 구분
+    "find_mode": "exact",               # exact=이름 전체가 같을 때 / contains=이름에 들어 있을 때
+    "find_dir": "",                     # 찾은 목록을 저장할 폴더(빈 값=<데이터 폴더>/found)
+    "find_auto": False,                 # 예약·포털·반복 스캔에도 기본 이름으로 찾기
+    "find_delete": False,               # 찾은 파일 지우기 허용(기본 꺼짐 — 스캔 대상에 쓰는 유일한 기능, 2.2.0)
     "top_n": 20,                        # 상위 디렉터리 표시 개수
     "refresh_ms": 1500,                 # 대시보드 자동 새로고침 주기(ms)
     "scan_workers": 4,                  # 동시 스캔 스레드 수(디렉터리 단위 병렬, NFS 가속, 더 올릴수록 빠름)
@@ -276,6 +283,19 @@ def sanitize(raw: dict) -> dict:
     s["scan_exclude"] = _excl.normalize(s.get("scan_exclude"))[:_excl.MAX_RULES]
     from . import mounts as _mnt      # 분산 마운트 — 전체 경로만, 상한까지
     s["node_mounts"] = [m for m in _mnt.normalize(s.get("node_mounts")) if m.startswith("/") and m != "/"][:_mnt.MAX_MOUNTS]
+
+    from . import findfiles as _ff    # 파일 찾기 — 잘못된 값은 빈 목록(저장할 때는 서버가 사유를 알린다)
+    s["find_case"] = s.get("find_case", True) is not False
+    s["find_mode"] = "contains" if s.get("find_mode") == "contains" else "exact"
+    _fp = s.get("find_patterns")
+    _fs, _fe = _ff.normalize_spec({"patterns": _fp if isinstance(_fp, (list, tuple, str)) else [],
+                                   "case": s["find_case"], "mode": s["find_mode"]})
+    s["find_patterns"] = list(_fs["patterns"]) if (_fs and not _fe) else []
+    _fd = s.get("find_dir")
+    _fd = _fd.strip() if isinstance(_fd, str) else ""
+    s["find_dir"] = os.path.abspath(_fd) if (_fd.startswith("/") and "\x00" not in _fd) else ""
+    s["find_auto"] = s.get("find_auto") is True
+    s["find_delete"] = s.get("find_delete") is True
 
     s["schedules"] = _sanitize_schedules(s.get("schedules"))
     s["storage_arrays"] = _sanitize_storage_arrays(s.get("storage_arrays"))

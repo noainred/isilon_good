@@ -216,6 +216,17 @@ canvas{ width:100%; height:90px; display:block; }
 .slowlist li:last-child{ border-bottom:0; }
 .slowlist .slowrow{ display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; justify-content:space-between; }
 .slowlist .linkbtn{ min-height:44px; }
+/* ── 하위 폴더별 작업 분배(2.4.0) — 빠른 병렬 스캔이 도는 동안 ── */
+.dkpis{ display:grid; grid-template-columns:repeat(auto-fit, minmax(160px,1fr)); gap:10px; margin-bottom:12px; }
+.dkpi{ background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+.dkpi .dl{ font-size:12.5px; color:var(--muted); }
+.dkpi .dv{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; line-height:1.35; }
+.dkpi .ds{ font-size:12px; color:var(--muted); }
+.dunop{ display:flex; align-items:center; justify-content:flex-end; gap:8px; }
+.dunop .bar{ width:72px; flex:none; }
+.distev{ margin:4px 0 0; padding:0; list-style:none; }
+.distev li{ padding:7px 0; border-bottom:1px solid var(--line); font-size:13px; overflow-wrap:anywhere; }
+.distev li:last-child{ border-bottom:0; }
 .attnlist{ margin:0; padding:0; list-style:none; display:flex; flex-direction:column; }
 .attnlist li{ display:flex; flex-direction:column; gap:4px; padding:12px 0; border-bottom:1px solid var(--line); }
 .attnlist li:first-child{ padding-top:0; }
