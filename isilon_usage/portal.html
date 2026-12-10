@@ -2004,7 +2004,8 @@ function _foRootRows(r){
     const names=(x.patterns||[]).map((p,i)=>`<span class="pill mono" translate="no" title="${escAttr(_foPat(p))}">${_he(_foPat(p))} <b>${fmtNum((x.n||[])[i]||0)}</b></span>`).join(" ");
     const ponly=(x.patterns||[]).length===1&&x.patterns[0]==="*";
     const cond=(ponly?"":((x.case?"":"대소문자 무시 · ")+(x.mode==="contains"?"이름에 들어 있음":"이름 전체가 같음")))
-      +(x.period?((ponly?"":" · ")+"기간: "+_foPeriod(x.period)+" (이 브라우저의 시각)"):"");
+      +(x.period?((ponly?"":" · ")+"기간: "+_foPeriod(x.period)+" (이 브라우저의 시각)"):"")
+      +(x.count_only?" · 목록 없이 수·용량만(파일 목록·지우기 없음)":"");   // 2.7.0
     return `<div style="padding:8px 0; border-top:1px solid var(--line);">
       <div style="display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline;">
         <span class="mono" style="overflow-wrap:anywhere; font-weight:600;" translate="no">${_he(x.root_path||"")}</span>

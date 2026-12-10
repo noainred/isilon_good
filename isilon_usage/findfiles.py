@@ -143,6 +143,15 @@ def btime_why(spec, path):
     return "생성된 시각으로는 찾을 수 없습니다 — %s 기준을 ‘수정된 시각’이나 ‘변경된 시각’으로 바꾸세요." % pr["why"]
 
 
+def count_only(spec) -> bool:
+    """목록 없이 수·용량만 센 조건인가(2.7.0) — 파일마다의 줄이 없어 목록 보기·내려받기·지우기를 할 수 없다."""
+    return bool(isinstance(spec, dict) and spec.get("list") is False)
+
+
+COUNT_ONLY_WHY = ("목록 없이 수·용량만 센 스캔입니다 — 파일마다의 목록이 없어 목록 보기·내려받기·지우기를 할 수 없습니다. "
+                  "목록이 필요하면 ‘목록으로 저장’으로 다시 스캔하세요.")
+
+
 BULK_ROOT_WHY = ("이름 없이 기간만으로 찾은 목록입니다 — 스캔 경로 전체를 한 번에 지우거나 지우기 스크립트로 내려받을 수 없습니다. "
                  "폴더를 하나 골라 그 아래만 하거나, 목록에서 골라서 하세요.")
 
@@ -158,7 +167,7 @@ def spec_text(spec) -> str:
         return ""
     per = _period_of(spec)
     names = "모든 이름" if period_only(spec) else "이름 %d개" % len(spec.get("patterns") or [])
-    return names + ((" · " + period_text(per)) if per else "")
+    return names + ((" · " + period_text(per)) if per else "") + (" · 목록 없이 수·용량만" if count_only(spec) else "")
 
 
 def pattern_label(p) -> str:
@@ -184,7 +193,8 @@ def normalize_spec(raw):
     """입력을 정리한다 → (spec 또는 None, 오류 문장 또는 None).
 
     raw: {"patterns": [이름…] 또는 줄바꿈으로 나눈 문자열, "case": 대소문자 구분(기본 True),
-          "mode": "exact"(이름 전체) | "contains"(이름에 들어 있음), "period": 기간 조건(normalize_period, 없어도 된다)}.
+          "mode": "exact"(이름 전체) | "contains"(이름에 들어 있음), "period": 기간 조건(normalize_period, 없어도 된다),
+          "list": False 면 목록 없이 수·용량만 센다(2.7.0 — 파일마다의 줄을 쓰지 않고 폴더별 합계만 남긴다)}.
     이름과 기간을 둘 다 주면 둘 다 맞는 파일만 찾는다. 기간만 주면 이름과 상관없이 찾는다(찾는 이름 = ``*`` 하나).
     찾을 이름도 기간도 없으면 (None, None).
     """
@@ -235,6 +245,8 @@ def normalize_spec(raw):
     spec = {"patterns": out, "case": raw.get("case", True) is not False, "mode": mode}
     if period is not None:
         spec["period"] = period
+    if raw.get("list") is False:            # 목록 없이 수·용량만(2.7.0) — 켰을 때만 적는다(예전 조건과 같은 모양)
+        spec["list"] = False
     return spec, None
 
 
@@ -449,6 +461,7 @@ class UnitWriter:
     def __init__(self, spec, part: str, unit_path: str) -> None:
         self.match = cached_matcher(spec)
         self.when = time_filter(_period_of(spec))      # 기간 조건(없으면 None) — 이름이 맞은 파일에만 부른다
+        self.nolist = count_only(spec)                 # 목록 없이 수·용량만 — 폴더 머리줄(이름별 수·바이트)만 쓴다
         self.dir = spec["dir"]
         self.part = part
         self.min_free = int(spec.get("min_free", MIN_FREE_BYTES) or 0)
@@ -514,7 +527,7 @@ class UnitWriter:
             self._free_check()
         rel = d[len(self._base):] if d.startswith(self._base) else ("" if d == self.unit else d)
         out = [json.dumps({"d": rel, "k": blk[0], "c": [[pi, a[0], a[1]] for pi, a in sorted(agg.items())]})]
-        for it in items:
+        for it in (() if self.nolist else items):       # 목록 없이: 폴더별 합계(머리줄)만 — 하위 폴더별 표는 그대로 나온다
             row = [it[0], it[1], it[2], it[3], it[4], _typ(it[5])]
             if len(it) > 6 and it[6] >= 0:
                 row.append(it[6])
@@ -630,6 +643,8 @@ class Collector:
         per = _period_of(spec)
         if per is not None:
             out["period"] = per
+        if count_only(spec):
+            out["list"] = False
         return out
 
     def _zero(self) -> None:
@@ -834,7 +849,7 @@ class Collector:
 
     def summary(self) -> dict:
         return {"patterns": list(self.spec["patterns"]), "case": self.spec["case"], "mode": self.spec["mode"],
-                "period": self.spec.get("period"),
+                "period": self.spec.get("period"), "list": not count_only(self.spec),
                 "dir": self.dir, "n": list(self.n), "b": list(self.b), "total": sum(self.n),
                 "bytes": sum(self.b), "parts": self.parts, "err": self.err, "lost": self.lost,
                 "per_top": [{"path": k_, "n": v[0], "b": v[1]} for k_, v in sorted(self.per_top.items())]}
@@ -945,7 +960,7 @@ def read_summary(found_dir: str):
         lost += e["x"]
         err = err or e["e"]
     return {"patterns": spec["patterns"], "case": spec.get("case", True), "mode": spec.get("mode", "exact"),
-            "period": _period_of(spec),
+            "period": _period_of(spec), "list": not count_only(spec),
             "dir": found_dir, "n": n, "b": b, "total": sum(n), "bytes": sum(b), "parts": parts, "err": err,
             "lost": lost, "complete": False}
 

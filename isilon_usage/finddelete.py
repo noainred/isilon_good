@@ -344,6 +344,7 @@ class Job:
         self._run = None                                   # 이번 실행(시작·이어하기 한 번)의 수
         self._first = True                                 # 이번 실행이 이 작업의 첫 실행인가
         self._base = None                                  # 이번 실행을 시작할 때 이 폴더의 누적 결과
+        self._tally = False                                # 이번 실행의 결과를 아직 누적 결과에 다시 세어 넣지 않았다
         self._saved = 0.0
         self._t_run = 0.0
         self._t_rate = (0.0, 0)
@@ -460,6 +461,7 @@ class Job:
         self._want = None
         self._first = self.runs == 0
         self.runs += 1
+        self._tally = True
         self._run = {"done": 0, "prev": {FAILED: 0, PENDING: 0}, DELETED: 0, GONE: 0, CHANGED: 0, FAILED: 0,
                      UNSAFE: 0, PENDING: 0}
         self._thread = threading.Thread(target=self._runner, name="find-del-run", daemon=True)
@@ -792,7 +794,10 @@ class Manager:
     def totals(self, found_dir: str) -> dict:
         with self._lock:
             j = self._job
-            if j is not None and j.found_dir == found_dir and j.state in ("running", "pausing"):
+            # 도는 동안, 그리고 끝난 뒤 누적 결과를 다시 셀 때까지(_job_ended)는 '시작할 때 값 + 이번 실행에서 한 것' —
+            # 상태는 먼저 '끝남'으로 바뀌고 다시 세기는 그 뒤(작업 파일 저장 다음)라, 그 사이의 조회가 시작 전 값을
+            # 받았다(화면은 '끝남'을 보면 더 묻지 않아 옛 누적 수가 그대로 남았다 — 저장이 느린 곳에서, 2.7.0)
+            if j is not None and j.found_dir == found_dir and (j.state in ("running", "pausing") or j._tally):
                 lt = j.live_totals()
                 if lt:
                     return lt
@@ -1026,6 +1031,7 @@ class Manager:
 
     def _job_ended(self, j: Job, state: str, cnt: dict, why) -> None:
         self._recount(j.found_dir)
+        j._tally = False                            # 다시 센 값이 기억됐다 — 이제부터는 그 값을 쓴다
         self._audit("find_delete_" + state, state not in ("error",),
                     "scan=%s 지움 %d/%d · 없음 %d · 달라짐 %d · 못 지움 %d · 경로 바뀜 %d%s%s"
                     % (j.scan_id, cnt["deleted"], cnt["count"], cnt["gone"], cnt["changed"], cnt["failed"],

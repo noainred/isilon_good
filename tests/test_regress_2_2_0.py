@@ -93,7 +93,12 @@ class _M:
         while time.time() < end:
             j = self.m.current()
             if j is not None and j.state in states:
-                time.sleep(0.02)                    # 끝 상태를 남기고 정리할 틈
+                # 끝 상태를 남기고(작업 파일 저장·기록·집계) 정리할 때까지 기다린다 — 상태는 메모리에서 먼저 바뀌고 저장은
+                # 그 뒤라, 정해진 시간(0.02초)만 쉬면 저장(fsync)이 느린 곳에서 '저장 전' 파일을 읽었다(CI 에서 드물게 실패)
+                th = j._thread
+                if th is not None and j.state not in ("counting", "running", "pausing"):
+                    th.join(30)
+                time.sleep(0.02)
                 return j.public()
             time.sleep(0.01)
         raise AssertionError("시간 초과: %s" % (j and j.state))

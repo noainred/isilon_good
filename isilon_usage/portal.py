@@ -503,6 +503,7 @@ def _sanitize_find(fi):
             "case": fi.get("case", True) is not False,
             "mode": "contains" if fi.get("mode") == "contains" else "exact",
             "period": _sanitize_period(fi.get("period")),   # 기간 조건(2.5.0) — 구버전 엣지는 없음(None)
+            "count_only": fi.get("count_only") is True,     # 목록 없이 수·용량만(2.7.0) — 구버전 엣지는 없음(False)
             "bytes": _count(fi.get("bytes")) or 0, "lost": _count(fi.get("lost")) or 0,
             "deleted": _count(fi.get("deleted")),           # 구버전 엣지(2.2 이하)는 없음 → None('모름')
             "err": _short(fi.get("err"), 300), "ok": fi.get("ok", True) is not False,
@@ -3493,6 +3494,7 @@ class PortalController:
                           "finished_at": _ts(rt.get("finished_at")), "updated_at": _ts(rt.get("updated_at")),
                           "patterns": fi["patterns"], "n": fi["n"], "case": fi["case"], "mode": fi["mode"],
                           "period": fi.get("period"),
+                          "count_only": bool(fi.get("count_only")),
                           "found": fi["total"], "found_bytes": fi["bytes"], "deleted": fi.get("deleted"),
                           "lost": fi["lost"], "err": fi.get("err"), "complete": fi["complete"]})
             for p_, k_ in zip(fi["patterns"], fi["n"]):
