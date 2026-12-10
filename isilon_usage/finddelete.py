@@ -344,7 +344,7 @@ class Job:
         self._run = None                                   # 이번 실행(시작·이어하기 한 번)의 수
         self._first = True                                 # 이번 실행이 이 작업의 첫 실행인가
         self._base = None                                  # 이번 실행을 시작할 때 이 폴더의 누적 결과
-        self._tally = False                                # 이번 실행의 결과를 아직 누적 결과에 다시 세어 넣지 않았다
+        self._tally = 0                                    # 누적 결과에 아직 다시 세어 넣지 않은 실행의 번호(0 = 없음)
         self._saved = 0.0
         self._t_run = 0.0
         self._t_rate = (0.0, 0)
@@ -461,7 +461,7 @@ class Job:
         self._want = None
         self._first = self.runs == 0
         self.runs += 1
-        self._tally = True
+        self._tally = self.runs
         self._run = {"done": 0, "prev": {FAILED: 0, PENDING: 0}, DELETED: 0, GONE: 0, CHANGED: 0, FAILED: 0,
                      UNSAFE: 0, PENDING: 0}
         self._thread = threading.Thread(target=self._runner, name="find-del-run", daemon=True)
@@ -469,6 +469,7 @@ class Job:
 
     def _finish(self, state: str, err=None, note=None) -> None:
         with self._lock:
+            run = self.runs                    # 끝 상태가 보이기 전에 잡는다(보이자마자 이어 하기가 다음 실행을 시작할 수 있다)
             if state == "paused" and self.count and self.done >= self.count:
                 state = "done"                 # 멈춤을 누른 사이에 다 끝났다
             if state == "done" and self.done < self.count and not note:
@@ -487,9 +488,16 @@ class Job:
             self.rate = 0.0
             self.cur = None
             cnt = self._counts()
-        self.save()
-        self.log(state, err=err, note=note, **cnt)
-        self.mgr._job_ended(self, state, cnt, err or note)
+        try:
+            self.save()
+            self.log(state, err=err, note=note, **cnt)
+            self.mgr._job_ended(self, state, cnt, err or note)
+        finally:
+            # 다시 센 값이 기억됐다(또는 세지 못했다) — 이 실행의 표시만 내린다. 멈춤이 보이자마자 이어 하기가 들어와
+            # 다음 실행이 이미 시작됐으면 그 실행의 표시는 건드리지 않는다
+            with self._lock:
+                if self._tally == run:
+                    self._tally = 0
 
     def _runner(self) -> None:
         if self.span is None:
@@ -1031,7 +1039,6 @@ class Manager:
 
     def _job_ended(self, j: Job, state: str, cnt: dict, why) -> None:
         self._recount(j.found_dir)
-        j._tally = False                            # 다시 센 값이 기억됐다 — 이제부터는 그 값을 쓴다
         self._audit("find_delete_" + state, state not in ("error",),
                     "scan=%s 지움 %d/%d · 없음 %d · 달라짐 %d · 못 지움 %d · 경로 바뀜 %d%s%s"
                     % (j.scan_id, cnt["deleted"], cnt["count"], cnt["gone"], cnt["changed"], cnt["failed"],

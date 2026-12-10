@@ -238,7 +238,12 @@ def check_cd_server() -> None:
         tr = get("/api/find/tree?scan=%d" % sid)
         assert tr["ok"] and tr["total"][0] == f["total"] and sorted(c["name"] for c in tr["children"]) == ["a", "b", "c"], tr
         assert sum(c["n"] for c in tr["children"]) == f["total"] and sum(c["b"] for c in tr["children"]) == f["bytes"]
-        ls = get("/api/find/list?scan=%d" % sid)
+        o_lf = FF.list_found                                     # 항목 줄이 없다 — 조각(머리줄 전부)을 읽지 않고 답한다
+        FF.list_found = lambda *a, **k: (_ for _ in ()).throw(AssertionError("목록 없이 센 스캔의 조각을 읽었다"))
+        try:
+            ls = get("/api/find/list?scan=%d" % sid)
+        finally:
+            FF.list_found = o_lf
         assert ls["ok"] and ls["rows"] == [] and ls["more"] is False and ls["list_why"] == FF.COUNT_ONLY_WHY, ls
         for fmt in ("csv", "paths", "paths0", "sh"):
             code, body = get("/api/find/export?scan=%d&fmt=%s" % (sid, fmt), raw=True)
@@ -271,10 +276,46 @@ def check_cd_server() -> None:
             and hf["dir"] is None and hf["names_more"] == 0, hf
         assert [(x["name"], x["n"], x["bytes"]) for x in hf["names"]] == [
             ("*.log", want["*.log"][0], want["*.log"][1]), ("*.dat", want["*.dat"][0], want["*.dat"][1])], hf["names"]
+        assert hf["text"].startswith("찾은 파일 %s개(" % "{:,}".format(tot)) and "일부만" not in hf["text"] \
+            and hf["text"].endswith("이름 2개 · 목록 없이 수·용량만"), hf["text"]
+        # 웹훅의 사람이 읽는 한 줄(text — Slack 은 이것만 보인다)에도 찾은 결과가 붙는다. 찾기가 없으면 예전과 같다
+        sent = []
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        o_open = NT.netutil.urlopen
+        NT.netutil.urlopen = lambda req, timeout=None: sent.append(json.loads(req.data.decode("utf-8"))) or _Resp()
+        try:
+            assert o_send("http://127.0.0.1:9/hook", hk) is True
+            assert o_send("http://127.0.0.1:9/hook", dict(hk, find=None)) is True
+            assert o_send("http://127.0.0.1:9/hook", dict(hk, text="내가 정한 글")) is True
+        finally:
+            NT.netutil.urlopen = o_open
+        assert sent[0]["text"].endswith(" · " + hf["text"]) and sent[0]["text"].startswith("[isilon_usage] 스캔 done"), sent[0]["text"]
+        assert "찾은 파일" not in sent[1]["text"] and sent[2]["text"] == "내가 정한 글", (sent[1]["text"], sent[2]["text"])
+        # 끝까지 가지 않은 스캔의 수는 일부다 — 제목에 '일부만', 하나도 못 찾았으면 제목에는 적지 않는다(본문에는 있다)
+        o_fn = ctl._find_notice
+        try:
+            for tot_, want_subj in ((5, "찾은 파일 5개(50 B, 일부만)"), (0, None)):
+                ctl._find_notice = lambda row, t=tot_: dict(hf, total=t, bytes=t * 10, complete=False, names=[], names_more=0)
+                k = len(mails)
+                ctl._on_scan_finished(sid)
+                wait_notice(k + 1)
+                subj, body = mails[k]
+                assert (want_subj in subj) if want_subj else ("찾은 파일" not in subj), subj
+                assert "일부만 찾은 값" in body, body
+        finally:
+            ctl._find_notice = o_fn
+        base_n = len(mails)                                       # 여기까지 온 알림 수(아래는 여기서부터 센다)
 
         # 목록으로 저장한 스캔 — 예전처럼 다 되고, 알림에는 목록 폴더가 적힌다
         sid2 = scan({"patterns": ["*.dat"]})
-        wait_notice(2)
+        wait_notice(base_n + 1)
         sm2 = get("/api/find/summary?scan=%d" % sid2)
         assert sm2["find"]["count_only"] is False and sm2["list_why"] is None, sm2["find"]
         ls2 = get("/api/find/list?scan=%d" % sid2)
@@ -283,17 +324,19 @@ def check_cd_server() -> None:
         assert code == 200 and body2.count(b"\n") >= 60, code
         s = get("/api/find/delete/status?scan=%d" % sid2)
         assert s["can"] is True and s["dry_can"] is True, s.get("why")
-        subj, body = mails[1]
-        assert "찾은 파일 60개" in subj and "저장하지 않음" not in body and sm2["find"]["dir"] in body, (subj, body)
-        assert hooks[1]["find"]["count_only"] is False and hooks[1]["find"]["dir"] == sm2["find"]["dir"]
+        subj, body = mails[base_n]
+        assert "찾은 파일 60개" in subj and "일부만" not in subj and "저장하지 않음" not in body \
+            and sm2["find"]["dir"] in body, (subj, body)
+        assert hooks[base_n]["find"]["count_only"] is False and hooks[base_n]["find"]["dir"] == sm2["find"]["dir"]
 
         # 찾기를 하지 않은 스캔 — 알림은 예전과 같다(찾기 줄 없음)
         st, j = post("/api/scan/start", {"path": root, "engine": "pscan", "find": False})
         assert st == 200 and j["ok"], (st, j)
         wait_done(j["scan_id"])
-        wait_notice(3)
-        subj, body = mails[2]
-        assert "찾은 파일" not in subj and "파일 찾기" not in body and hooks[2]["find"] is None, (subj, hooks[2].get("find"))
+        wait_notice(base_n + 2)
+        subj, body = mails[base_n + 1]
+        assert "찾은 파일" not in subj and "파일 찾기" not in body and hooks[base_n + 1]["find"] is None, \
+            (subj, hooks[base_n + 1].get("find"))
         assert ctl._find_notice_text(None) == ""
 
         # 설정의 기본 찾기(예약·포털·반복 스캔) — find_count_only
@@ -392,7 +435,7 @@ def check_g_totals_after_done() -> None:
         assert st["job"]["state"] == "done" and st["totals"]["deleted"] == 60, st["totals"]
         gate.set()
         j._thread.join(20)
-        assert not j._thread.is_alive() and j._tally is False
+        assert not j._thread.is_alive() and not j._tally
         assert m.totals(fdir) == {"deleted": 60, "gone": 0, "changed": 0, "failed": 0, "unsafe": 0, "pending": 0}
         assert FD.count_status(fdir)["deleted"] == 60                # 다시 센 값(파일 기준)과 같다
     finally:
