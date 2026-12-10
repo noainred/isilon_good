@@ -257,9 +257,12 @@ def check_b_engine() -> None:
 
 # ---------------------------------------------------------------- C
 def _tree_c(root, big_dirs=60, big_files=50):
-    for a in range(8):
-        for b in range(6):
-            d = "%s/small%d/s%d" % (root, a, b)
+    # 1단계 폴더를 프로세스×4(=16)개 넘게 둔다 — 그러면 미리 펼치지 않아 big 이 통째로 한 단위로 남는다. 그보다 적으면
+    # 폴더가 나열되는 순서(파일시스템마다 다르다)에 따라 big 이 미리 펼쳐져 '다시 나누기'가 일어나지 않기도 한다
+    # (CI 에서 실제로 그랬다 — 2.1.0 첫 푸시의 실패 원인).
+    for a in range(20):
+        for b in range(3):
+            d = "%s/small%02d/s%d" % (root, a, b)
             for k in range(15):
                 _mk("%s/f%d.dat" % (d, k), 1)
             _mk(d + "/!Readme.txt", 5)
