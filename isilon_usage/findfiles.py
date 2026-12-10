@@ -44,12 +44,27 @@ READ_BUDGET_SECS = 8.0           # 화면 요청 하나가 조각 파일을 읽�
 MAX_KIDS = 100000                # 폴더별 묶음에서 이름을 따로 세는 하위 폴더 수 상한(넘는 것은 '그 밖'으로 합친다)
 MAX_CHILD_ROWS = 2000            # 한 번에 돌려주는 하위 폴더 줄 수(찾은 수가 많은 순)
 
+# 찾은 파일 지우기(finddelete.py)가 같은 폴더에 남기는 파일 — 조각마다 줄별 결과(<조각>.del), 작업 상태, 작업 기록
+DEL_EXT = ".del"
+DEL_JOB = "delete_job.json"
+DEL_LOG = "delete_log.jsonl"
+
 # 이 프로그램이 저장 폴더에 만드는 파일 이름 — 정리(새 스캔·임시 파일 청소·스캔 기록 삭제)는 이 이름만 지운다
-_OURS_RX = re.compile(r"^(?:(?:u\d+|s\d+|root)\.jsonl\.gz(?:\.tmp|\.filter\.tmp)?|summary\.json\.tmp|\.probe-\d+\.tmp)$")
+_OURS_RX = re.compile(r"^(?:(?:u\d+|s\d+|root)\.(?:jsonl\.gz(?:\.tmp|\.filter\.tmp)?|del)|summary\.json\.tmp"
+                      r"|delete_job\.json\.tmp|\.probe-\d+\.tmp)$")
 
 
 def is_ours(name: str) -> bool:
-    return name in (MANIFEST, SPEC, SUMMARY) or _OURS_RX.match(name) is not None
+    return name in (MANIFEST, SPEC, SUMMARY, DEL_JOB, DEL_LOG) or _OURS_RX.match(name) is not None
+
+
+def has_delete_records(found_dir: str) -> bool:
+    """이 폴더의 목록으로 파일을 지운 적이 있는가(줄별 결과 파일이 있다). 그런 폴더는 정리하지 않는다 — 무엇을 지웠는지의
+    기록이 목록(조각)과 줄별 결과가 함께 있어야 읽히기 때문이다."""
+    try:
+        return any(n.endswith(DEL_EXT) and is_ours(n) for n in os.listdir(found_dir))
+    except OSError:
+        return False
 
 
 class _Budget(Exception):
@@ -471,7 +486,10 @@ class Collector:
             json.dump(self.spec, fh, ensure_ascii=True)
 
     def _wipe(self) -> None:
-        """새 스캔 — 이 폴더에 남은 우리 파일만 지운다(이름이 우리 것인 파일만 — 다른 파일은 건드리지 않는다)."""
+        """새 스캔 — 이 폴더에 남은 우리 파일만 지운다(이름이 우리 것인 파일만 — 다른 파일은 건드리지 않는다).
+        이 폴더의 목록으로 파일을 지운 기록이 있으면 덮어쓰지 않는다(찾기 없이 스캔만 한다 — 기록을 지키는 쪽)."""
+        if has_delete_records(self.dir):
+            raise ValueError("이 폴더에는 파일을 지운 기록이 있어 새 목록으로 덮어쓰지 않습니다")
         for name in os.listdir(self.dir):
             if is_ours(name):
                 _rm(os.path.join(self.dir, name))
@@ -986,6 +1004,29 @@ def iter_found(found_dir: str, path: str, pidx=None):
             continue
 
 
+def iter_picked(found_dir: str, picks):
+    """고른 줄만 차례로: picks = [(조각 이름, 줄 번호)…] → iter_found 와 같은 모양. 장부에 없는 조각 이름은 버린다
+    (조각 이름은 장부를 읽을 때 '이 폴더 안의 우리 파일'로 확인된 것만 남는다)."""
+    want: dict = {}
+    for f, i in picks:
+        want.setdefault(f, set()).add(int(i))
+    ents = {e["f"]: e for e in read_manifest(found_dir) if e.get("f")}
+    for f in sorted(want):
+        e = ents.get(f)
+        if e is None:
+            continue
+        lines = want[f]
+        last = max(lines)
+        try:
+            for d, i, rec in _part_items(os.path.join(found_dir, f), e["p"], True, e["p"], None, [0]):
+                if i in lines:
+                    yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5]
+                if i >= last:
+                    break
+        except (OSError, EOFError):
+            continue
+
+
 def list_found(found_dir: str, path: str, pidx=None, offset: int = 0, limit: int = 100,
                budget: float = READ_BUDGET_SECS, info=None) -> list:
     """path 아래에서 찾은 항목의 한 쪽(page). 단위 전체가 path 아래면 장부의 수만 보고 통째로 건너뛰고, 조각 안에서는
@@ -1069,8 +1110,11 @@ def probe_dir(path: str, scan_roots=()) -> dict:
 
 def remove_run_dir(found_dir: str) -> bool:
     """스캔 하나의 찾기 결과 폴더를 지운다(스캔 기록을 지울 때) — 우리가 만든 파일만 지우고, 다른 파일이 있으면
-    폴더는 남긴다. 조건 파일(spec.json)이 없는 폴더는 우리 것이 아니므로 건드리지 않는다."""
+    폴더는 남긴다. 조건 파일(spec.json)이 없는 폴더는 우리 것이 아니므로 건드리지 않는다. 이 목록으로 파일을 지운
+    기록이 있으면 통째로 남긴다(무엇을 지웠는지의 기록 — 스캔 기록을 지워도 사라지지 않게)."""
     if not found_dir or not os.path.isfile(os.path.join(found_dir, SPEC)):
+        return False
+    if has_delete_records(found_dir):
         return False
     try:
         names = os.listdir(found_dir)

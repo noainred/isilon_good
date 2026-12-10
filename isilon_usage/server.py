@@ -50,6 +50,8 @@ from . import storage_status as storagemod
 from . import auth as authmod
 from . import excludes as exclmod
 from . import mounts as mountsmod
+from . import finddelete as finddelmod
+from . import findexport as findexpmod
 from . import findfiles as findmod
 from . import pkgfiles
 from . import audit as auditmod
@@ -216,6 +218,8 @@ OP_PROTECTED_POSTS = frozenset({
     "/api/scan/delete", "/api/prune", "/api/upgrade/install",
     "/api/troubleshoot/history/clear", "/api/gentest/start",
     "/api/mounts/check", "/api/find/probe",
+    # 찾은 파일 지우기(2.2.0) — 준비·시작·이어하기·그만두기는 로그인한 사람만. 멈춤(pause)은 누구나(멈추는 쪽은 막지 않는다)
+    "/api/find/delete/prepare", "/api/find/delete/start", "/api/find/delete/resume", "/api/find/delete/cancel",
 })
 
 
@@ -1341,6 +1345,8 @@ class ScanController:
         # (지난 실행의 스냅샷 정리는 관리 DB 를 볼 수 있는 아래쪽에서 — _clean_snapshots)
         setmod.clean_stale_tmp(self.data_dir)   # 저장 도중 강제 종료로 남은 settings.json.*.tmp
         self._lock = threading.Lock()
+        # 찾은 파일 지우기(2.2.0) — 엣지 하나에 한 번에 하나. 서버가 다시 시작해도 스스로 이어서 지우지 않는다
+        self.finddel = finddelmod.Manager(audit=self._finddel_audit)
         # '중복 검사 → 등록 → 실행' 임계 구역(start_scan·resume_scan). 동시 요청(더블클릭·포탈 중복 등록 노드·
         # 예약 동시 발화)이 같은 루트를 두 번 등록하지 못하게 한다. _lock 과 별개(내부에서 _lock 을 잡음).
         self._start_lock = threading.RLock()
@@ -1538,6 +1544,10 @@ class ScanController:
         try:
             self._mark_running_scans_for_resume()
         except Exception:   # noqa: BLE001 — 표시 실패해도 업그레이드 재시작은 그대로 진행
+            pass
+        try:
+            self.finddel.shutdown()         # 파일을 지우는 중이면 깨끗이 멈춘다 — 스캔과 달리 스스로 이어 하지 않는다
+        except Exception:   # noqa: BLE001
             pass
         upgrademod.restart_process()
 
@@ -1952,7 +1962,7 @@ class ScanController:
             if _fe:
                 return {"ok": False, "_status": 400, "reason": _fe}
         # 파일 찾기 설정의 형식 — 잘못된 값을 조용히 기본값으로 바꾸지 않고 알린다(2.1.0 리뷰)
-        for _k in ("find_case", "find_auto"):
+        for _k in ("find_case", "find_auto", "find_delete"):
             if _k in new and not isinstance(new.get(_k), bool):
                 return {"ok": False, "_status": 400, "reason": "%s 는 참/거짓이어야 합니다" % _k}
         if "find_mode" in new and new.get("find_mode") not in ("exact", "contains"):
@@ -2061,6 +2071,10 @@ class ScanController:
         self._save_settings(merged, op_owned=op_changed is not None or enc_fix)
         if op_changed == "" and self._op_auto:   # 보호 해제 → 비밀번호 없는 상태로 두지 않고 임시로 초기화
             self.ensure_op_password()
+        if not self.settings.get("find_delete"):     # 지우기를 끄면 지우는 중인 작업도 멈춘다(이어 하려면 다시 켜야 한다)
+            _dj = self.finddel.current()
+            if _dj is not None and _dj.state == "running":
+                self.finddel.pause(_dj.id)
         out = {"ok": True, "settings": _public_settings(self.settings)}
         if find_dir_note:
             out["note"] = find_dir_note
@@ -2895,6 +2909,125 @@ class ScanController:
         """찾은 파일 목록을 저장하는 폴더(설정 find_dir, 비어 있으면 <데이터 폴더>/found). 스캔마다 그 아래에 따로 둔다."""
         d = (self.settings.get("find_dir") or "").strip()
         return d or os.path.join(self.data_dir, "found")
+
+    # ----- 찾은 파일 지우기(2.2.0) -----
+    def _finddel_audit(self, action: str, ok: bool, detail: str = "", ip: str = "") -> None:
+        auditmod.record(self.data_dir, action=action, ok=ok, ip=ip, detail=detail)
+
+    def find_delete_why(self, row, fi) -> Optional[str]:
+        """이 스캔의 찾은 목록으로 지울 수 없는 사유(지울 수 있으면 None). 화면 표시와 요청 검사가 같은 규칙을 쓴다."""
+        if not self.settings.get("find_delete"):
+            return "찾은 파일 지우기가 꺼져 있습니다 — 설정의 ‘파일 이름 찾기’에서 켤 수 있습니다."
+        if not finddelmod.supported():
+            return "이 시스템에서는 안전하게 지우는 데 필요한 기능을 쓸 수 없습니다."
+        if row is None or fi is None or not fi.get("dir"):
+            return "이 스캔은 파일 찾기를 하지 않았습니다."
+        if row.get("status") != "done" or int(row["id"]) in self.running_ids():
+            return "끝난 스캔의 목록만 지울 수 있습니다 — 스캔을 끝까지 마친 뒤 하세요."
+        fdir = fi["dir"]
+        if findmod.read_spec(fdir) is None:
+            return "찾은 목록이 저장 폴더에 없습니다(%s)." % fdir
+        root = dbmod.fs_text(row["root_path"])
+        for _d in (fdir, self.data_dir):
+            try:
+                _rd = os.path.realpath(os.path.abspath(_d))
+            except OSError:
+                _rd = os.path.abspath(_d)
+            if findmod.inside(_rd, os.path.realpath(root)) or findmod.inside(os.path.abspath(_d), root):
+                return "목록 저장 폴더나 데이터 폴더가 스캔 경로 안에 있어 지우지 않습니다."
+        return None
+
+    def _find_delete_target(self, body: dict):
+        """요청 본문의 scan_id → (스캔 행, 찾기 요약, 오류 응답 또는 None)."""
+        sid = body.get("scan_id") if isinstance(body, dict) else None
+        if isinstance(sid, bool) or not isinstance(sid, int) or not (0 < sid < 2 ** 63):
+            return None, None, {"ok": False, "_status": 400, "reason": "scan_id 는 1 이상의 숫자여야 합니다."}
+        try:
+            mconn = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
+            try:
+                row = mgrmod.get_scan(mconn, sid)
+            finally:
+                mconn.close()
+        except Exception as e:  # noqa: BLE001
+            return None, None, {"ok": False, "_status": 500, "reason": "스캔 기록을 읽지 못했습니다: %s" % e}
+        if row is None:
+            return None, None, {"ok": False, "_status": 404, "reason": "그 스캔이 없습니다."}
+        row = dict(row)
+        return row, mgrmod.find_info(row), None
+
+    def find_delete_prepare(self, body: dict, ip: str = "") -> dict:
+        """지울 범위를 정하고 센다(아직 지우지 않는다). 범위: 폴더 path 아래 전부(pi: 찾는 이름 하나로 좁힘) 또는
+        items=[[조각, 줄]…](하나씩 고른 것). limit: 앞에서 그 수만큼만(‘먼저 100개만’)."""
+        row, fi, err = self._find_delete_target(body)
+        if err:
+            return err
+        why = self.find_delete_why(row, fi)
+        if why:
+            return {"ok": False, "_status": 403, "reason": why}
+        root = dbmod.fs_text(row["root_path"])
+        sub = body.get("path")
+        if sub is not None and not isinstance(sub, str):
+            return {"ok": False, "_status": 400, "reason": "path 는 문자열이어야 합니다."}
+        sub = (sub or "").strip() or root
+        if sub != root:
+            if ".." in sub.split("/") or not sub.startswith("/"):
+                return {"ok": False, "_status": 400, "reason": "스캔 경로 밖입니다."}
+            sub = sub.rstrip("/") or "/"
+        if not findmod.inside(sub, root):
+            return {"ok": False, "_status": 400, "reason": "스캔 경로 밖입니다."}
+
+        def _int(v, lo, hi):
+            return (not isinstance(v, bool)) and isinstance(v, int) and lo <= v <= hi
+
+        pi = body.get("pi")
+        pats = fi.get("patterns") or []
+        if pi is not None and not _int(pi, 0, len(pats) - 1):
+            return {"ok": False, "_status": 400, "reason": "pi(찾는 이름 번호)가 올바르지 않습니다."}
+        limit = body.get("limit")
+        if limit is not None and not _int(limit, 1, 10 ** 12):
+            return {"ok": False, "_status": 400, "reason": "limit 는 1 이상의 숫자여야 합니다."}
+        workers = body.get("workers")
+        if workers is not None and not _int(workers, 1, finddelmod.MAX_WORKERS):
+            return {"ok": False, "_status": 400,
+                    "reason": "workers 는 1~%d 사이여야 합니다." % finddelmod.MAX_WORKERS}
+        items = body.get("items")
+        picks = None
+        if items is not None:
+            if not isinstance(items, list) or not items or len(items) > finddelmod.MAX_ITEMS:
+                return {"ok": False, "_status": 400,
+                        "reason": "items 는 1~%d개의 목록이어야 합니다." % finddelmod.MAX_ITEMS}
+            picks = []
+            for it in items:
+                if not (isinstance(it, list) and len(it) == 2 and isinstance(it[0], str) and _int(it[1], 0, 2 ** 40)
+                        and it[0].endswith(findmod.PART_EXT) and findmod.is_ours(it[0])):
+                    return {"ok": False, "_status": 400, "reason": "items 의 항목이 올바르지 않습니다."}
+                picks.append((it[0], it[1]))
+        return self.finddel.prepare(scan_id=int(row["id"]), root=root, found_dir=fi["dir"], path=sub, pi=pi,
+                                    pattern=(pats[pi] if pi is not None else None), picks=picks, limit=limit,
+                                    workers=workers, ip=ip)
+
+    def find_delete_op(self, op: str, body: dict, ip: str = "") -> dict:
+        """시작(start: 입력한 수가 맞아야) · 멈춤(pause) · 이어하기(resume) · 그만두기(cancel)."""
+        job = body.get("job") if isinstance(body, dict) else None
+        if not isinstance(job, str) or not job:
+            return {"ok": False, "_status": 400, "reason": "job(작업 번호)이 없습니다."}
+        if op == "pause":                    # 멈추는 쪽은 조건 없이(꺼져 있어도·로그인 없이도 멈출 수 있다)
+            return self.finddel.pause(job, ip=ip)
+        row, fi, err = self._find_delete_target(body)
+        if err:
+            return err
+        fdir = (fi or {}).get("dir")
+        if op == "cancel":
+            return self.finddel.cancel(job, found_dir=fdir, ip=ip)
+        why = self.find_delete_why(row, fi)
+        if why:
+            return {"ok": False, "_status": 403, "reason": why}
+        if op == "start":
+            return self.finddel.start(job, body.get("count"), ip=ip, scan_id=int(row["id"]), found_dir=fdir)
+        if op == "resume":
+            return self.finddel.resume(job, found_dir=fdir, ip=ip, scan_id=int(row["id"]),
+                                       root=dbmod.fs_text(row["root_path"]))
+        return {"ok": False, "_status": 404, "reason": "unknown_endpoint"}
 
     def pick_mounts(self, mounts) -> list:
         """이번 스캔에 쓸 분산 마운트(등록된 경로) 목록. None·빈 문자열=등록된 것 전부, 참/거짓=전부/없음,
@@ -3802,6 +3935,9 @@ class ScanController:
     def delete_scan(self, scan_id: int) -> dict:
         if scan_id in self.running_ids():
             return {"ok": False, "reason": "실행 중인 스캔은 삭제할 수 없습니다(먼저 중지)."}
+        _dj = self.finddel.busy()
+        if _dj is not None and _dj.scan_id == scan_id:
+            return {"ok": False, "reason": "이 스캔의 찾은 목록으로 파일 지우기 작업이 있습니다 — 끝내거나 그만둔 뒤 삭제하세요."}
         if scan_id in self.partial_running_ids():
             return {"ok": False, "reason": "부분 집계가 진행 중인 스캔은 삭제할 수 없습니다(먼저 중단)."}
         from . import livesnap
@@ -3837,7 +3973,11 @@ class ScanController:
 
     def _busy_ids(self) -> set:
         """보존 정리에서 제외할 스캔 — 실행 중 + 부분 집계 중(같은 per-run DB 를 쓰는 중)."""
-        return set(self.running_ids()) | self.partial_running_ids()
+        busy = set(self.running_ids()) | self.partial_running_ids()
+        _dj = self.finddel.busy()            # 찾은 목록으로 파일을 지우는 중인 스캔도 정리하지 않는다
+        if _dj is not None and isinstance(_dj.scan_id, int):
+            busy.add(_dj.scan_id)
+        return busy
 
     # ----- 중지 -----
     def stop_scan(self, scan_id: int) -> dict:
@@ -4190,6 +4330,10 @@ class ScanController:
         for rec in recs:
             rec["user_stop"] = True         # 종료 중 — 진행 중이던 강제 건너뛰기가 스캔을 다시 띄우지 않는다
             rec["stop"].set()
+        try:
+            self.finddel.shutdown()         # 파일을 지우는 중이면 묶음을 끝내고 멈춘다(다시 켠 뒤 사람이 이어 한다)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _security_headers(h) -> None:
@@ -5317,7 +5461,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     break
         fi = mgrmod.find_info(dict(row)) if row is not None else None
         if fi is None or not fi.get("dir"):
-            if path == "/api/find/export":  # 내려받기는 빈 JSON 을 CSV 로 주지 않는다
+            if path in ("/api/find/export", "/api/find/delete/export"):  # 내려받기는 빈 JSON 을 파일로 주지 않는다
                 self._send_json({"ok": False, "reason": "이 스캔은 파일 찾기를 하지 않았습니다."}, status=404)
                 return
             self._send_json({"ok": True, "scan_id": (int(row["id"]) if row is not None else None), "find": None})
@@ -5326,6 +5470,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
         root = dbmod.fs_text(row["root_path"])
         fdir = fi["dir"]
         base = {"ok": True, "scan_id": int(row["id"]), "root_path": root, "status": row.get("status")}
+        if path == "/api/find/delete/status":   # 지우기 작업(지금 것 또는 마지막 것) · 누적 결과 · 지울 수 있는지
+            ctl = self.controller
+            if ctl is None:
+                base.update(enabled=False, can=False, why="이 서버는 웹 작업이 꺼져 있습니다.", job=None, totals={},
+                            other=None)
+            else:
+                why = ctl.find_delete_why(row, fi)
+                st = ctl.finddel.status(fdir)
+                base.update(enabled=bool(ctl.settings.get("find_delete")), can=why is None, why=why,
+                            job=st["job"], totals=st["totals"], other=st["other"])
+            base.update(trial=finddelmod.TRIAL, max_items=finddelmod.MAX_ITEMS, max_workers=finddelmod.MAX_WORKERS,
+                        default_workers=finddelmod.DEFAULT_WORKERS, confirm_ttl=int(finddelmod.CONFIRM_TTL))
+            self._send_json(base)
+            return
+        if path == "/api/find/delete/export":   # 지운 기록(줄별 결과가 있는 항목) 내려받기
+            self._send_csv_stream("deleted_scan%d.csv" % int(row["id"]), finddelmod.iter_result_csv(fdir))
+            return
         if path == "/api/find/summary":
             base["find"] = fi
             base["running"] = row.get("status") in ("discovering", "sizing")
@@ -5357,32 +5518,74 @@ class DashboardHandler(BaseHTTPRequestHandler):
             lim = max(1, min(500, self._query_int(qs, "limit") or 100))
             info: dict = {}
             rows = findmod.list_found(fdir, sub, pidx, off, lim + 1, info=info)
+            finddelmod.status_of(fdir, rows)    # 줄마다 지우기 결과("del": 0=손대지 않음 · 1=지움 · …)
             # timeout: 읽기 시간 상한에 걸려 이 쪽을 다 채우지 못했다(아주 뒤쪽 — CSV 로 내려받도록 화면이 안내한다)
             base.update(path=sub, offset=off, limit=lim, more=len(rows) > lim, rows=rows[:lim],
                         timeout=bool(info.get("timeout")))
             self._send_json(base)
             return
         if path == "/api/find/export":
-            try:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/csv; charset=utf-8")
-                self.send_header("Content-Disposition",
-                                 'attachment; filename="found_scan%d.csv"' % int(row["id"]))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                buf, size = [], 0               # 줄마다 쓰지 않고 모아서(약 256KB) 쓴다
-                for line in findmod.iter_csv(fdir, sub, pidx):
-                    buf.append(line)
-                    size += len(line)
-                    if size >= 262144:
-                        self.wfile.write("".join(buf).encode("utf-8"))
-                        buf, size = [], 0
-                if buf:
-                    self.wfile.write("".join(buf).encode("utf-8"))
-            except OSError:
-                pass  # 내려받는 도중 연결이 끊김
+            # 여러 형식(2.2.0): fmt=csv(표, 기본) · paths(경로 줄마다 하나) · paths0(NUL 구분, xargs -0 용) · sh(rm 스크립트)
+            # todo=1: 지우기 결과가 끝난 줄(지움·이미 없음·달라짐·경로 바뀜) 빼기 · files=1: 링크·특수 파일 빼기
+            # (csv 는 예전과 같게 둘 다 기본 끔, 나머지는 기본 켬) · prefix: 경로 앞부분(스캔 경로)을 바꿔 쓰기
+            # rm=f|rf · guard=1: 일반 파일일 때만 지우는 검사(기본 켬)
+            fmt = (qs.get("fmt", ["csv"])[0] or "csv").strip()
+            if fmt not in findexpmod.FORMATS:
+                self._send_json({"ok": False, "reason": "fmt 는 %s 중 하나여야 합니다." % ", ".join(findexpmod.FORMATS)},
+                                status=400)
+                return
+
+            def flag(name, default):
+                v = (qs.get(name, [""])[0] or "").strip().lower()
+                return default if v == "" else v in ("1", "true", "on", "yes")
+            todo, files_only = flag("todo", fmt != "csv"), flag("files", fmt != "csv")
+            prefix, perr = findexpmod.check_prefix(qs.get("prefix", [""])[0])
+            rm = (qs.get("rm", ["f"])[0] or "f").strip()
+            if perr or rm not in findexpmod.RM:
+                self._send_json({"ok": False, "reason": perr or "rm 은 f 또는 rf 여야 합니다."}, status=400)
+                return
+            name = "found_scan%d%s" % (int(row["id"]), findexpmod.SUFFIX[fmt])
+            if fmt == "csv":
+                self._send_csv_stream(name, findexpmod.iter_csv(fdir, root, sub, pidx, todo=todo, files_only=files_only,
+                                                                prefix=prefix))
+            else:
+                pats = fi.get("patterns") or []
+                title = "스캔 #%d %s%s" % (int(row["id"]), root,
+                                          (" · 이름 " + pats[pidx]) if pidx is not None and pidx < len(pats) else "")
+                self._send_bytes_stream(name, findexpmod.CTYPE[fmt], findexpmod.iter_bytes(
+                    fdir, root, sub, pidx, fmt=fmt, todo=todo, files_only=files_only, prefix=prefix, rm=rm,
+                    guard=flag("guard", True), title=title))
             return
         self._send_json({"ok": False, "reason": "unknown_endpoint"}, status=404)
+
+    def _send_csv_stream(self, filename: str, lines) -> None:
+        """CSV 줄(문자열)을 차례로 내려보낸다 — 줄마다 쓰지 않고 모아서(약 256KB) 쓴다."""
+        def chunks():
+            buf, size = [], 0
+            for line in lines:
+                buf.append(line)
+                size += len(line)
+                if size >= 262144:
+                    yield "".join(buf).encode("utf-8")
+                    buf, size = [], 0
+            if buf:
+                yield "".join(buf).encode("utf-8")
+        self._send_bytes_stream(filename, "text/csv; charset=utf-8", chunks())
+
+    def _send_bytes_stream(self, filename: str, ctype: str, chunks) -> None:
+        """바이트 조각을 차례로 내려보낸다(파일 내려받기). 이름은 서버가 만든 ASCII 이름만 쓴다."""
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Disposition", 'attachment; filename="%s"' % filename)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            for b in chunks:
+                if b:
+                    self.wfile.write(b)
+        except OSError:
+            pass  # 내려받는 도중 연결이 끊김
 
     def _export(self, row, *, fmt: str = "csv") -> None:
         """선택한 스캔의 디렉터리 집계를 CSV/JSON 으로 스트리밍 다운로드.
@@ -5694,6 +5897,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     find=body.get("find"),
                 )
                 self._send_json(result, status=200 if result.get("ok") else 400)
+                return
+
+            if path.startswith("/api/find/delete/"):   # 찾은 파일 지우기 — 준비(세기)·시작·멈춤·이어하기·그만두기
+                _op = path[len("/api/find/delete/"):]
+                _ip = self.client_address[0] if self.client_address else ""
+                if _op == "prepare":
+                    res = self.controller.find_delete_prepare(body, _ip)
+                elif _op in ("start", "pause", "resume", "cancel"):
+                    res = self.controller.find_delete_op(_op, body, _ip)
+                else:
+                    res = {"ok": False, "_status": 404, "reason": "unknown_endpoint"}
+                _st = res.pop("_status", None)
+                self._send_json(res, status=_st or (200 if res.get("ok") else 400))
                 return
 
             if path == "/api/find/probe":     # 찾은 목록 저장 폴더를 쓸 수 있는지 확인(설정 화면, 로그인 필요)

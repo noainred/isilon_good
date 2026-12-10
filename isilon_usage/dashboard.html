@@ -457,6 +457,8 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <div id="foundScanSlot"></div>
   <div class="card" id="foundCard">
     <div id="foundHead" role="status"></div>
+    <div id="foundExp"></div>
+    <div id="foundDel" style="margin-top:14px;" role="status"></div>
     <div id="foundBody" style="margin-top:14px;"></div>
   </div>
 </div>
@@ -919,6 +921,12 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <span class="sub">기본 이름은 새 스캔 화면의 ‘파일 이름 찾기’에 미리 채워지고, 그 화면에서 이번 스캔만 바꿀 수 있습니다.
           특수문자는 글자 그대로, <b>*</b>·<b>?</b> 만 와일드카드입니다. 찾은 파일은 목록만 저장합니다 — 스캔마다 저장 폴더 아래에 따로 두고,
           스캔 기록을 지우면 그 목록도 함께 지웁니다. 저장 폴더는 스캔하는 경로 밖에 두세요.</span>
+        <div style="margin-top:12px; padding-top:10px; border-top:1px dashed var(--line);">
+          <label style="display:flex; align-items:center; gap:6px; min-height:38px;"><input type="checkbox" id="setFindDelete" /> <b>찾은 파일 지우기 허용</b></label>
+          <span class="sub">기본은 꺼짐입니다. 켜면 ‘찾은 파일’ 화면에서 <b>끝난 스캔</b>의 목록에 있는 파일을 지울 수 있습니다 — 이 프로그램이 스캔 대상에 쓰는 유일한 기능입니다.
+            지운 파일은 이 프로그램으로 <b>되살릴 수 없습니다</b>(복사본을 만들지 않습니다). 켜기 전에 NAS 스냅샷이 있는지 확인하세요.
+            지울 때마다 로그인이 필요하고, 지울 파일 수를 직접 입력해야 시작합니다. 포털에서는 지울 수 없습니다(이 엣지 화면에서만).</span>
+        </div>
       </div>
 
       <div data-scat="alert" style="margin-top:14px; border-top:1px solid var(--line); padding-top:10px;">
@@ -2393,6 +2401,7 @@ async function loadSettings() {
     if ($("setFindCase")) $("setFindCase").checked = s.find_case !== false;
     if ($("setFindMode")) $("setFindMode").value = (s.find_mode === "contains") ? "contains" : "exact";
     if ($("setFindAuto")) $("setFindAuto").checked = !!s.find_auto;
+    if ($("setFindDelete")) { $("setFindDelete").checked = !!s.find_delete; $("setFindDelete")._was = !!s.find_delete; }
     if ($("setFindDir")) $("setFindDir").value = s.find_dir || "";
     if ($("setFindDirDefault")) $("setFindDirDefault").textContent = (j.server && j.server.find_default) || "";
     if ($("findDirNote")) $("findDirNote").textContent = (j.server && j.server.find_base) || "";
@@ -2481,7 +2490,7 @@ async function loadSettings() {
      "setLogPath","setEmail","setSmtpHost","setSmtpPort","setSmtpTls",
      "setSmtpUser","setSmtpPass","setSmtpFrom",
      "setNotifyDone","setNotifyError","setNotifyStopped","setNotifyStalled","setNotifyStallMin"].forEach(id => { $(id).disabled = !j.editable; });
-    ["setFindNames","setFindCase","setFindMode","setFindAuto","setFindDir","setFindDirCheck"].forEach(id => { if ($(id)) $(id).disabled = !j.editable; });
+    ["setFindNames","setFindCase","setFindMode","setFindAuto","setFindDir","setFindDirCheck","setFindDelete"].forEach(id => { if ($(id)) $(id).disabled = !j.editable; });
     // 서버 정보(읽기 전용)
     const sv = j.server || {};
     $("serverInfo").innerHTML =
@@ -3221,6 +3230,7 @@ function _collectSettingsPayload() {
     find_case: $("setFindCase") ? $("setFindCase").checked : undefined,
     find_mode: $("setFindMode") ? $("setFindMode").value : undefined,
     find_auto: $("setFindAuto") ? $("setFindAuto").checked : undefined,
+    find_delete: $("setFindDelete") ? $("setFindDelete").checked : undefined,
     find_dir: $("setFindDir") ? $("setFindDir").value.trim() : undefined,
     schedules: schedules,
     storage_arrays: storageArrays,
@@ -3256,6 +3266,9 @@ async function saveSettings() {
   Object.keys(_full).forEach(k => {
     if (!_setBase || JSON.stringify(_full[k]) !== JSON.stringify(_setBase[k])) payload[k] = _full[k];
   });
+  // 찾은 파일 지우기를 '켜는' 저장은 한 번 더 묻는다(스캔 대상에 쓰는 유일한 기능 — 실수로 켜지지 않게)
+  if (payload.find_delete === true && $("setFindDelete") && !$("setFindDelete")._was
+      && !confirm("‘찾은 파일 지우기 허용’을 켭니다.\n\n켜면 ‘찾은 파일’ 화면에서 끝난 스캔의 목록에 있는 파일을 지울 수 있습니다.\n지운 파일은 이 프로그램으로 되살릴 수 없습니다.\n\n계속할까요?")) return;
   // 목록(예약·어레이·마운트)은 통째로 바꾸므로, 불러온 뒤 다른 곳에서 바뀌었으면 서버가 거부하도록 기준을 함께 보낸다
   // (29회차 점검: 두 탭에서 예약을 각각 추가하면 늦게 저장한 쪽이 다른 쪽 예약을 말없이 지웠다)
   if (_setBase) {
@@ -5200,7 +5213,8 @@ function renderOverview(j) {
 
 // ── 찾은 파일 화면(2.1.0) — 고른 스캔(공유 선택기)의 찾기 결과: 요약 → 폴더별 묶음(내려가기) → 줄 단위 목록(쪽 넘김) ──
 // 폴더별 묶음은 서버가 장부만 읽어 만들고, 목록은 100줄씩 가져온다(찾은 파일이 아주 많아도 한 번에 다 받지 않는다).
-const _fd = {scan: null, path: null, pi: null, off: 0, sum: null, total: -1, seq: 0, bseq: 0};
+const _fd = {scan: null, path: null, pi: null, off: 0, sum: null, total: -1, seq: 0, bseq: 0,
+             del: null, dseq: 0, dtimer: null, sel: new Map(), form: null, rows: [], acting: false, exp: null};
 function _foundVisible() { const v = $("view-found"); return !!v && v.style.display !== "none"; }
 function _setHtml(el, html) { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } }   // 같으면 다시 그리지 않는다(누르는 중 사라짐 방지)
 function foundTick() {
@@ -5212,8 +5226,9 @@ async function foundLoad(force) {
   if (!_foundVisible()) return;
   const sid = selectedScan, seq = ++_fd.seq;
   if (sid == null) {
-    _fd.scan = null; _fd.sum = null;
+    _fd.scan = null; _fd.sum = null; _fd.del = null;
     _setHtml($("foundHead"), '<div class="sub">아직 스캔이 없습니다. <button type="button" class="linkbtn" data-goview="scanrun">새 스캔 시작</button></div>');
+    _setHtml($("foundDel"), "");
     _setHtml($("foundBody"), "");
     return;
   }
@@ -5222,8 +5237,10 @@ async function foundLoad(force) {
   catch (e) { return; }
   if (seq !== _fd.seq) return;
   if (!s || !s.find) {             // 이 스캔은 찾기를 하지 않았다 — 찾기를 한 스캔을 고를 수 있게 보여 준다
-    _fd.scan = sid; _fd.sum = null; _fd.total = -1;
+    _fd.scan = sid; _fd.sum = null; _fd.total = -1; _fd.del = null;
     _fd.bseq++;                    // 앞서 보던 스캔의 늦은 목록 응답은 버린다
+    _fd.dseq++;
+    _setHtml($("foundDel"), "");
     let list = [];
     try { list = ((await (await fetch("/api/find/scans")).json()).scans) || []; } catch (e) { list = []; }
     if (seq !== _fd.seq) return;
@@ -5242,10 +5259,11 @@ async function foundLoad(force) {
   const changed = force || _fd.scan !== sid || !_fd.sum;
   // 스캔이 방금 끝났다 — 도는 동안의 목록은 끝난 작업까지만이었으니, 찾은 수가 그대로여도 한 번 더 읽는다
   const ended = !!(_fd.sum && _fd.sum.running && !s.running);
-  if (changed) { _fd.scan = sid; _fd.path = s.root_path; _fd.pi = null; _fd.off = 0; _fd.bseq++; }
+  if (changed) { _fd.scan = sid; _fd.path = s.root_path; _fd.pi = null; _fd.off = 0; _fd.bseq++; _fd.sel.clear(); _fd.form = null; _fd.del = null; _fd.dseq++; clearTimeout(_fd.dtimer); _setHtml($("foundDel"), ""); _fd.exp = null; _setHtml($("foundExp"), ""); }
   const grew = _fd.total !== s.find.total;
   _fd.sum = s; _fd.total = s.find.total;
   foundRenderHead();
+  if (changed || ended || !_fd.del) foundDelLoad();   // 지우기 상태(도는 동안에는 foundDelLoad 가 스스로 다시 읽는다)
   if (changed || grew || ended) await foundLoadBody();
 }
 function _foundQuery() {
@@ -5265,7 +5283,7 @@ function foundRenderHead() {
     <div style="display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:space-between;">
       <div><span style="font-size:22px; font-weight:600; font-variant-numeric:tabular-nums;">${fmtNum(f.total)}개</span>
         <span class="sub">찾음${f.bytes ? " · 크기 합계 " + fmtBytes(f.bytes) : ""} · 스캔 #${s.scan_id}</span> ${st}</div>
-      <a href="/api/find/export?${_foundQuery()}" style="font-weight:600;">목록 내려받기(CSV)</a>
+      <button type="button" data-fexp="${_fd.exp ? "close" : "open"}" aria-expanded="${!!_fd.exp}">목록 내려받기…</button>
     </div>
     <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;" role="group" aria-label="찾는 이름으로 좁히기">${chips}</div>
     <div class="sub" style="margin-top:10px;">대소문자 ${f.case ? "구분" : "구분 안 함"} · ${f.mode === "contains" ? "이름에 들어 있을 때" : "이름 전체가 같을 때"}
@@ -5304,10 +5322,15 @@ async function foundLoadBody() {
   const restRow = rest[0] > 0 ? `<tr><td class="sub">그 밖의 폴더${rest[2] > 0 ? " " + fmtNum(rest[2]) + "개" : ""}</td>
       <td class="num">${fmtNum(rest[0])}</td><td class="num">${fmtBytes(rest[1])}</td></tr>` : "";
   const rows = l.rows || [];
-  const fileRows = rows.map(r => {
+  _fd.rows = rows;
+  const pick = _fdelCanPick();              // 지우기를 쓸 수 있고 도는 작업이 없을 때만 고를 수 있다
+  const fileRows = rows.map((r, i) => {
     const rel = (r.dir === cur) ? "" : r.dir.slice(cur.replace(/\/+$/, "").length + 1);
-    return `<tr>
-      <td class="path mono" style="overflow-wrap:anywhere;">${rel ? escHtml(rel) + "/" : ""}<b>${escHtml(r.name)}</b>${r.type === "l" ? ' <span class="pill">링크</span>' : (r.type === "o" ? ' <span class="pill">기타</span>' : "")}</td>
+    const gone = r.del === 1 || r.del === 2;
+    const can = pick && r.type === "f" && _fdelRetry(r.del);
+    return `<tr${gone ? ' style="color:var(--faint);"' : ""}>
+      ${pick ? `<td style="width:34px;">${can ? `<input type="checkbox" data-fsel="${i}" aria-label="이 파일 고르기"${_fd.sel.has(r.part + "|" + r.line) ? " checked" : ""} />` : ""}</td>` : ""}
+      <td class="path mono" style="overflow-wrap:anywhere;">${rel ? escHtml(rel) + "/" : ""}<b${gone ? ' style="text-decoration:line-through;"' : ""}>${escHtml(r.name)}</b>${r.type === "l" ? ' <span class="pill">링크</span>' : (r.type === "o" ? ' <span class="pill">기타</span>' : "")}${r.del ? ` <span class="pill"${(r.del === 4 || r.del === 6 || r.del === 7) ? ' style="color:var(--warn-ink); background:var(--warn-weak);"' : ""}>${_FDEL_KO[r.del] || "처리됨"}</span>` : ""}</td>
       <td class="num">${fmtBytes(r.size)}</td>
       <td style="white-space:nowrap;">${r.mtime ? new Date(r.mtime * 1000).toLocaleString(_LOC) : "—"}</td>
       <td class="num">${r.uid != null ? r.uid : "—"}</td>
@@ -5321,24 +5344,382 @@ async function foundLoadBody() {
   _setHtml($("foundBody"), `
     <div style="display:flex; flex-wrap:wrap; gap:4px 6px; align-items:center;" aria-label="현재 폴더">${crumbs.join('<span class="sub">/</span>')}</div>
     <div class="sub" style="margin-top:6px;">이 폴더 아래 <b style="color:var(--text)">${fmtNum(t.total[0])}개</b>(${fmtBytes(t.total[1])}) · 바로 이 폴더에 ${fmtNum(t.direct[0])}개</div>
-    ${t.partial ? `<div class="sub" style="color:var(--warn); margin-top:6px;">찾은 파일이 많아 이 폴더의 묶음을 시간 안에 다 계산하지 못했습니다 — 위·아래 수는 일부입니다. 전체는 ‘목록 내려받기(CSV)’로 확인하세요.</div>` : ""}
+    ${t.partial ? `<div class="sub" style="color:var(--warn); margin-top:6px;">찾은 파일이 많아 이 폴더의 묶음을 시간 안에 다 계산하지 못했습니다 — 위·아래 수는 일부입니다. 전체는 ‘목록 내려받기’로 확인하세요.</div>` : ""}
     ${kids.length ? `<h3 style="margin:16px 0 6px; font-size:14px;">하위 폴더별 <span class="sub" style="font-weight:400;">— 찾은 수가 많은 순${restRow ? " · 앞 " + fmtNum(kids.length) + "개만" : ""}</span></h3>
       <div style="overflow-x:auto;"><table><thead><tr><th>폴더</th><th class="num">찾은 파일</th><th class="num">크기 합계</th></tr></thead><tbody>${folderRows}${restRow}</tbody></table></div>` : ""}
     <h3 style="margin:16px 0 6px; font-size:14px;">파일 목록 <span class="sub" style="font-weight:400;">— 이 폴더와 그 아래 전부, 100개씩</span></h3>
-    ${l.timeout ? `<div class="sub" style="color:var(--warn); margin-bottom:6px;">이 쪽은 시간 안에 다 읽지 못했습니다 — 뒤쪽 목록은 ‘목록 내려받기(CSV)’로 받아 보세요.</div>` : ""}
-    ${rows.length ? `<div style="overflow-x:auto;"><table><thead><tr><th>경로(이 폴더 기준)</th><th class="num">크기</th><th>수정한 날</th><th class="num">소유자(uid)</th><th>찾은 이름</th></tr></thead><tbody>${fileRows}</tbody></table></div>${pager}`
+    ${l.timeout ? `<div class="sub" style="color:var(--warn); margin-bottom:6px;">이 쪽은 시간 안에 다 읽지 못했습니다 — 뒤쪽 목록은 ‘목록 내려받기’로 받아 보세요.</div>` : ""}
+    ${rows.length ? `<div style="overflow-x:auto;"><table><thead><tr>${pick ? `<th style="width:34px;"><input type="checkbox" data-fselall="1" aria-label="이 쪽의 파일 모두 고르기"${_fdelAllPicked(rows) ? " checked" : ""} /></th>` : ""}<th>경로(이 폴더 기준)</th><th class="num">크기</th><th>수정한 날</th><th class="num">소유자(uid)</th><th>찾은 이름</th></tr></thead><tbody>${fileRows}</tbody></table></div>${pager}`
       : `<div class="sub">${(_fd.sum && _fd.sum.running) ? "아직 끝난 작업이 없어 목록이 비어 있습니다 — 잠시 뒤 채워집니다." : "이 조건으로 찾은 파일이 없습니다."}</div>`}`);
 }
 if ($("foundCard")) $("foundCard").addEventListener("click", (e) => {
-  const c = e.target.closest ? e.target.closest("[data-fpath],[data-fpi],[data-foff],[data-fscan]") : null;
+  const c = e.target.closest ? e.target.closest("[data-fpath],[data-fpi],[data-foff],[data-fscan],[data-fdel],[data-fexp]") : null;
   if (!c) return;
+  if (c.dataset.fdel != null) { foundDelAct(c.dataset.fdel); return; }
+  if (c.dataset.fexp != null) {
+    if (c.dataset.fexp === "open") _fd.exp = Object.assign({fmt: "csv", rm: "f", guard: true, todo: false, files: false, prefix: ""}, _fd.expLast || {});
+    else if (c.dataset.fexp === "close") { _fd.expLast = _fd.exp; _fd.exp = null; }
+    else return;                                  // 내려받기 링크 — 브라우저가 처리
+    foundRenderHead();
+    foundExpRender();
+    return;
+  }
   if (c.dataset.fscan != null) { selectScan(parseInt(c.dataset.fscan)); return; }
-  if (c.dataset.fpath != null) { _fd.path = c.dataset.fpath; _fd.off = 0; }
-  else if (c.dataset.fpi != null) { _fd.pi = (c.dataset.fpi === "") ? null : parseInt(c.dataset.fpi); _fd.off = 0; }
-  else if (c.dataset.foff != null) { _fd.off = Math.max(0, parseInt(c.dataset.foff) || 0); }
+  if (c.dataset.fpath != null || c.dataset.fpi != null) {
+    // 폴더·이름이 바뀌면 고른 줄을 비우고 열어 둔 지우기 준비를 닫는다 — 화면에 없는 줄이 지울 범위에 남지 않게
+    if (c.dataset.fpath != null) _fd.path = c.dataset.fpath;
+    else _fd.pi = (c.dataset.fpi === "") ? null : parseInt(c.dataset.fpi);
+    _fd.off = 0;
+    _fd.sel.clear();
+    _fd.form = null;
+  } else if (c.dataset.foff != null) {
+    _fd.off = Math.max(0, parseInt(c.dataset.foff) || 0);   // 쪽 넘김 — 같은 범위라 고른 줄은 그대로 둔다
+    if (_fd.form && _fd.form.mode === "scope") _fd.form = null;
+  }
   foundRenderHead();
+  foundExpRender();
+  foundDelRender();
   foundLoadBody();
 });
+if ($("foundCard")) $("foundCard").addEventListener("change", (e) => {
+  const c = e.target;
+  if (!c || !c.dataset) return;
+  if (c.dataset.fexpk != null && _fd.exp) {
+    const k = c.dataset.fexpk;
+    _fd.exp[k] = (c.type === "checkbox") ? !!c.checked : c.value;
+    // 글자 칸은 다시 그리지 않는다 — 칸을 떠나며 생기는 change 가 판을 새로 그리면, 곧바로 누른 '내려받기'가 사라진다
+    if (k === "prefix") { _foundExpLink(); return; }
+    if (k === "fmt") {                     // 형식마다 알맞은 기본값(표는 전부, 경로·스크립트는 지울 수 있는 파일만)
+      const keep = c.value !== "csv";
+      _fd.exp.todo = keep; _fd.exp.files = keep;
+    }
+    foundExpRender();
+    return;
+  }
+  if (c.id === "foundDelWorkers" && _fd.form) { _fd.form.workers = parseInt(c.value) || null; return; }
+  if (c.id === "foundDelTrial" && _fd.form) { _fd.form.trial = !!c.checked; return; }
+  if (c.dataset.fselall != null) {
+    document.querySelectorAll("#foundBody input[data-fsel]").forEach(x => { x.checked = c.checked; _fdelPick(x); });
+  } else if (c.dataset.fsel != null) {
+    _fdelPick(c);
+    const all = document.querySelector("#foundBody input[data-fselall]");
+    if (all) all.checked = _fdelAllPicked(_fd.rows || []);
+  }
+  else return;
+  if (_fd.form && _fd.form.mode === "picks" && !_fd.sel.size) _fd.form = null;   // 고른 줄을 모두 풀었다
+  foundDelRender();
+});
+
+if ($("foundCard")) $("foundCard").addEventListener("input", (e) => {
+  const c = e.target;
+  if (!c || !c.dataset || c.dataset.fexpk !== "prefix" || !_fd.exp) return;
+  _fd.exp.prefix = c.value;
+  _foundExpLink();                        // 글자를 칠 때마다 판을 다시 그리지 않는다(입력 중 커서가 튀지 않게)
+});
+
+// ── 목록 내려받기(2.2.0) — 표(CSV) · 경로만(줄마다 / NUL 구분) · 지우기 스크립트(rm). 범위는 지금 보는 폴더·이름 ──
+function _foundExpPrefixErr(p) {
+  if (!p) return "";
+  if (p[0] !== "/" || /[\n\r\0]/.test(p)) return "바꿀 경로는 / 로 시작하는 절대 경로여야 합니다.";
+  if (p.split("/").some(x => x === "." || x === "..")) return "바꿀 경로에 . 이나 .. 은 쓸 수 없습니다.";
+  return "";
+}
+function _foundExpHref() {
+  const x = _fd.exp;
+  let q = "/api/find/export?" + _foundQuery() + "&fmt=" + x.fmt + "&todo=" + (x.todo ? 1 : 0) + "&files=" + (x.files ? 1 : 0);
+  if (x.fmt === "sh") q += "&rm=" + x.rm + "&guard=" + (x.guard ? 1 : 0);
+  const p = (x.prefix || "").trim();
+  if (p) q += "&prefix=" + encodeURIComponent(p);
+  return q;
+}
+function _foundExpLink() {
+  const a = $("foundExpGo"), m = $("foundExpPrefixMsg");
+  if (!a || !_fd.exp) return;
+  const err = _foundExpPrefixErr((_fd.exp.prefix || "").trim());
+  if (m) m.textContent = err;
+  if (err) { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); a.style.opacity = "0.5"; }
+  else { a.href = _foundExpHref(); a.removeAttribute("aria-disabled"); a.style.opacity = ""; }
+}
+function foundExpRender() {
+  const el = $("foundExp");
+  if (!el) return;
+  const x = _fd.exp, s = _fd.sum;
+  if (!x || !s || !s.find) { _setHtml(el, ""); return; }
+  const pats = s.find.patterns || [];
+  const radio = (v, label, hint) => `<label style="display:flex; align-items:flex-start; gap:6px; min-height:32px;">
+      <input type="radio" name="foundExpFmt" data-fexpk="fmt" value="${v}"${x.fmt === v ? " checked" : ""} style="margin-top:3px;" />
+      <span><b style="font-weight:600;">${label}</b> <span class="sub">${hint}</span></span></label>`;
+  const chk = (k, label, hint) => `<label style="display:flex; align-items:flex-start; gap:6px; min-height:32px;">
+      <input type="checkbox" data-fexpk="${k}"${x[k] ? " checked" : ""} style="margin-top:3px;" />
+      <span>${label}${hint ? ` <span class="sub">${hint}</span>` : ""}</span></label>`;
+  const sh = x.fmt === "sh";
+  _setHtml(el, `<div style="border:1px solid var(--line); border-left:4px solid var(--line-strong); border-radius:8px; padding:12px 14px; margin-top:14px;">
+    <div><b>목록 내려받기</b> <span class="sub">— 범위: <span class="mono" style="overflow-wrap:anywhere;">${escHtml(_fd.path || "")}</span> 아래 전부${_fd.pi != null ? ` · 이름 <span class="mono">${escHtml(pats[_fd.pi] || "")}</span>` : ""}</span></div>
+    <div role="radiogroup" aria-label="형식" style="margin-top:8px;">
+      ${radio("csv", "표(CSV)", "— 엑셀에서 엽니다. 경로·크기·수정한 날·소유자·찾는 이름·종류·지우기 결과")}
+      ${radio("paths", "경로만 — 한 줄에 하나", "— 다른 도구에 넘길 때. 줄바꿈이 든 이름은 나타낼 수 없어 빠집니다")}
+      ${radio("paths0", "경로만 — NUL 구분", "— <span class=\"mono\">xargs -0</span> 용. 어떤 이름도 정확히")}
+      ${radio("sh", "지우기 스크립트(rm)", "— 줄마다 <span class=\"mono\">rm -f -- '경로'</span>. sh 로 실행")}
+    </div>
+    ${sh ? `<div style="margin:6px 0 0 24px;">
+      <label style="display:flex; align-items:center; gap:6px; min-height:32px;">명령
+        <select data-fexpk="rm" class="optsel" style="width:auto;">
+          <option value="f"${x.rm === "f" ? " selected" : ""}>rm -f (파일만)</option>
+          <option value="rf"${x.rm === "rf" ? " selected" : ""}>rm -rf</option></select></label>
+      ${chk("guard", "일반 파일일 때만 지우는 검사 넣기", "— <span class=\"mono\">[ -f 경로 ] && [ ! -h 경로 ] &&</span> · 그 사이 폴더·링크로 바뀐 이름은 건너뜁니다")}
+      ${x.rm === "rf" && !x.guard ? `<div class="sub" style="color:var(--danger);">rm -rf 에 검사가 없으면, 스캔 뒤 같은 이름이 폴더로 바뀐 경우 그 폴더를 통째로 지웁니다.</div>` : ""}
+      <div class="sub" style="color:var(--danger); margin-top:4px;">이 스크립트는 지우기 직전에 크기·수정 시각·소유자를 다시 확인하지 않고 결과도 남기지 않습니다 —
+        스캔 때의 목록을 그대로 명령으로 바꾼 것입니다. 이 화면의 ‘지우기’는 파일마다 다시 확인하고 결과를 남깁니다.</div></div>` : ""}
+    <div style="margin-top:8px;">
+      ${chk("todo", "이미 끝난 줄 빼기", "— 지움 · 이미 없음 · 달라져서 건너뜀 · 경로가 바뀌어 건너뜀")}
+      ${chk("files", "링크·특수 파일 빼기", "— 일반 파일만")}
+    </div>
+    <label style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px;">경로 앞부분 바꾸기
+      <input class="setinput mono" data-fexpk="prefix" value="${escHtml(x.prefix || "")}" placeholder="비우면 그대로" style="width:260px;" autocomplete="off" spellcheck="false" />
+      <span class="sub">스캔 경로 <span class="mono">${escHtml(s.root_path || "")}</span> 를 이 경로로 바꿔 씁니다(다른 서버에서 쓸 때).</span></label>
+    <div class="sub" id="foundExpPrefixMsg" style="color:var(--danger); margin-top:4px;" role="alert"></div>
+    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;">
+      <a id="foundExpGo" style="display:inline-flex; align-items:center; min-height:36px; padding:0 16px; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600;" download>내려받기</a>
+      <button type="button" data-fexp="close">닫기</button>
+      <span class="sub">파일을 만들면서 바로 내려받습니다(목록이 커도 메모리에 다 올리지 않습니다).</span></div>
+  </div>`);
+  _foundExpLink();
+}
+
+// ── 찾은 파일 지우기(2.2.0) — 끝난 스캔의 목록에 있는 파일을 지운다. 기본 꺼짐(설정) · 로그인 · 지울 수를 직접 입력 ──
+// 흐름: [지우기…] → 범위 확인(먼저 100개만·동시 작업 수) → 세기 → 정확한 수를 보여 줌 → 그 수를 입력 → 지우기(멈춤·이어하기)
+const _FDEL_KO = {1: "지움", 2: "이미 없음", 3: "달라져서 건너뜀", 4: "지우지 못함", 6: "경로가 바뀌어 건너뜀", 7: "확인 못 함"};
+const _FDEL_ST = {counting: "세는 중", ready: "확인 기다림", running: "지우는 중", pausing: "멈추는 중", paused: "멈춤",
+  done: "끝남", empty: "지울 것 없음", cancelled: "그만둠", expired: "확인 시간 지남", interrupted: "서버가 멈춰 중단됨", error: "오류"};
+function _fdelActive(j) { return !!j && ["counting", "running", "pausing"].includes(j.state); }
+function _fdelBusy(j) { return !!j && ["counting", "ready", "running", "pausing", "paused"].includes(j.state); }
+function _fdelCanPick() { const s = _fd.del; return !!(s && s.can && !_fdelBusy(s.job) && !s.other); }
+// 새 작업이 다룰 수 있는 줄: 손대지 않음(0) · 지우지 못함(4) · 확인 못 함(7) — 서버의 RETRY 와 같은 규칙
+function _fdelRetry(code) { return !code || code === 4 || code === 7; }
+function _fdelAllPicked(rows) {
+  const ok = rows.filter(r => r.type === "f" && _fdelRetry(r.del));
+  return ok.length > 0 && ok.every(r => _fd.sel.has(r.part + "|" + r.line));
+}
+function _fdelPick(x) {
+  const r = _fd.rows[parseInt(x.dataset.fsel)];
+  if (!r) return;
+  const k = r.part + "|" + r.line;
+  if (x.checked) {
+    if (_fd.sel.size >= ((_fd.del && _fd.del.max_items) || 1000)) { x.checked = false; return; }
+    _fd.sel.set(k, [r.part, r.line]);
+  } else _fd.sel.delete(k);
+}
+async function foundDelLoad() {
+  if (!_foundVisible() || _fd.scan == null || !_fd.sum) return;
+  const sid = _fd.scan, seq = ++_fd.dseq;
+  let s = null;
+  try { s = await (await fetch("/api/find/delete/status?scan=" + sid)).json(); } catch (e) { s = null; }
+  if (seq !== _fd.dseq || sid !== _fd.scan) return;
+  if (!s || !s.ok) {
+    // 한 번 읽지 못했다고 진행 표시를 지우거나 다시 읽기를 멈추지 않는다 — 마지막 상태를 두고 조금 뒤 다시 읽는다
+    clearTimeout(_fd.dtimer);
+    const last = _fd.del && _fd.del.job;
+    if (_fdelBusy(last)) _fd.dtimer = setTimeout(foundDelLoad, 3000);
+    else if (!_fd.del && s) { _fd.del = s; foundDelRender(); }
+    return;
+  }
+  const prev = _fd.del, was = prev && prev.job;
+  _fd.del = s;
+  foundDelRender();
+  // 고를 수 있는지가 바뀌었거나(처음 읽음·켬/끔) 작업의 상태가 바뀌었으면 목록을 다시 그린다(체크 상자·줄별 결과).
+  // 짧은 작업은 '확인 기다림'에서 곧바로 '끝남'으로 보이기도 한다 — 상태가 바뀐 것 자체를 본다.
+  const moved = (!!was !== !!s.job) || (was && s.job && (was.id !== s.job.id || was.state !== s.job.state));
+  if (moved && !_fdelBusy(s.job)) _fd.sel.clear();          // 작업이 끝났다 — 고른 줄은 비운다(이미 처리한 줄)
+  if (moved || !prev || !!prev.can !== !!s.can) foundLoadBody();
+  clearTimeout(_fd.dtimer);
+  if (_fdelActive(s.job)) _fd.dtimer = setTimeout(foundDelLoad, 1000);
+  // 확인 기다림·멈춤도 천천히 다시 읽는다(확인 시간이 지남·다른 탭에서 바꿈). 같은 내용이면 다시 그리지 않아 입력은 남는다
+  else if (_fdelBusy(s.job) || s.other) _fd.dtimer = setTimeout(foundDelLoad, 5000);
+}
+function _fdelScope(j) {
+  if (j.n_picks) return "고른 줄 " + fmtNum(j.n_picks) + "개";
+  return `<span class="mono" style="overflow-wrap:anywhere;">${escHtml(j.path || "")}</span> 아래 전부`
+    + (j.pattern != null ? ` · 이름 <span class="mono">${escHtml(j.pattern)}</span>` : "") + (j.limit ? ` · 먼저 ${fmtNum(j.limit)}개만` : "");
+}
+function _fdelCounts(j) {
+  const p = [`지움 <b style="color:var(--text)">${fmtNum(j.deleted || 0)}개</b>${j.deleted_bytes ? " (" + fmtBytes(j.deleted_bytes) + ")" : ""}`];
+  if (j.gone) p.push("이미 없음 " + fmtNum(j.gone));
+  if (j.changed) p.push("달라져서 건너뜀 " + fmtNum(j.changed));
+  if (j.failed) p.push(`<span style="color:var(--warn)">지우지 못함 ${fmtNum(j.failed)}</span>`);
+  if (j.unsafe) p.push(`<span style="color:var(--warn)">경로가 바뀌어 건너뜀 ${fmtNum(j.unsafe)}</span>`);
+  if (j.pending) p.push(`<span style="color:var(--warn)">결과를 남기지 못함(확인 못 함) ${fmtNum(j.pending)}</span>`);
+  return p.join(" · ");
+}
+function foundDelRender() {
+  const el = $("foundDel"), s = _fd.del;
+  if (!el) return;
+  if (!s || !s.ok || s.find === null || !_fd.sum) { _setHtml(el, ""); return; }
+  const j = s.job, t = s.totals || {};
+  const box = (inner, tone) => `<div style="border:1px solid var(--line); border-left:4px solid var(${tone || "--line-strong"}); border-radius:8px; padding:12px 14px;">${inner}</div>`;
+  const csv = `<a href="/api/find/delete/export?scan=${_fd.scan}" style="font-weight:600;">지운 기록 내려받기(CSV)</a>`;
+  const anyT = (t.deleted || 0) + (t.gone || 0) + (t.changed || 0) + (t.failed || 0) + (t.unsafe || 0) + (t.pending || 0);
+  const totLine = anyT ? `<div class="sub" style="margin-top:8px;">이 목록으로 지금까지 — ${_fdelCounts({deleted: t.deleted, gone: t.gone, changed: t.changed, failed: t.failed, unsafe: t.unsafe, pending: t.pending})} · ${csv}</div>` : "";
+  const warn = `<div class="sub" style="margin-top:8px; color:var(--danger);">지운 파일은 이 프로그램으로 <b>되살릴 수 없습니다</b>(복사본을 만들지 않습니다). 필요하면 먼저 NAS 스냅샷을 확인하세요.
+      일반 파일만 지웁니다 — 링크·특수 파일·폴더는 지우지 않고, 스캔 뒤에 크기·수정 시각·소유자가 달라진 파일은 건너뜁니다.</div>`;
+  // 바뀌는 부분·안내 줄의 자리는 하나씩만 정의한다(같은 id 를 여러 곳에 적지 않는다)
+  const liveSlot = (x) => `<div id="foundDelLive">${x}</div>`;
+  const msgSlot = (x) => `<div class="sub" id="foundDelMsg" style="margin-top:6px;">${x}</div>`;
+  let html = "", live = null;
+  if (j && j.state === "counting") {
+    live = `<div style="margin-top:6px; font-variant-numeric:tabular-nums;">지금까지 ${fmtNum(j.count || 0)}개</div>`;
+    html = box(`<b>지울 파일을 세는 중…</b> <span class="sub">${_fdelScope(j)}</span>
+      ${liveSlot(live)}
+      <div style="margin-top:10px;"><button type="button" data-fdel="cancel">그만두기</button></div>`);
+  } else if (j && j.state === "ready") {
+    const exp = j.expires_at ? new Date(j.expires_at * 1000).toLocaleTimeString(_LOC) : "";
+    html = box(`<div><b style="font-size:16px;">파일 ${fmtNum(j.count)}개(${fmtBytes(j.bytes)})를 지웁니다</b></div>
+      <div class="sub" style="margin-top:4px;">범위: ${_fdelScope(j)}</div>
+      ${j.skip_type ? `<div class="sub" style="margin-top:4px;">이 범위의 링크·특수 파일 ${fmtNum(j.skip_type)}개는 지우지 않습니다.</div>` : ""}
+      ${j.already ? `<div class="sub" style="margin-top:4px;">이미 처리한 줄 ${fmtNum(j.already)}개는 건너뜁니다.</div>` : ""}
+      ${warn}
+      <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px;">
+        <label for="foundDelCount" style="font-weight:600;">지울 파일 수를 숫자로 입력</label>
+        <input id="foundDelCount" class="setinput" inputmode="numeric" autocomplete="off" style="width:160px;" placeholder="숫자" />
+        <button type="button" data-fdel="start" style="background:var(--danger); color:#fff; border-color:var(--danger); font-weight:600;">지우기 시작</button>
+        <button type="button" data-fdel="cancel">그만두기</button>
+      </div>
+      ${msgSlot(`입력한 수가 위의 수와 같아야 시작합니다${exp ? " · " + exp + " 까지(지나면 다시 셉니다)" : ""}. 동시 작업 ${j.workers}개.`)}`, "--danger");
+  } else if (j && (j.state === "running" || j.state === "pausing")) {
+    const pct = j.count ? Math.min(100, 100 * j.done / j.count) : 0;
+    live = `<div class="bar" style="margin-top:10px;" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><span style="width:${pct.toFixed(1)}%;"></span></div>
+      <div style="margin-top:8px; font-variant-numeric:tabular-nums;">${fmtNum(j.done)} / ${fmtNum(j.count)}개 처리 <span class="sub">(${pct.toFixed(1)}%)${j.rate ? " · 초당 " + fmtNum(Math.round(j.rate)) + "개" : ""}${j.eta != null ? " · 남은 시간 약 " + fmtDur(j.eta) : ""}</span></div>
+      <div class="sub" style="margin-top:4px;">${_fdelCounts(j)}</div>
+      ${j.cur ? `<div class="sub mono" style="margin-top:4px; overflow-wrap:anywhere;">${escHtml(j.cur)}</div>` : ""}${totLine}`;
+    html = box(`<div style="display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:space-between;">
+        <div><b>${j.state === "pausing" ? "멈추는 중…" : "지우는 중"}</b> <span class="sub">${_fdelScope(j)}</span></div>
+        <button type="button" data-fdel="pause"${j.state === "pausing" ? " disabled" : ""}>일시정지</button></div>
+      ${liveSlot(live)}`, "--danger");
+  } else if (j && j.state === "paused") {
+    html = box(`<div><b>멈춤</b> <span class="sub">${_fdelScope(j)}</span></div>
+      <div style="margin-top:6px; font-variant-numeric:tabular-nums;">${fmtNum(j.done)} / ${fmtNum(j.count)}개 처리 — 남은 ${fmtNum(Math.max(0, j.count - j.done))}개</div>
+      <div class="sub" style="margin-top:4px;">${_fdelCounts(j)}</div>
+      ${j.note ? `<div style="margin-top:8px; color:var(--warn-ink);">${escHtml(j.note)}</div>` : ""}
+      ${j.err ? `<div style="margin-top:8px; color:var(--danger);">${escHtml(j.err)}</div>` : ""}
+      ${j.err_sample ? `<div class="sub" style="margin-top:4px;">지우지 못한 예: <span class="mono" style="overflow-wrap:anywhere;">${escHtml(j.err_sample)}</span></div>` : ""}
+      <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;">
+        <button type="button" data-fdel="resume"${(s.can && !s.other) ? "" : " disabled"}>이어서 지우기</button>
+        <button type="button" data-fdel="cancel">그만두기</button></div>
+      ${s.can ? "" : `<div class="sub" style="margin-top:6px;">${escHtml(s.why || "")}</div>`}
+      ${s.other ? `<div class="sub" style="margin-top:6px;">다른 스캔 #${s.other.scan_id} 에서 지우기 작업이 있어 지금은 이어 할 수 없습니다(${_FDEL_ST[s.other.state] || escHtml(s.other.state)}).</div>` : ""}`, "--warn");
+  } else {
+    // 도는 작업이 없다 — 마지막 작업의 결과(있으면) + 새로 지우기
+    if (j) {
+      html += box(`<div><b>마지막 지우기 작업 — ${_FDEL_ST[j.state] || escHtml(j.state)}</b> <span class="sub">${_fdelScope(j)}${j.finished_at ? " · " + new Date(j.finished_at * 1000).toLocaleString(_LOC) : ""}</span></div>
+        ${(j.done || j.state === "done") ? `<div class="sub" style="margin-top:4px;">${fmtNum(j.done || 0)} / ${fmtNum(j.count || 0)}개 처리 — ${_fdelCounts(j)}</div>` : ""}
+        ${j.state === "empty" ? `<div class="sub" style="margin-top:4px;">이 범위에는 지울 파일이 없습니다${j.already ? " — 이미 처리한 줄 " + fmtNum(j.already) + "개" : ""}${j.skip_type ? " · 링크·특수 파일 " + fmtNum(j.skip_type) + "개(지우지 않음)" : ""}.</div>` : ""}
+        ${j.note ? `<div style="margin-top:6px; color:var(--warn-ink);">${escHtml(j.note)}</div>` : ""}
+        ${j.err ? `<div style="margin-top:6px; color:var(--danger);">${escHtml(j.err)}</div>` : ""}
+        ${j.err_sample ? `<div class="sub" style="margin-top:4px;">지우지 못한 예: <span class="mono" style="overflow-wrap:anywhere;">${escHtml(j.err_sample)}</span></div>` : ""}`);
+    }
+    if (s.other) {
+      html += `<div class="sub" style="margin-top:8px;">다른 스캔 #${s.other.scan_id} 에서 지우기 작업이 있습니다(${_FDEL_ST[s.other.state] || escHtml(s.other.state)}) — 한 번에 하나만 할 수 있습니다.</div>`;
+    } else if (!s.can) {
+      html += `<div class="sub" style="margin-top:${j ? 8 : 0}px;">파일 지우기: ${escHtml(s.why || "")}</div>`;
+    } else if (_fd.form) {
+      const f = _fd.form, picks = f.mode === "picks";
+      const pats = (_fd.sum.find && _fd.sum.find.patterns) || [];
+      const scope = picks ? `고른 줄 ${fmtNum(_fd.sel.size)}개`
+        : `<span class="mono" style="overflow-wrap:anywhere;">${escHtml(_fd.path || "")}</span> 아래 전부` + (_fd.pi != null ? ` · 이름 <span class="mono">${escHtml(pats[_fd.pi] || "")}</span>` : " · 찾는 이름 전체");
+      const wk = [1, 2, 4, 8, 16].filter(x => x <= (s.max_workers || 16));
+      html += `<div style="margin-top:${j ? 10 : 0}px;">` + box(`<div><b>지울 범위</b> — ${scope}</div>
+        ${picks ? "" : `<label style="display:flex; align-items:center; gap:6px; min-height:38px; margin-top:6px;"><input type="checkbox" id="foundDelTrial"${f.trial === false ? "" : " checked"} /> 먼저 ${fmtNum(s.trial || 100)}개만 지워 보기 <span class="sub">(결과를 본 뒤 나머지를 지웁니다)</span></label>`}
+        <label style="display:flex; flex-direction:row; align-items:center; gap:6px; margin-top:6px; white-space:nowrap;">동시 작업 수
+          <select id="foundDelWorkers" class="optsel" style="width:auto;">${wk.map(x => `<option value="${x}"${x === (f.workers || s.default_workers || 4) ? " selected" : ""}>${x}</option>`).join("")}</select>
+          <span class="sub" style="white-space:normal;">응답이 느린 NAS 에서는 늘리면 빨라지지만 그만큼 NAS 에 부담을 줍니다. 로컬 디스크는 1이 가장 빠릅니다.</span></label>
+        ${warn}
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;">
+          <button type="button" class="primary" data-fdel="prepare">지울 파일 세기</button>
+          <button type="button" data-fdel="close">닫기</button></div>
+        ${msgSlot("세기만으로는 아무것도 지우지 않습니다. 센 뒤 정확한 수를 보여 주고, 그 수를 입력해야 지우기를 시작합니다.")}`, "--danger") + "</div>";
+    } else {
+      const here = _fd.path || "";
+      html += `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:${j ? 10 : 0}px;">
+        <button type="button" data-fdel="open-scope">이 폴더 아래 지우기…</button>
+        <button type="button" data-fdel="open-picks"${_fd.sel.size ? "" : " disabled"}>고른 ${fmtNum(_fd.sel.size)}개 지우기…</button>
+        <span class="sub">지금 보는 폴더 <span class="mono" style="overflow-wrap:anywhere;">${escHtml(here)}</span>${_fd.pi != null ? " · 고른 이름만" : ""} — 누르면 범위를 확인하고 먼저 셉니다(바로 지우지 않습니다).</span></div>`;
+    }
+  }
+  if (live != null) {
+    // 도는 동안에는 바뀌는 부분(진행·수)만 고친다 — 버튼을 매초 새로 만들면 누르는 사이에 바뀌어 클릭이 사라진다
+    const key = j.id + "|" + j.state;
+    if (el.dataset.k === key && $("foundDelLive")) { _setHtml($("foundDelLive"), live); return; }
+    el.dataset.k = key;
+    el._h = null;
+    _setHtml(el, html);
+    return;
+  }
+  el.dataset.k = "";
+  _setHtml(el, html + ((j && j.state === "ready") ? "" : totLine));
+}
+async function foundDelAct(act) {
+  if (act === "open-scope" || act === "open-picks" || act === "close") return _foundDelForm(act);
+  if (_fd.acting) return;                  // 요청이 도는 중 — 두 번 누름(같은 요청이 두 번 감)을 막는다
+  _fd.acting = true;
+  try { await _foundDelAct(act); } finally { _fd.acting = false; }
+}
+function _foundDelForm(act) {
+  if (act === "close") { _fd.form = null; foundDelRender(); return; }
+  if (act === "open-picks" && !_fd.sel.size) return;
+  _fd.form = {mode: act === "open-picks" ? "picks" : "scope"};
+  foundDelRender();
+}
+async function _foundDelAct(act) {
+  const s = _fd.del, j = s && s.job, sid = _fd.scan;
+  const msg = (t) => { const m = $("foundDelMsg"); if (m) { m.textContent = t; m.style.color = "var(--danger)"; } else alert(t); };
+  const call = async (op, body) => {
+    try {
+      const r = await fetch("/api/find/delete/" + op, {method: "POST", body: JSON.stringify(Object.assign({scan_id: sid}, body))});
+      return await r.json();
+    } catch (e) { return {ok: false, reason: "서버에 연결할 수 없습니다: " + e}; }
+  };
+  if (act === "prepare") {
+    const f = _fd.form;
+    if (!f) return;
+    const body = {workers: parseInt(($("foundDelWorkers") || {}).value) || f.workers || undefined};
+    if (f.mode === "picks") {
+      body.items = Array.from(_fd.sel.values());
+      if (!body.items.length) { _fd.form = null; foundDelRender(); return; }
+    }
+    else {
+      body.path = _fd.path;
+      if (_fd.pi != null) body.pi = _fd.pi;
+      if ($("foundDelTrial") && $("foundDelTrial").checked) body.limit = (s && s.trial) || 100;
+    }
+    const r = await call("prepare", body);
+    if (!r.ok) { if (!r.auth_cancelled) msg(r.reason || r.error || "준비하지 못했습니다."); return; }
+    _fd.form = null;
+    await foundDelLoad();
+    return;
+  }
+  if (!j) return;
+  if (act === "start") {
+    const v = (($("foundDelCount") || {}).value || "").trim();
+    if (!v) { msg("지울 파일 수를 입력하세요."); if ($("foundDelCount")) $("foundDelCount").focus(); return; }
+    const r = await call("start", {job: j.id, count: v});
+    if (!r.ok) {
+      if (r.auth_cancelled) return;
+      if (r.mismatch) { msg(r.reason); return; }       // 입력만 다시 받는다(화면은 그대로)
+      alert(r.reason || r.error || "시작하지 못했습니다.");
+    }
+  } else if (act === "pause") {
+    const r = await call("pause", {job: j.id});
+    if (!r.ok && !r.auth_cancelled) alert(r.reason || "멈추지 못했습니다.");
+  } else if (act === "resume") {
+    if (!confirm("남은 " + fmtNum(Math.max(0, j.count - j.done)) + "개를 이어서 지울까요?\n지운 파일은 되살릴 수 없습니다.")) return;
+    const r = await call("resume", {job: j.id});
+    if (!r.ok && !r.auth_cancelled) alert(r.reason || r.error || "이어 하지 못했습니다.");
+  } else if (act === "cancel") {
+    if ((j.state === "running" || j.state === "paused") && !confirm("지우기 작업을 그만둘까요?\n이미 지운 파일은 그대로이고, 남은 파일은 지우지 않습니다.")) return;
+    const r = await call("cancel", {job: j.id});
+    if (!r.ok && !r.auth_cancelled) alert(r.reason || r.error || "그만두지 못했습니다.");
+  } else return;
+  await foundDelLoad();
+}
 
 // 스캔 소요 시간 = 활성 시간(일시정지 동안 제외) — 12분 쉬었다 재개한 1초짜리 스캔이 '12분 2초'로 보이던 문제.
 // 활성 기록(active_elapsed)이 없으면(구버전 스캔) 시작~끝 벽시계 시간.

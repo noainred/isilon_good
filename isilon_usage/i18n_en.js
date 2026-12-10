@@ -192,6 +192,28 @@
     "전체": "All", "이전": "Previous", "다음": "Next", "폴더": "Folder", "크기 합계": "Total size", "크기": "Size",
     "수정한 날": "Modified", "소유자(uid)": "Owner (uid)", "찾은 이름": "Matched name", "경로(이 폴더 기준)": "Path (from this folder)",
     "링크": "Link", "기타": "Other",
+    // --- 찾은 파일 지우기(2.2.0) ---
+    "찾은 파일 지우기 허용": "Allow deleting found files", "이 폴더 아래 지우기…": "Delete under this folder…",
+    "지울 파일 세기": "Count files to delete", "지우기 시작": "Start deleting", "그만두기": "Cancel job",
+    "일시정지": "Pause", "이어서 지우기": "Resume deleting", "지운 기록 내려받기(CSV)": "Download deletion record (CSV)",
+    "지울 파일 수를 숫자로 입력": "Type the number of files to delete", "동시 작업 수": "Parallel workers",
+    "지우는 중": "Deleting", "멈춤": "Paused", "지울 범위": "Scope to delete", "지움": "Deleted", "이미 없음": "Already gone",
+    "달라져서 건너뜀": "Changed — skipped", "지우지 못함": "Could not delete", "경로가 바뀌어 건너뜀": "Path changed — skipped",
+    "응답이 느린 NAS 에서는 늘리면 빨라지지만 그만큼 NAS 에 부담을 줍니다. 로컬 디스크는 1이 가장 빠릅니다.": "On a slow-responding NAS more workers are faster but load the NAS more. On a local disk 1 is fastest.",
+    "세기만으로는 아무것도 지우지 않습니다. 센 뒤 정확한 수를 보여 주고, 그 수를 입력해야 지우기를 시작합니다.":
+      "Counting deletes nothing. The exact number is shown afterwards, and deleting starts only when you type that number.",
+    "지운 파일은 이 프로그램으로 되살릴 수 없습니다": "Deleted files cannot be restored by this program",
+    "숫자": "Number", "지울 파일을 세는 중…": "Counting files to delete…", "멈추는 중…": "Pausing…",
+    "확인 못 함": "Unknown (may be deleted)",
+    // --- 목록 내려받기(2.2.0) ---
+    "목록 내려받기…": "Download list…", "목록 내려받기": "Download list", "표(CSV)": "Table (CSV)",
+    "경로만 — 한 줄에 하나": "Paths only — one per line", "경로만 — NUL 구분": "Paths only — NUL-separated",
+    "지우기 스크립트(rm)": "Delete script (rm)", "명령": "Command", "rm -f (파일만)": "rm -f (files only)",
+    "일반 파일일 때만 지우는 검사 넣기": "Add a check: delete regular files only", "이미 끝난 줄 빼기": "Skip lines already handled",
+    "링크·특수 파일 빼기": "Skip links and special files", "경로 앞부분 바꾸기": "Replace path prefix",
+    "비우면 그대로": "Empty = unchanged", "내려받기": "Download",
+    "파일을 만들면서 바로 내려받습니다(목록이 커도 메모리에 다 올리지 않습니다).":
+      "The file streams as it is built (large lists are not held in memory).",
     "대상 분석": "Target Analysis", "트러블슈팅": "Troubleshooting", "튜닝 점검": "Tuning Check",
     "추가 기능": "Extras", "테스트 데이터": "Test Data", "엣지": "Edge", "글로벌 포탈": "Global Portal",
     "지금 얼마나 찼는지, 무엇이 돌고 있는지, 무엇을 봐야 하는지 순서대로 보여 줍니다.": "How full it is, what is running, and what needs a look — in that order.",
