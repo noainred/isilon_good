@@ -393,6 +393,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <button type="button" class="sidebtn navbtn active" data-view="dash"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg>현황</button>
     <button type="button" class="sidebtn navbtn" data-view="netmon"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>네트워크</button>
     <button type="button" class="sidebtn navbtn" data-view="compare"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h6v14H4zM14 5h6v14h-6z"/></svg>비교</button>
+    <button type="button" class="sidebtn navbtn" data-view="finds"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h5"/><path d="M14 3l5 5v3"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="M21 21l-2-2"/></svg>파일 찾기</button>
   </nav>
   <div class="side-foot">
     <button type="button" class="sidebtn navbtn" data-view="nodes"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>노드·설정</button>
@@ -512,6 +513,46 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <h2>📊 법인별 시간당 처리량 <span class="sub" style="float:right; font-weight:400;">행 클릭 = 최근 1분·10분·30분·1시간·10시간·1일 처리량</span></h2>
     <div class="sub" style="margin:-4px 0 8px;">막대·수치는 <b>조사 용량</b> 기준 시간당 처리량(시작~지금 평균). 윈도우별 값은 포탈에 <b>영구 저장</b>되는 처리량 기록에서 계산합니다(배포 직후엔 짧은 윈도우부터 채워짐).</div>
     <div id="thruRows"><div class="sub">불러오는 중…</div></div>
+  </div>
+</div>
+
+<!-- 파일 찾기 종합(2.3.0) — 전체 법인 엣지의 찾기 상태. 포탈에는 수만 모인다(목록 보기·지우기는 각 엣지에서) -->
+<div class="wrap view" id="view-finds">
+  <h1 class="page-title">파일 찾기 종합</h1>
+  <p class="page-desc">모든 법인 엣지에서 이름으로 찾은 파일의 수를 한 화면에서 봅니다. 포탈에는 <b>법인별 합계 숫자만</b> 모입니다 — 찾은 파일의 목록을 보거나 지우는 일은 각 법인 엣지의 ‘찾은 파일’ 화면에서 합니다(수억 개의 목록을 포탈로 옮기지 않습니다).</p>
+  <div class="grid cols-4" style="margin-bottom:14px;">
+    <div class="card"><h2>법인</h2><div class="big" id="foKNodes">—</div><div class="sub" id="foKNodesSub">—</div></div>
+    <div class="card"><h2>훑은 파일 합계</h2><div class="big" id="foKFiles">—</div><div class="sub" id="foKFilesSub">찾기를 한 경로의 마지막 스캔 기준</div></div>
+    <div class="card"><h2>찾은 파일 합계</h2><div class="big" id="foKFound">—</div><div class="sub" id="foKFoundSub">—</div></div>
+    <div class="card"><h2>지운 파일 합계</h2><div class="big" id="foKDel">—</div><div class="sub" id="foKDelSub">—</div></div>
+  </div>
+  <div class="card" style="margin-bottom:14px;">
+    <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px;">
+      <h2 style="margin:0;">법인별 상태 <span class="sub" style="font-weight:400;">— 행을 누르면 경로별로 펼칩니다</span></h2>
+      <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+        <span class="sub" id="foUpd"></span>
+        <a class="link" href="/api/portal/find/export" id="foCsv">법인별 합계 내려받기(CSV)</a>
+      </div>
+    </div>
+    <div id="foFilters" style="display:flex; flex-wrap:wrap; gap:6px; margin:10px 0;" role="group" aria-label="상태로 거르기"></div>
+    <div style="overflow-x:auto;">
+      <table id="foTable">
+        <thead><tr><th>법인</th><th>지역</th><th>상태</th><th class="num">훑은 파일</th><th class="num">찾은 파일</th>
+          <th class="num">지운 파일</th><th class="num">초당 처리</th><th>마지막 갱신</th><th></th></tr></thead>
+        <tbody id="foRows"><tr><td colspan="9" class="sub">불러오는 중…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="sub" id="foNote" style="margin-top:8px;"></div>
+  </div>
+  <div class="card">
+    <h2>찾는 이름별 합계 <span class="sub" style="font-weight:400;">— 전체 법인</span></h2>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>찾는 이름</th><th class="num">찾은 수</th><th class="num">나온 법인</th><th>가장 많은 법인</th></tr></thead>
+        <tbody id="foPats"><tr><td colspan="4" class="sub">불러오는 중…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="sub" id="foPatsNote" style="margin-top:8px;">같은 이름이라도 ‘대소문자 무시’·‘이름에 들어 있음’으로 찾은 것은 따로 셉니다(조건이 다르면 찾은 파일도 다르다).</div>
   </div>
 </div>
 
@@ -1552,20 +1593,25 @@ function capCell(used,total){
       <i style="width:${p.toFixed(1)}%;background:${c}"></i><b>${p.toFixed(0)}%</b></div>
       <div class="sub mono" style="white-space:nowrap;margin-top:2px;">${fmtBytes(used)} / ${fmtBytes(total)}</div>`;
 }
+// 화면 이름 목록 — 메뉴·주소(#화면)·숨김 설정이 모두 이것 하나를 쓴다(예전엔 같은 목록을 여러 곳에 적었다)
+const P_VIEWS=["dash","netmon","compare","finds","nodes"];
+const P_PUBLIC_VIEWS=P_VIEWS.filter(v=>v!=="nodes");
+function _pCurView(){ return P_VIEWS.find(n=>$("view-"+n) && $("view-"+n).classList.contains("active")); }
 function show(v){
   if(v==="nodes" && !_opLoggedIn()){   // 설정 진입 = 인증(비밀번호가 없으면 처음 만들기) — 취소하면 그대로
     ensureSettingsAuth().then(ok=>{ if(ok){ show("nodes"); return; }
       // 취소하면 주소를 지금 화면으로 되돌린다 — '#nodes' 로 남아 뒤로/앞으로가 설정에서 맴돌지 않게(35회차)
-      const cur=["dash","compare","netmon"].find(n=>$("view-"+n) && $("view-"+n).classList.contains("active")) || "dash";
+      const cur=P_PUBLIC_VIEWS.find(n=>$("view-"+n) && $("view-"+n).classList.contains("active")) || "dash";
       try{ history.replaceState(null,"","#"+cur); }catch(e){} });
     return;
   }
-  ["dash","compare","nodes","netmon"].forEach(n=>$("view-"+n).classList.toggle("active", n===v));
+  P_VIEWS.forEach(n=>$("view-"+n).classList.toggle("active", n===v));
   // 화면마다 기록(뒤로/앞으로 — 35회차 점검: 뒤로 누르면 포탈을 떠났다). 새로고침해도 같은 화면(32회차)
   try{ if(location.hash!=="#"+v){ if(window._pViewReplace) history.replaceState(null,"","#"+v); else history.pushState(null,"","#"+v); } }catch(e){}
   window._pViewReplace=false;
   if(v==="compare") loadCompare();
   if(v==="netmon") netmonStart(); else netmonStop();
+  if(v==="finds") findsStart(); else findsStop();
   document.querySelectorAll(".navbtn").forEach(b=>b.classList.toggle("active", b.dataset.view===v));
   updateLoginUI(); }
 document.querySelectorAll(".navbtn").forEach(b=>b.addEventListener("click",()=>show(b.dataset.view)));
@@ -1593,14 +1639,14 @@ document.querySelectorAll("#view-nodes .stab").forEach(b=>b.addEventListener("cl
 })();
 
 // 상단 메뉴 표시 선택 — '설정'은 잠금 방지를 위해 항상 표시.
-const NAV_LABELS={dash:"현황", netmon:"네트워크", compare:"비교", nodes:"노드·설정"};
+const NAV_LABELS={dash:"현황", netmon:"네트워크", compare:"비교", finds:"파일 찾기", nodes:"노드·설정"};
 function applyNavHidden(hidden){
   const hset=new Set(hidden||[]);
   document.querySelectorAll(".navbtn").forEach(b=>{
     const v=b.dataset.view; b.style.display=(v!=="nodes" && hset.has(v))?"none":"";
   });
   // 지금 화면이 숨긴 메뉴면 보이는 첫 메뉴로 — 현황을 숨겨도 숨긴 현황이 열린 채 아무 메뉴도 선택되지 않았다(32회차 점검)
-  const cur=["dash","compare","nodes","netmon"].find(n=>$("view-"+n) && $("view-"+n).classList.contains("active"));
+  const cur=_pCurView();
   if(cur && cur!=="nodes" && hset.has(cur)){
     const first=[...document.querySelectorAll(".navbtn")].find(b=>b.style.display!=="none" && b.dataset.view!=="nodes");
     if(first) show(first.dataset.view);
@@ -1610,11 +1656,11 @@ function applyNavHidden(hidden){
 (function(){ const h=(location.hash||"").slice(1);
   // nodes 는 인증 상태를 먼저 받은 뒤 — 받기 전엔 '비밀번호 없음'으로 보여 로그인 대신 '새 비밀번호 만들기'가 떴다(35회차 점검)
   if(h==="nodes") loadAuth().then(()=>{ window._pViewReplace=true; try{ show(h); }catch(e){} });
-  else if(["dash","compare","netmon"].includes(h)) setTimeout(()=>{ window._pViewReplace=true; try{ show(h); }catch(e){} }, 0); })();
+  else if(P_PUBLIC_VIEWS.includes(h)) setTimeout(()=>{ window._pViewReplace=true; try{ show(h); }catch(e){} }, 0); })();
 // 주소의 #화면 이 바뀌면(주소창 입력·뒤로/앞으로) 그 화면으로 — 예전엔 주소만 바뀌고 화면은 그대로였다(35회차 점검)
 function _pOnHash(){ const h=(location.hash||"").slice(1) || "dash";   // '#' 없는 처음 주소 = 현황(36회차)
-  if(!["dash","compare","netmon","nodes"].includes(h)) return;
-  const cur=["dash","compare","nodes","netmon"].find(n=>$("view-"+n) && $("view-"+n).classList.contains("active"));
+  if(!P_VIEWS.includes(h)) return;
+  const cur=_pCurView();
   if(cur!==h){ window._pViewReplace=true; show(h); } }
 window.addEventListener("hashchange", _pOnHash);
 window.addEventListener("popstate", _pOnHash);
@@ -1872,6 +1918,147 @@ function _bindPhModalCanvas(){
   const rb=$("phRefresh"); if(rb) rb.addEventListener("click",loadPingHistory);
   window.addEventListener("resize",()=>{ if(_phLast && $("view-netmon") && $("view-netmon").classList.contains("active")){
     clearTimeout(_phRz); _phRz=setTimeout(()=>{ (_phLast.nodes||[]).forEach(n=>drawPhChart(n,_phLast.range)); }, 200); } });
+})();
+
+// ── 파일 찾기 종합(2.3.0) — /api/portal/find(포탈 find_overview 한 곳에서 만든 값)를 그대로 그린다.
+// 이 화면을 보는 동안만 5초마다 다시 읽는다(네트워크 화면과 같은 방식).
+let _fo=null, _foFilter="", _foTimer=null, _foOkAt=0, _foFails=0;
+const _foOpen=new Set();
+const FO_STATE={deleting:"지우기", finding:"찾는 중", stopped:"멈춤·오류", done:"끝남", none:"찾기 안 함",
+  offline:"연결 끊김", off:"꺼짐", never:"응답 없음"};
+const FO_BADGE={deleting:"error", finding:"sizing", stopped:"paused", done:"done", offline:"b-offline"};
+const FO_FILTERS=[["","전체"],["finding","찾는 중"],["deleting","지우기"],["done","끝남"],["stopped","멈춤·오류"],
+  ["none","찾기 안 함"],["offline","연결 끊김"]];
+const FO_DEL={counting:"지울 파일 세는 중", ready:"지우기 확인 기다림", running:"지우는 중", pausing:"멈추는 중", paused:"지우기 멈춤"};
+function _foGroup(st){ return (st==="off"||st==="never") ? "offline" : st; }
+function findsStart(){ if(_foTimer) return; loadFinds(); _foTimer=setInterval(loadFinds, 5000); }
+function findsStop(){ if(_foTimer){ clearInterval(_foTimer); _foTimer=null; } }
+async function loadFinds(){
+  try{
+    const j=await _fetchJT("/api/portal/find", 8000);
+    if(!j || !j.ok) { _foFails++; _foUpd(); return; }
+    _setPortalClock(j); _fo=j; _foOkAt=Date.now(); _foFails=0; renderFinds();
+  }catch(e){ _foFails++; _foUpd(); }
+}
+function _foUpd(){
+  const el=$("foUpd"); if(!el) return;
+  if(_foFails>=2 && _foOkAt){ el.textContent="⚠ 포탈 연결 끊김 — 마지막 갱신 "+Math.round((Date.now()-_foOkAt)/1000)+"초 전"; el.style.color="var(--danger)"; return; }
+  if(_foFails>=1 && !_foOkAt){   // 처음부터 못 읽으면 '불러오는 중'에 멈춰 있지 않고 알린다
+    el.textContent="⚠ 불러오지 못했습니다 — 5초 뒤 다시 시도합니다"; el.style.color="var(--danger)";
+    const tb=$("foRows"); if(tb && !_fo) tb.innerHTML='<tr><td colspan="9" class="sub">포탈에서 값을 받지 못했습니다 — 5초 뒤 다시 시도합니다.</td></tr>';
+    return; }
+  el.textContent=_foOkAt?"마지막 갱신: 방금":""; el.style.color="";
+}
+function _foEdgeHref(r){ const h=_edgeHref(r); return h==="#" ? "#" : h+"#found"; }
+function _foStateCell(r){
+  const fd=r.find_delete, cls=FO_BADGE[_foGroup(r.state)]||"";
+  let txt=FO_STATE[r.state]||_he(r.state), sub="";
+  if(r.state==="deleting" && fd){
+    txt=Object.prototype.hasOwnProperty.call(FO_DEL, fd.state) ? FO_DEL[fd.state] : _he(fd.state);
+    if(fd.count && ["running","pausing","paused"].includes(fd.state)) txt+=" "+Math.min(100, Math.floor(100*(fd.done||0)/fd.count))+"%";
+    const bits=[];
+    if(fd.count) bits.push(fmtNum(fd.done||0)+" / "+fmtNum(fd.count)+"개");
+    if(fd.deleted) bits.push("이번 작업 지움 "+fmtNum(fd.deleted));
+    if(fd.state==="running" && fd.rate) bits.push("초당 "+fmtNum(Math.round(fd.rate)));
+    sub=bits.join(" · ");
+  } else if(r.state==="finding"){
+    if(r.pct!=null) txt+=" "+Math.floor(r.pct)+"%";
+    sub=(r.running>1?("경로 "+r.running+"곳 · "):"")+(r.pct==null?"진행률은 지난 스캔 기록이 있어야 나옵니다":"");
+  } else if(r.state==="done"){
+    sub=r.last_done_at?("끝난 시각 "+fmtClock(r.last_done_at)):"";
+  } else if(r.state==="stopped"){
+    sub="멈췄거나 오류로 끝난 경로가 있습니다(찾은 수는 그때까지)";
+  } else if(r.stale){
+    sub=(r.roots&&r.roots.length)?"마지막으로 받은 값":"";
+    if(r.error) sub+=(sub?" · ":"")+_he(String(r.error).slice(0,120));
+  }
+  if(r.incomplete && r.state!=="stopped") sub+=(sub?" · ":"")+'<span style="color:var(--warn-ink)">일부만 찾은 경로 '+r.incomplete+'</span>';
+  if(r.lost) sub+=(sub?" · ":"")+'<span style="color:var(--warn-ink)">목록에 못 남긴 수 '+fmtNum(r.lost)+'</span>';
+  return `<span class="badge ${cls}">${txt}</span>${sub?`<div class="sub" style="margin-top:3px;">${sub}</div>`:""}`;
+}
+function _foRootRows(r){
+  const rs=r.roots||[];
+  if(!rs.length) return `<div class="sub">이 법인은 아직 이름으로 파일을 찾은 스캔이 없습니다. 엣지의 ‘새 스캔·진행’에서 찾을 이름을 적고 스캔하면 여기에 모입니다.</div>`;
+  return rs.map(x=>{
+    const st=x.status==="done"?(x.complete?"끝남":"끝남(일부만 찾음)")
+      :(x.status==="paused"?"멈춤":(x.status==="error"?"오류":("찾는 중"+(x.pct!=null?" "+Math.floor(x.pct)+"%":""))));
+    const names=(x.patterns||[]).map((p,i)=>`<span class="pill mono" translate="no" title="${escAttr(p)}">${_he(p)} <b>${fmtNum((x.n||[])[i]||0)}</b></span>`).join(" ");
+    const cond=(x.case?"":"대소문자 무시 · ")+(x.mode==="contains"?"이름에 들어 있음":"이름 전체가 같음");
+    return `<div style="padding:8px 0; border-top:1px solid var(--line);">
+      <div style="display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline;">
+        <span class="mono" style="overflow-wrap:anywhere; font-weight:600;" translate="no">${_he(x.root_path||"")}</span>
+        <span class="sub">스캔 #${_he(x.scan_id)} · ${st} · 훑은 파일 ${fmtNum(x.files)} · 찾은 ${fmtNum(x.found)}개(${fmtBytes(x.found_bytes)})${x.deleted!=null?(" · 지움 "+fmtNum(x.deleted)):""}${x.rate?(" · 초당 "+fmtNum(Math.round(x.rate))):""}</span></div>
+      <div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px;">${names}</div>
+      <div class="sub" style="margin-top:2px;">${cond}${x.err?(' · <span style="color:var(--danger)">'+_he(x.err)+'</span>'):""}${x.lost?(' · 목록에 못 남긴 수 '+fmtNum(x.lost)):""}</div></div>`;
+  }).join("");
+}
+// 5초마다 다시 그려도 키보드 포커스가 사라지지 않게 — 거르기 칩·펼치기 버튼이면 같은 것에 되돌린다
+function _foFocusKey(){
+  const a=document.activeElement; if(!a || !a.dataset) return null;
+  if(a.dataset.fofilter!=null) return ["fofilter", a.dataset.fofilter];
+  if(a.dataset.foexp!=null) return ["foexp", a.dataset.foexp];
+  return null;
+}
+function _foRefocus(k){
+  if(!k) return;
+  const el=[...document.querySelectorAll("#view-finds [data-"+k[0]+"]")].find(x=>x.dataset[k[0]]===k[1]);
+  if(el) el.focus();
+}
+function renderFinds(){
+  const j=_fo; if(!j) return;
+  const fk=_foFocusKey();
+  const t=j.totals||{}, st=t.states||{};
+  $("foKNodes").textContent=fmtNum(t.nodes||0)+"곳";
+  const parts=[["finding","찾는 중"],["deleting","지우기"],["done","끝남"],["stopped","멈춤·오류"],["none","찾기 안 함"]]
+    .filter(([k])=>st[k]).map(([k,l])=>l+" "+st[k]);
+  const offN=(st.offline||0)+(st.off||0)+(st.never||0);
+  if(offN) parts.push("연결 끊김 "+offN);
+  $("foKNodesSub").textContent=parts.join(" · ")||"등록된 노드가 없습니다";
+  $("foKFiles").textContent=fmtNum(t.files||0);
+  $("foKFound").textContent=fmtNum(t.found||0);
+  $("foKFoundSub").textContent=(t.found_nodes?("법인 "+t.found_nodes+"곳에서 · "):"")+fmtBytes(t.found_bytes||0)
+    +(t.stale_nodes?(" · 연결 끊긴 "+t.stale_nodes+"곳은 마지막 값"):"");
+  $("foKDel").textContent=fmtNum(t.deleted||0);
+  const dn=st.deleting||0;
+  $("foKDelSub").textContent=(dn?("지우기 작업 "+dn+"곳 진행 중"):"지금 지우는 곳 없음")
+    +(t.deleted_unknown?(" · 이전 버전 엣지 "+t.deleted_unknown+"곳은 모름"):"");
+  const fb=$("foFilters");
+  fb.innerHTML=FO_FILTERS.map(([k,l])=>{
+    const n=k?(j.nodes||[]).filter(r=>_foGroup(r.state)===k).length:(j.nodes||[]).length;
+    return `<button type="button" class="chip${_foFilter===k?" on":""}" data-fofilter="${k}" aria-pressed="${_foFilter===k}"><span>${l}</span>&nbsp;${n}</button>`;
+  }).join("");
+  const rows=(j.nodes||[]).filter(r=>!_foFilter || _foGroup(r.state)===_foFilter);
+  $("foRows").innerHTML=rows.length?rows.map(r=>{
+    const open=_foOpen.has(r.id), href=_foEdgeHref(r);
+    const del=r.deleted==null?((r.roots||[]).length?'<span class="sub" title="이전 버전 엣지는 지운 수를 보내지 않습니다">모름</span>':"—"):fmtNum(r.deleted);
+    const has=(r.roots||[]).length;
+    return `<tr data-forow="${escAttr(r.id)}" style="cursor:pointer;">
+      <td style="white-space:nowrap;" translate="no"><button type="button" class="linkbtn" data-foexp="${escAttr(r.id)}" aria-expanded="${open}" title="경로별로 펼치기" style="color:var(--text);">${open?"▾":"▸"} ${_he(r.id)}</button></td><td style="white-space:nowrap;" translate="no">${_he(r.region||"—")}</td><td style="min-width:200px;">${_foStateCell(r)}</td>
+      <td class="num">${has?fmtNum(r.files):"—"}</td><td class="num">${has?fmtNum(r.found):"—"}${has&&r.found_bytes?`<div class="sub">${fmtBytes(r.found_bytes)}</div>`:""}</td>
+      <td class="num">${del}</td><td class="num" style="white-space:nowrap;">${r.rate?fmtNum(Math.round(r.rate))+"개":"—"}</td>
+      <td class="${freshClass(r.updated)}" style="white-space:nowrap;">${r.updated?ago(r.updated):"—"}</td>
+      <td style="white-space:nowrap;">${href!=="#"?`<a class="link" href="${escAttr(href)}" target="_blank" rel="noopener" data-fostop="1">열기 ↗</a>`:""}</td></tr>`
+      +(open?`<tr data-fodetail="${escAttr(r.id)}"><td colspan="9" style="background:var(--panel2);">${_foRootRows(r)}</td></tr>`:"");
+  }).join(""):`<tr><td colspan="9" class="sub">${(j.nodes||[]).length?"이 상태인 법인이 없습니다.":"등록된 노드가 없습니다 — 노드·설정에서 엣지를 등록하세요."}</td></tr>`;
+  const pl=j.patterns||[];
+  $("foPats").innerHTML=pl.length?pl.map(x=>`<tr><td><span class="mono" translate="no">${_he(x.pattern)}</span>${(!x.case||x.mode==="contains")?` <span class="sub">(${[x.case?"":"대소문자 무시", x.mode==="contains"?"이름에 들어 있음":""].filter(Boolean).join(" · ")})</span>`:""}</td>
+      <td class="num">${fmtNum(x.total)}</td><td class="num">${fmtNum(x.nodes)}곳</td><td>${x.top?(`<span translate="no">${_he(x.top)}</span>`+` <span class="sub">${fmtNum(x.top_n)}</span>`):"—"}</td></tr>`).join("")
+    :'<tr><td colspan="4" class="sub">아직 찾은 이름이 없습니다.</td></tr>';
+  $("foPatsNote").textContent="같은 이름이라도 ‘대소문자 무시’·‘이름에 들어 있음’으로 찾은 것은 따로 셉니다(조건이 다르면 찾은 파일도 다르다)."
+    +(j.patterns_total>pl.length?(" 많은 순으로 "+pl.length+"개만 보입니다(전체 "+fmtNum(j.patterns_total)+"개)."):"");
+  _foRefocus(fk);
+  $("foNote").textContent="법인 이름(▸)을 누르면 경로별로 펼치고, 줄 끝의 ‘열기 ↗’는 그 법인 엣지의 ‘찾은 파일’ 화면을 엽니다. 연결이 끊긴 법인은 마지막으로 받은 값을 합계에 넣고 ‘마지막으로 받은 값’으로 표시합니다. 시각은 포탈 시계 기준입니다."
+    +(t.duplicates?(" 같은 엣지를 다른 이름으로 등록한 노드 "+t.duplicates+"개는 한 번만 셉니다."):"");
+  _foUpd();
+}
+(function(){
+  const fb=$("foFilters"); if(fb) fb.addEventListener("click",e=>{
+    const b=e.target.closest("[data-fofilter]"); if(!b) return;
+    _foFilter=b.dataset.fofilter||""; renderFinds(); });
+  const tb=$("foRows"); if(tb) tb.addEventListener("click",e=>{
+    if(e.target.closest("[data-fostop]")) return;        // '열기'는 펼치지 않고 새 창만
+    const tr=e.target.closest("[data-forow]"); if(!tr) return;
+    const id=tr.dataset.forow; if(_foOpen.has(id)) _foOpen.delete(id); else _foOpen.add(id); renderFinds(); });
 })();
 
 let pOverview=null, regionFilter="", nodeSort="used_bytes", nodeOrder="desc";

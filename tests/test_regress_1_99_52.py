@@ -181,7 +181,7 @@ def check_c_overall_live() -> None:
     finally:
         SV.mgrmod.overall_capacity, T.slow_info = orig_oc, orig_si
     src = _read("server.py")
-    assert "overall = overall_live(mconn, self.data_dir)" in src                                  # C3 /api/scans 에서 사용
+    assert "overall = overall_live(mconn, self.data_dir" in src            # C3 /api/scans 에서 사용(2.3.0: 지우기 관리자 인자 추가)
     print("[C1~C3] OK  overall_live — 진행 중 루트에만 느려짐 값, 실패해도 개요 유지, /api/scans 사용")
 
 

@@ -1,6 +1,15 @@
 {
-  "latest": "2.2.0",
+  "latest": "2.3.0",
   "versions": [
+    {
+      "version": "2.3.0",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.3.0.tar.gz",
+      "zip": "isilon_usage-2.3.0.zip",
+      "size_bytes": 3004839,
+      "sha256": "d016ab4f9c699ede992bb8540cfe781db3538e933c080c5d15cae8ba521e7e6d",
+      "sha256_zip": "fbcd88f3176f82ab170e1f24ba9dfecbff6118e20c149b7a6ba3118fbe6dd7dd"
+    },
     {
       "version": "2.2.0",
       "python": "Python 3.6+",
