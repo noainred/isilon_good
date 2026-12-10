@@ -394,6 +394,10 @@ def _typ(mode: int) -> str:
 
 # ---------------------------------------------------------------- 워커 쪽: 단위 하나의 목록 쓰기
 
+_NS = 1000000000
+_FAR = 1 << 90                      # 어떤 파일 시각(나노초)보다도 큰 수 — 한쪽이 빈 기간의 끝
+
+
 def time_filter(period):
     """기간 조건 → 함수 (경로, os.stat 결과) → 기간에 들면 '목록에 함께 적을 둘째 시각'(없으면 -1), 안 들면 None.
     기간 조건이 없으면 None(부르는 쪽이 이름만 견준다).
@@ -401,33 +405,35 @@ def time_filter(period):
     수정된 시각(m)·변경된 시각(c)은 스캔이 이미 읽은 값으로 견준다(더 묻지 않는다). 생성된 시각(b·mb)은 파일마다 한 번
     더 묻는다(ftimes.btime) — 이름 조건이 있으면 이름이 맞은 파일에만 묻는다(부르는 쪽이 이름부터 견준다).
     생성 시각을 알 수 없는 파일은 b 에서는 맞지 않는 것으로, mb 에서는 수정 시각만으로 가린다(둘째 시각은 0 = 모름).
-    끝 시각은 그 초까지 넣는다(시작 <= 시각 < 끝+1).
+    끝 시각은 그 초까지 넣는다(시작 <= 시각 < 끝+1) — 정수 나노초로 견준다.
     """
     if not period:
         return None
     basis = period.get("basis") or "m"
     t0, t1 = period.get("start"), period.get("end")
-    lo = float(t0) if t0 is not None else float("-inf")
-    hi = float(t1) + 1.0 if t1 is not None else float("inf")
-    bt = _ftimes.btime
+    # 정수 나노초로 견준다(2.6.0) — 초를 소수(float)로 견주면 끝 초의 맨 끝 약 100나노초가 다음 초로 올림돼 빠졌다.
+    # 한쪽이 비었으면 아주 작은/큰 정수를 둔다(파일마다 불리는 함수라 견주는 식을 하나로 둔다).
+    lo = int(t0) * _NS if t0 is not None else -_FAR
+    hi = (int(t1) + 1) * _NS if t1 is not None else _FAR
+    bt = _ftimes.btime_ns
     if basis == "c":
         def fn(path, st):
-            t = st.st_ctime
-            return max(0, int(t)) if lo <= t < hi else None
+            t = st.st_ctime_ns
+            return max(0, t // _NS) if lo <= t < hi else None
     elif basis == "b":
         def fn(path, st):
             t = bt(path)
-            return max(0, int(t)) if (t is not None and lo <= t < hi) else None
+            return max(0, t // _NS) if (t is not None and lo <= t < hi) else None
     elif basis == "mb":
         def fn(path, st):
-            if lo <= st.st_mtime < hi:
+            if lo <= st.st_mtime_ns < hi:
                 t = bt(path)
-                return max(0, int(t)) if t is not None else 0
+                return max(0, t // _NS) if t is not None else 0
             t = bt(path)
-            return max(0, int(t)) if (t is not None and lo <= t < hi) else None
+            return max(0, t // _NS) if (t is not None and lo <= t < hi) else None
     else:
         def fn(path, st):
-            return -1 if lo <= st.st_mtime < hi else None
+            return -1 if lo <= st.st_mtime_ns < hi else None
     return fn
 
 
@@ -961,6 +967,27 @@ def _under(path: str, base: str) -> bool:
 def inside(path: str, base: str) -> bool:
     """path 가 base 자신이거나 그 아래인가(끝의 / 는 무시)."""
     return _under(path.rstrip("/") or "/", base.rstrip("/") or "/")
+
+
+def scope_path(raw, root: str):
+    """요청이 준 폴더 경로를 정리한다 → 스캔 경로 안의 경로(정리된 글), 아니면 None(스캔 경로 밖 · ``..`` · 상대 경로).
+    비었으면 스캔 경로 자신. 끝의 ``/`` · 겹친 ``/`` · ``.`` 은 정리한다 — 예전(2.5 이하)에는 그대로 견줘서 ``경로/.`` 이
+    거절도 아니고 스캔 경로로도 보지 않아 '0개'로 답했다. 앞뒤 공백은 지우지 않는다(이름이 공백으로 끝나는 폴더가 있다)."""
+    if raw is None:
+        return root
+    if not isinstance(raw, str):
+        return None
+    if not raw.strip() or raw == root:
+        return root
+    if not raw.startswith("/") or "\x00" in raw:
+        return None
+    parts = raw.split("/")
+    if ".." in parts:
+        return None
+    s = "/" + "/".join(x for x in parts if x not in ("", "."))
+    if s == (root.rstrip("/") or "/"):      # 스캔 경로 자신(적는 법만 다름) — 저장된 글 그대로 돌려준다('스캔 경로 전체'를
+        return root                         # 가리는 쪽이 글이 같은지로 본다. 스캔 경로가 / 로 끝나 있어도 어긋나지 않게)
+    return s if inside(s, root) else None
 
 
 def _child(path: str, base: str) -> str:

@@ -214,6 +214,24 @@
     "지운 파일은 이 프로그램으로 되살릴 수 없습니다": "Deleted files cannot be restored by this program",
     "숫자": "Number", "지울 파일을 세는 중…": "Counting files to delete…", "멈추는 중…": "Pausing…",
     "확인 못 함": "Unknown (may be deleted)",
+    // --- 지우기 모의 실행(2.6.0) ---
+    "모의 실행(지우지 않음)…": "Dry run (deletes nothing)…", "모의 실행 시작": "Start dry run",
+    "모의 실행 범위": "Dry run scope", "확인할 파일 수": "Files to check",
+    "모의 실행 중 — 지우지 않습니다": "Dry run in progress — nothing is deleted",
+    "모의 실행 결과 — 지우지 않았습니다": "Dry run result — nothing was deleted",
+    "전부 지우는 데 걸리는 시간(추정)": "Time to delete everything (estimate)",
+    "지우기가 꺼져 있어도 모의 실행은 할 수 있습니다.": "A dry run works even when deleting is turned off.",
+    "실제로 지울 때 쓸 수와 같게 고르세요 — 그 수로 잰 속도입니다.": "Pick the number you will use for the real delete — the speed is measured with it.",
+    "표본은 목록 전체에서 고르게 골라 확인하고 그 속도를 전체로 늘려 계산합니다. ‘전부’는 줄마다 확인해 정확한 수를 줍니다.":
+      "A sample is picked evenly across the list and its speed is scaled to the whole. ‘All’ checks every line and gives exact counts.",
+    "지우지 않습니다. 지우기와 같은 방법으로 파일을 다시 확인만 해서(폴더를 열고 파일 정보를 읽음), 지금 지우면 몇 개가 지워지는지와 전부 지우는 데 걸릴 시간을 추정합니다.":
+      "Nothing is deleted. Files are only re-checked the same way deleting does (open the folder, read the file info) to estimate how many would be deleted now and how long deleting everything would take.",
+    "스캔 대상을 읽기만 합니다(쓰지 않습니다). 확인하는 동안 NAS 에 읽기 부하가 생깁니다.": "The scan target is only read (never written). Checking puts read load on the NAS.",
+    "추정입니다 — NAS 의 부하·파일 크기·폴더 모양에 따라 달라집니다. 모의 실행은 스캔 대상과 목록에 아무것도 쓰지 않습니다.":
+      "This is an estimate — it varies with NAS load, file sizes and folder layout. A dry run writes nothing to the scan target or the list.",
+    "중간에 그만뒀습니다 — 그때까지 확인한 값입니다.": "Stopped part-way — these are the values checked up to then.",
+    "확인한 파일이 없어 시간을 추정하지 못했습니다.": "No file was checked, so no time could be estimated.",
+    "전부(오래 걸릴 수 있음)": "All (may take long)",
     // --- 목록 내려받기(2.2.0) ---
     "목록 내려받기…": "Download list…", "목록 내려받기": "Download list", "표(CSV)": "Table (CSV)",
     "경로만 — 한 줄에 하나": "Paths only — one per line", "경로만 — NUL 구분": "Paths only — NUL-separated",
