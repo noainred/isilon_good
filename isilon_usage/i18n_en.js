@@ -226,6 +226,12 @@
     "연결 끊김": "Disconnected", "꺼짐": "Disabled", "응답 없음": "No response", "마지막으로 받은 값": "Last received values",
     "지울 파일 세는 중": "Counting files to delete", "지우기 확인 기다림": "Waiting for delete confirmation",
     "지우기 멈춤": "Deletion paused", "모름": "Unknown",
+    // --- 하위 폴더별 작업 분배(2.4.0) ---
+    "하위 폴더별 작업 분배": "Work distribution by subfolder", "하위 폴더": "Subfolder", "붙은 워커": "Workers",
+    "아직 열지 않은 폴더": "Unopened folders", "읽는 중": "Reading", "기다림": "Waiting", "일하는 워커": "Busy workers",
+    "넘겨받은 횟수": "Hand-offs", "방금 넘겨받은 일": "Recent hand-offs", "작업 분배 꺼짐": "Distribution off",
+    "쉬는 워커 없음": "No idle workers", "지금까지 발견한 것 기준": "Based on folders found so far",
+    "프로세스 수(설정의 워커 수)": "Processes (worker setting)",
     "대상 분석": "Target Analysis", "트러블슈팅": "Troubleshooting", "튜닝 점검": "Tuning Check",
     "추가 기능": "Extras", "테스트 데이터": "Test Data", "엣지": "Edge", "글로벌 포탈": "Global Portal",
     "지금 얼마나 찼는지, 무엇이 돌고 있는지, 무엇을 봐야 하는지 순서대로 보여 줍니다.": "How full it is, what is running, and what needs a look — in that order.",
