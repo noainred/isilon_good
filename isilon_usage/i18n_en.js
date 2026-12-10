@@ -214,6 +214,18 @@
     "비우면 그대로": "Empty = unchanged", "내려받기": "Download",
     "파일을 만들면서 바로 내려받습니다(목록이 커도 메모리에 다 올리지 않습니다).":
       "The file streams as it is built (large lists are not held in memory).",
+    // --- 포탈 파일 찾기 종합(2.3.0) ---
+    "파일 찾기 종합": "File Find Overview", "법인": "Entity", "훑은 파일 합계": "Files scanned (total)",
+    "찾은 파일 합계": "Files found (total)", "지운 파일 합계": "Files deleted (total)", "법인별 상태": "Status by entity",
+    "찾는 이름별 합계": "Totals by name", "찾는 이름": "Name", "찾은 수": "Found", "나온 법인": "Entities",
+    "가장 많은 법인": "Top entity", "훑은 파일": "Scanned", "지운 파일": "Deleted", "초당 처리": "Per second",
+    "마지막 갱신": "Last update", "법인별 합계 내려받기(CSV)": "Download totals by entity (CSV)",
+    "— 전체 법인": "— all entities", "— 행을 누르면 경로별로 펼칩니다": "— click a row to expand by path",
+    "찾기를 한 경로의 마지막 스캔 기준": "Latest scan of each path with find", "지금 지우는 곳 없음": "No deletion running",
+    "찾는 중": "Finding", "지우기": "Deleting", "끝남": "Done", "멈춤·오류": "Paused/Error", "찾기 안 함": "No find",
+    "연결 끊김": "Disconnected", "꺼짐": "Disabled", "응답 없음": "No response", "마지막으로 받은 값": "Last received values",
+    "지울 파일 세는 중": "Counting files to delete", "지우기 확인 기다림": "Waiting for delete confirmation",
+    "지우기 멈춤": "Deletion paused", "모름": "Unknown",
     "대상 분석": "Target Analysis", "트러블슈팅": "Troubleshooting", "튜닝 점검": "Tuning Check",
     "추가 기능": "Extras", "테스트 데이터": "Test Data", "엣지": "Edge", "글로벌 포탈": "Global Portal",
     "지금 얼마나 찼는지, 무엇이 돌고 있는지, 무엇을 봐야 하는지 순서대로 보여 줍니다.": "How full it is, what is running, and what needs a look — in that order.",

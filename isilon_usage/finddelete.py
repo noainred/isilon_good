@@ -32,6 +32,7 @@ import queue
 import stat as _stat
 import threading
 import time
+from collections import OrderedDict
 
 from . import findfiles as ff
 
@@ -754,7 +755,9 @@ class Manager:
         self._lock = threading.RLock()
         self._job = None
         self._audit = audit or (lambda *a, **k: None)
-        self._totals: dict = {}                    # 목록 폴더 → 누적 결과(줄별 결과를 센 값)
+        self._totals = OrderedDict()               # 목록 폴더 → 누적 결과(줄별 결과를 센 값) — 오래 안 쓴 것부터 뺀다
+        self._gen: dict = {}                       # 목록 폴더 → 결과가 바뀐 횟수(세는 사이에 바뀌면 옛 값을 남기지 않게)
+        self._counting: dict = {}                  # 목록 폴더 → 세는 중 잠금(같은 폴더를 여럿이 동시에 세지 않게)
         self._seq = 0
 
     # -- 조회
@@ -784,13 +787,32 @@ class Manager:
                 if lt:
                     return lt
             t = self._totals.get(found_dir)
-        if t is None:
-            t = count_status(found_dir)
+            if t is not None:
+                self._totals.move_to_end(found_dir)
+                return dict(t)
+            lk = self._counting.setdefault(found_dir, threading.Lock())
+        # 줄별 결과 파일을 세는 것은 크기에 비례한다(화면이 1.5초마다·포탈이 주기적으로 부른다) — 같은 폴더는 한 번만 세고
+        # 기다린 쪽은 그 값을 쓴다. 세는 사이에 결과가 바뀌면(작업이 끝나 다시 셈) 옛 값을 남기지 않는다.
+        with lk:
             with self._lock:
-                if len(self._totals) > 64:
-                    self._totals.clear()
-                self._totals[found_dir] = t
+                t = self._totals.get(found_dir)
+                g = self._gen.get(found_dir, 0)
+            if t is None:
+                t = count_status(found_dir)
+                with self._lock:
+                    if self._gen.get(found_dir, 0) == g:
+                        self._remember(found_dir, t)
+        with self._lock:
+            if self._counting.get(found_dir) is lk:
+                self._counting.pop(found_dir, None)
         return dict(t)
+
+    def _remember(self, found_dir: str, t: dict) -> None:
+        """센 값을 기억한다(관리자 잠금 안에서) — 64개를 넘으면 오래 안 쓴 것부터 뺀다(예전엔 통째로 비워 매번 다시 셌다)."""
+        self._totals[found_dir] = t
+        self._totals.move_to_end(found_dir)
+        while len(self._totals) > 64:
+            self._totals.popitem(last=False)
 
     def status(self, found_dir: str) -> dict:
         """이 목록 폴더의 작업(지금 것 또는 마지막 것)과 누적 결과."""
@@ -965,7 +987,8 @@ class Manager:
     def _recount(self, found_dir: str) -> dict:
         t = count_status(found_dir)
         with self._lock:
-            self._totals[found_dir] = t
+            self._gen[found_dir] = self._gen.get(found_dir, 0) + 1
+            self._remember(found_dir, t)
         return dict(t)
 
     def _job_ended(self, j: Job, state: str, cnt: dict, why) -> None:

@@ -1060,9 +1060,10 @@ def list_errors(pconn, run_id: int, *, limit: int = 1000) -> dict:
     return out
 
 
-def overall_live(mconn, data_dir: str) -> dict:
+def overall_live(mconn, data_dir: str, finddel=None) -> dict:
     """overall_capacity + 진행 중 스캔의 '느려짐'(최근 1시간 속도가 평균의 20% 미만) — 화면(/api/scans)과 포탈 복제
-    meta 가 같은 값을 쓰게 한 곳에서(단일 소스, 1.99.52: 홈 카드 '느려졌습니다'·포탈 '확인이 필요한 엣지')."""
+    meta 가 같은 값을 쓰게 한 곳에서(단일 소스, 1.99.52: 홈 카드 '느려졌습니다'·포탈 '확인이 필요한 엣지').
+    finddel(찾은 파일 지우기 관리자)을 주면 찾기 요약에 지운 수·지금 도는 지우기 작업도 붙인다(2.3.0 포탈 '파일 찾기')."""
     overall = mgrmod.overall_capacity(mconn)
     try:
         from . import troubleshoot as _tb
@@ -1071,7 +1072,36 @@ def overall_live(mconn, data_dir: str) -> dict:
                 _r.update(_tb.slow_info(data_dir, _r))
     except Exception:  # noqa: BLE001 — 표시용, 실패해도 값은 그대로
         pass
+    if finddel is not None:
+        find_delete_overall(overall, finddel)
     return overall
+
+
+FIND_DELETE_KEYS = ("state", "scan_id", "count", "done", "deleted", "deleted_bytes", "gone", "changed", "failed",
+                    "unsafe", "pending", "rate", "eta", "started_at", "finished_at")
+
+
+def find_delete_overall(overall: dict, finddel) -> None:
+    """찾기 요약(roots[].find)에 '이 목록으로 지운 수'(deleted)를, overall 에 지금 도는 지우기 작업(find_delete)을 붙인다.
+    지운 수는 끝난 스캔의 목록만 센다(지우기는 끝난 스캔에서만 된다 — 나머지는 0). 관리자가 센 값을 기억해 두므로 매번 다시 세지 않는다.
+    포탈로는 수만 간다(목록·경로 이름은 보내지 않는다 — 작업 범위의 폴더 경로도 빼고 스캔 경로만)."""
+    overall["find_delete"] = None
+    try:
+        for r in overall.get("roots") or []:
+            fi = r.get("find")
+            if not isinstance(fi, dict):
+                continue
+            # 끝나지 않은 스캔(찾는 중·멈춤·오류)의 목록으로는 지울 수 없다 — 0(포탈이 이전 버전 엣지의 ‘모름’과 구분한다)
+            fi["deleted"] = (int(finddel.totals(fi["dir"]).get("deleted") or 0)
+                             if (fi.get("dir") and r.get("status") == "done") else 0)
+        j = finddel.current()
+        if j is not None and (j.state in finddelmod.ACTIVE or j.state == "paused"):
+            p = j.public()
+            d = {k: p.get(k) for k in FIND_DELETE_KEYS}
+            d["root_path"] = p.get("root")
+            overall["find_delete"] = d
+    except Exception:  # noqa: BLE001 — 표시용(지우기 관리자 오류가 현황·복제를 막지 않게)
+        pass
 
 
 def list_excluded(pconn, run_id: int, mconn=None, *, limit: int = 1000) -> dict:
@@ -4711,7 +4741,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/scans":
                 ctrl = self.controller
-                overall = overall_live(mconn, self.data_dir)
+                overall = overall_live(mconn, self.data_dir, ctrl.finddel if ctrl else None)
                 _scans_with_partial(overall["roots"], ctrl, key="scan_id")
                 self._send_json({
                     "ok": True,
@@ -5650,7 +5680,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         """
         # 전부(기본 200개 제한이면 동기화 사이에 200개 넘게 끝난 스캔이 복제에서 영영 빠졌다 — 37회차 점검)
         scans = mgrmod.list_scans(mconn, limit=-1)
-        overall = overall_live(mconn, self.data_dir)
+        overall = overall_live(mconn, self.data_dir, self.controller.finddel if self.controller else None)
         # 반복(완료 후 자동 재시작) 중인 루트를 표시해 포탈도 '반복 동작 중'을 알 수 있게 한다.
         if self.controller:
             _ar = set(self.controller.auto_restart_ids())
