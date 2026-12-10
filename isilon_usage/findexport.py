@@ -64,11 +64,13 @@ def _comment(text: str) -> bytes:
     return ("# " + t + "\n").encode("utf-8", "replace")
 
 
-def iter_items(found_dir: str, path: str, pidx=None, todo: bool = True, files_only: bool = True):
-    """내보낼 항목 → (폴더, 이름, 크기, 수정 시각, uid, 찾는 이름 번호, 종류, 지우기 결과 코드)."""
+def iter_items(found_dir: str, path: str, pidx=None, todo: bool = True, files_only: bool = True, extra: bool = False):
+    """내보낼 항목 → (폴더, 이름, 크기, 수정 시각, uid, 찾는 이름 번호, 종류, 지우기 결과 코드).
+    extra 면 끝에 둘째 시각(생성·변경 시각 — 기간 조건의 기준에 따라, 없으면 None)을 하나 더 붙인다."""
     cur = None
     st = b""
-    for f, i, d, name, size, mtime, uid, pi, typ in ff.iter_found(found_dir, path, pidx):
+    for row in ff.iter_found(found_dir, path, pidx, extra=extra):
+        f, i, d, name, size, mtime, uid, pi, typ = row[:9]
         if f != cur:
             cur = f
             st = fdel.read_status(found_dir, f)
@@ -77,23 +79,27 @@ def iter_items(found_dir: str, path: str, pidx=None, todo: bool = True, files_on
             continue
         if todo and code not in fdel.RETRY:
             continue
-        yield d, name, size, mtime, uid, pi, typ, code
+        if extra:
+            yield d, name, size, mtime, uid, pi, typ, code, row[9]
+        else:
+            yield d, name, size, mtime, uid, pi, typ, code
 
 
 def iter_csv(found_dir: str, root: str, path: str, pidx=None, *, todo=False, files_only=False, prefix=None):
-    """표(CSV, 엑셀에서 열림) — 경로·크기·수정한 날·소유자·찾는 이름·종류·지우기 결과. 문자열을 차례로."""
+    """표(CSV, 엑셀에서 열림) — 경로·크기·수정한 날·소유자·찾는 이름·종류·지우기 결과. 문자열을 차례로.
+    기간 조건의 기준이 생성·변경 시각이면 그 시각 칸을 끝에 하나 더 둔다(2.5.0 — 앞의 칸 순서는 그대로)."""
     spec = ff.read_spec(found_dir) or {"patterns": []}
     pats = spec["patterns"]
+    xname = ff.extra_name(spec)
     kinds = {"f": "파일", "l": "링크", "o": "기타"}
-    yield "﻿경로,크기(바이트),수정한 날,소유자(uid),찾는 이름,종류,지우기 결과\r\n"
-    for d, nm, size, mt, uid, pi, typ, code in iter_items(found_dir, path, pidx, todo, files_only):
-        try:
-            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(mt))
-        except (OverflowError, ValueError, OSError, TypeError):
-            when = ""
-        yield ",".join((ff.csv_cell(_swap(ff._join(d, nm), root, prefix)), str(size), when, str(uid),
-                        ff.csv_cell(pats[pi] if isinstance(pi, int) and 0 <= pi < len(pats) else ""),
-                        kinds.get(typ, str(typ)), fdel.CODE_KO.get(code, "") if code else "")) + "\r\n"
+    yield "﻿경로,크기(바이트),수정한 날,소유자(uid),찾는 이름,종류,지우기 결과" + (("," + xname) if xname else "") + "\r\n"
+    for d, nm, size, mt, uid, pi, typ, code, xt in iter_items(found_dir, path, pidx, todo, files_only, extra=True):
+        cells = [ff.csv_cell(_swap(ff._join(d, nm), root, prefix)), str(size), ff.when_text(mt), str(uid),
+                 ff.csv_cell(ff.pattern_label(pats[pi]) if isinstance(pi, int) and 0 <= pi < len(pats) else ""),
+                 kinds.get(typ, str(typ)), fdel.CODE_KO.get(code, "") if code else ""]
+        if xname:
+            cells.append(ff.when_text(xt) if xt else "")
+        yield ",".join(cells) + "\r\n"
 
 
 def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "paths", todo=True, files_only=True,

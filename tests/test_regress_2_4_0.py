@@ -137,6 +137,20 @@ def _new_run(dbp, root):
     return rid
 
 
+def _drop_hl_of(c, rid, root, unit_path):
+    """저장분을 손으로 '미완료'로 되돌릴 때 그 단위가 가졌던 하드링크 기록도 지운다. 실제로는 단위의 값과 하드링크
+    기록을 한 번에 적으므로 미완료 단위의 기록은 남지 않는다 — 남겨 두면 다시 훑을 때 그 용량을 한 번 더 뺀다
+    (처음 스캔에서 이 단위가 맞은편 폴더보다 먼저 끝난 경우에만 — 8번에 1번꼴로 실패하던 원인, 2.5.0 에서 확인).
+    _skew 의 하드링크는 H/c0i/s1/bigi ↔ t0i/lnki: t0i 의 저장 용량이 혼자 훑은 값보다 작으면 H 쪽이 가졌다."""
+    assert unit_path == root + "/H", unit_path
+    for i in range(6):
+        t = "%s/t%02d" % (root, i)
+        row = c.execute("SELECT bytes FROM pscan_units WHERE run_id=? AND path=? AND state='done'", (rid, t)).fetchone()
+        if row is not None and row[0] != pscan.scan_subtree(t, "apparent")[1]:
+            st = os.lstat("%s/H/c%02d/s1/big%d" % (root, i, i))
+            c.execute("DELETE FROM pscan_hl WHERE run_id=? AND dev=? AND ino=?", (rid, st.st_dev, st.st_ino))
+
+
 # ---------------------------------------------------------------- A
 def check_a_totals() -> None:
     d = tempfile.mkdtemp(prefix="iu240a_")
@@ -300,6 +314,9 @@ def check_e_crafted_resume() -> None:
             # 넘긴 단위(부모)만 미완료로 되돌린다 — 넘겨받은 단위들은 끝난 채. 재개는 부모를 다시 훑되 넘긴 폴더는
             # 건너뛰어야 하고(겹침), 다시 훑는 동안 노는 워커가 또 넘겨 달라고 해도 그 폴더를 다시 넘기면 안 된다.
             c.execute("UPDATE pscan_units SET state='pending', bytes=0, files=0, dirs=0, errors=0 WHERE id=?", (row[0],))
+            _pp = c.execute("SELECT path FROM pscan_units WHERE id=?", (row[0],)).fetchone()[0]
+            if _pp == root + "/H":
+                _drop_hl_of(c, rid, root, _pp)
             c.commit()
             c.close()
             with _Slow(0.004):
@@ -325,6 +342,7 @@ def check_e_crafted_resume() -> None:
         c.execute("INSERT INTO pscan_units(run_id, path, top, rec, state, parent) VALUES (?,?,?,1,'pending',?)", (rid, D_, top, uid))
         c.execute("INSERT INTO pscan_units(run_id, path, top, rec, state, bytes, files, dirs, parent) "
                   "VALUES (?,?,?,1,'done',?,?,?,?)", (rid, E_, top, e[1], e[2], e[3], uid))
+        _drop_hl_of(c, rid, root, H)
         c.commit()
         c.close()
         for sp in (0, pscan.GIVE_MIN_SECS):
@@ -333,6 +351,7 @@ def check_e_crafted_resume() -> None:
                 c.execute("UPDATE pscan_units SET state='pending', bytes=0, files=0, dirs=0, errors=0 WHERE id=? OR path=?",
                           (uid, D_))
                 c.execute("DELETE FROM pscan_units WHERE run_id=? AND parent IS NOT NULL AND path NOT IN (?, ?)", (rid, D_, E_))
+                _drop_hl_of(c, rid, root, H)             # 방금 다시 훑으며 H·D 가 도로 가진 기록도 함께 되돌린다
                 c.commit()
                 c.close()
             r3 = pscan.parallel_scan(root, processes=4, size_mode="apparent", spill_secs=sp,
@@ -433,7 +452,7 @@ def check_g_server_ui_docs() -> None:
     assert ".dkpis{" in css and ".dkpis{" in dash and ".dkpis{" in _read("portal.html")    # 테마 동기화
     for needle in ('"하위 폴더별 작업 분배"', '"아직 열지 않은 폴더"', '"방금 넘겨받은 일"', '"쉬는 워커 없음"'):
         assert needle in en, needle
-    assert __version__ == "2.4.0" and SCHEMA_VERSION == 17                                   # G5 버전
+    assert tuple(int(x) for x in __version__.split(".")[:2]) >= (2, 4) and SCHEMA_VERSION == 17   # G5 버전
     assert 'ensure_column(conn, "pscan_units", "parent", "INTEGER")' in _read("db.py")   # 기존 DB 에도 열 추가
     with open(os.path.join(REPO, "CHANGELOG.md"), encoding="utf-8") as fh:
         ch = fh.read()

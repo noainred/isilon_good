@@ -619,6 +619,7 @@ def _scan_unit(path: str, size_mode: str = "disk", per_file_work: int = 0,
     sk = _Skips(opts, path)
     fw = _find_open(opts, path)                    # 파일 찾기(없으면 None)
     fm = fw.match if fw is not None else None
+    ft = fw.when if fw is not None else None       # 기간 조건(없으면 None) — 이름이 맞은 파일에만 견준다
     _maybe_report(path, 0, 0, path, force=True)    # 시작 보고 — 단위가 돌기 시작했음을 알린다
     stack = [path]
     give_on = bool(sk.useq)                        # 작업 분배(코디네이터가 단위 번호를 줬을 때만)
@@ -689,10 +690,13 @@ def _scan_unit(path: str, size_mode: str = "disk", per_file_work: int = 0,
                             if fm is not None:
                                 _pi = fm(e.name)
                                 if _pi >= 0:
-                                    lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi, st.st_mode))
-                                    if len(lm) >= _find.FLUSH_ITEMS:   # 한 폴더에서 아주 많이 찾으면 그때그때 적는다
-                                        fblk = fw.add(fblk, d, lm)
-                                        lm = []
+                                    _x = ft(e.path, st) if ft is not None else -1
+                                    if _x is not None:
+                                        lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi, st.st_mode,
+                                                   _x))
+                                        if len(lm) >= _find.FLUSH_ITEMS:   # 한 폴더에서 아주 많이 찾으면 그때그때 적는다
+                                            fblk = fw.add(fblk, d, lm)
+                                            lm = []
                             if per_file_work:          # 파일당 처리 비용 모사(벤치 전용)
                                 for k in range(per_file_work):
                                     acc += k * k
@@ -771,6 +775,7 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
     give_on = bool(sk.useq)
     fw = _find_open(opts, path)                 # 파일 찾기(없으면 None) — 쓰기는 자체 락으로 스레드 안전
     fm = fw.match if fw is not None else None
+    ft = fw.when if fw is not None else None       # 기간 조건(없으면 None) — 이름이 맞은 파일에만 견준다
     _maybe_report(path, 0, 0, path, force=True)
 
     def worker():
@@ -848,11 +853,13 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                                 if fm is not None:
                                     _pi = fm(e.name)
                                     if _pi >= 0:
-                                        lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi,
-                                                   st.st_mode))
-                                        if len(lm) >= _find.FLUSH_ITEMS:
-                                            fblk = fw.add(fblk, d, lm)
-                                            lm = []
+                                        _x = ft(e.path, st) if ft is not None else -1
+                                        if _x is not None:
+                                            lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi,
+                                                       st.st_mode, _x))
+                                            if len(lm) >= _find.FLUSH_ITEMS:
+                                                fblk = fw.add(fblk, d, lm)
+                                                lm = []
                                 if (lf & 4095) == 0:
                                     with lock:   # 큰 디렉터리 안에서도 진행 보고 + 시간상자
                                         _maybe_report(path, tot["f"] + lf, tot["b"] + lb, d)
@@ -945,6 +952,7 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
     sk = _Skips(opts, path)
     fw = _find_open(opts, path)                    # 파일 찾기(없으면 None)
     fm = fw.match if fw is not None else None
+    ft = fw.when if fw is not None else None       # 기간 조건(없으면 None) — 이름이 맞은 파일에만 견준다
     lm: list = []
     fst = [None]                                   # 이 폴더의 찾기 블록(건너뛰면 버린다)
     _maybe_report(path, 0, 0, path, force=True)
@@ -995,10 +1003,12 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
                         if fm is not None:
                             _pi = fm(e.name)
                             if _pi >= 0:
-                                lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi, st.st_mode))
-                                if len(lm) >= _find.FLUSH_ITEMS:
-                                    fst[0] = fw.add(fst[0], path, lm)
-                                    lm = []
+                                _x = ft(e.path, st) if ft is not None else -1
+                                if _x is not None:
+                                    lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi, st.st_mode, _x))
+                                    if len(lm) >= _find.FLUSH_ITEMS:
+                                        fst[0] = fw.add(fst[0], path, lm)
+                                        lm = []
                         if (files & 4095) == 0:
                             _maybe_report(path, files, total_bytes, path)
                             if _expired(deadline):
@@ -1573,6 +1583,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
             except Exception:  # noqa: BLE001
                 fw_root = None
         fm_root = fw_root.match if fw_root is not None else None
+        ft_root = fw_root.when if fw_root is not None else None
         root_lm: list = []
         root_blk = None
         try:
@@ -1605,11 +1616,13 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                             if fm_root is not None:
                                 _pi = fm_root(e.name)
                                 if _pi >= 0:
-                                    root_lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi,
-                                                    st.st_mode))
-                                    if len(root_lm) >= _find.FLUSH_ITEMS:
-                                        root_blk = fw_root.add(root_blk, root, root_lm)
-                                        root_lm = []
+                                    _x = ft_root(e.path, st) if ft_root is not None else -1
+                                    if _x is not None:
+                                        root_lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi,
+                                                        st.st_mode, _x))
+                                        if len(root_lm) >= _find.FLUSH_ITEMS:
+                                            root_blk = fw_root.add(root_blk, root, root_lm)
+                                            root_lm = []
                             if (total_files & 4095) == 0 and _expired(deadline):
                                 break                      # 루트 직속 파일이 거대해도 시간상자 준수
                     except OSError:
