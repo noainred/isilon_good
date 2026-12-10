@@ -116,6 +116,7 @@ DEFAULTS: dict = {
     "find_mode": "exact",               # exact=이름 전체가 같을 때 / contains=이름에 들어 있을 때
     "find_dir": "",                     # 찾은 목록을 저장할 폴더(빈 값=<데이터 폴더>/found)
     "find_auto": False,                 # 예약·포털·반복 스캔에도 기본 이름으로 찾기
+    "find_delete": False,               # 찾은 파일 지우기 허용(기본 꺼짐 — 스캔 대상에 쓰는 유일한 기능, 2.2.0)
     "top_n": 20,                        # 상위 디렉터리 표시 개수
     "refresh_ms": 1500,                 # 대시보드 자동 새로고침 주기(ms)
     "scan_workers": 4,                  # 동시 스캔 스레드 수(디렉터리 단위 병렬, NFS 가속, 더 올릴수록 빠름)
@@ -294,6 +295,7 @@ def sanitize(raw: dict) -> dict:
     _fd = _fd.strip() if isinstance(_fd, str) else ""
     s["find_dir"] = os.path.abspath(_fd) if (_fd.startswith("/") and "\x00" not in _fd) else ""
     s["find_auto"] = s.get("find_auto") is True
+    s["find_delete"] = s.get("find_delete") is True
 
     s["schedules"] = _sanitize_schedules(s.get("schedules"))
     s["storage_arrays"] = _sanitize_storage_arrays(s.get("storage_arrays"))
