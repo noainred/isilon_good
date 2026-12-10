@@ -72,8 +72,9 @@ def _fn():
     return _call[0]
 
 
-def btime(path):
-    """파일(링크는 따라가지 않는다)의 생성 시각(초, float) / 알 수 없으면 None. 예외를 내지 않는다."""
+def btime_ns(path):
+    """파일(링크는 따라가지 않는다)의 생성 시각(나노초, int) / 알 수 없으면 None. 예외를 내지 않는다.
+    기간 비교는 이 값으로 한다 — 초를 소수(float)로 바꾸면 초의 맨 끝 약 100나노초가 다음 초로 올림된다(2.6.0)."""
     fn = _fn()
     if fn is None:
         return None
@@ -87,9 +88,15 @@ def btime(path):
         if not (struct.unpack_from("I", raw, _OFF_MASK)[0] & STATX_BTIME):
             return None
         sec, nsec = struct.unpack_from("qI", raw, _OFF_BTIME)
-        return sec + nsec / 1e9
+        return sec * 1000000000 + nsec
     except Exception:  # noqa: BLE001 — 어떤 실패든 '알 수 없음'
         return None
+
+
+def btime(path):
+    """파일의 생성 시각(초, float) / 알 수 없으면 None(btime_ns 를 초로 바꾼 값 — 표시·확인용)."""
+    t = btime_ns(path)
+    return None if t is None else t / 1e9
 
 
 def probe(path) -> dict:

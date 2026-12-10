@@ -242,9 +242,10 @@ class _Walker:
         self._last = None
 
 
-def remove_one(dfd: int, name: str, size: int, mtime: int, uid: int):
-    """폴더 fd 안의 파일 하나를 다시 확인하고 지운다 → (결과 코드, 오류 글 또는 None).
-    일반 파일이고 크기·수정 시각·소유자가 목록과 같을 때만 지운다(링크는 따라가지 않는다)."""
+def check_one(dfd: int, name: str, size: int, mtime: int, uid: int):
+    """폴더 fd 안의 파일 하나가 목록과 같은지 다시 확인한다(지우지 않는다) → (결과 코드, 오류 글 또는 None).
+    결과 코드 0(UNTOUCHED) = 지울 수 있음: 일반 파일이고 크기·수정 시각·소유자가 목록과 같다(링크는 따라가지 않는다).
+    지우기(remove_one)와 모의 실행(finddry)이 같은 확인을 쓴다."""
     if not isinstance(name, str) or not name or "/" in name or "\0" in name or name in (".", ".."):
         return UNSAFE, "이름이 올바르지 않음"
     if not all(type(v) is int for v in (size, mtime, uid)):     # 목록 줄이 깨짐(bool 도 아니어야)
@@ -261,6 +262,15 @@ def remove_one(dfd: int, name: str, size: int, mtime: int, uid: int):
         return FAILED, "%s: %s" % (type(e).__name__, e.strerror or e)
     if (not _stat.S_ISREG(st.st_mode) or st.st_size != size or int(st.st_mtime) != mtime or st.st_uid != uid):
         return CHANGED, None
+    return UNTOUCHED, None
+
+
+def remove_one(dfd: int, name: str, size: int, mtime: int, uid: int):
+    """폴더 fd 안의 파일 하나를 다시 확인하고 지운다 → (결과 코드, 오류 글 또는 None).
+    일반 파일이고 크기·수정 시각·소유자가 목록과 같을 때만 지운다(링크는 따라가지 않는다)."""
+    code, emsg = check_one(dfd, name, size, mtime, uid)
+    if code != UNTOUCHED:
+        return code, emsg
     try:
         os.unlink(name, dir_fd=dfd)
     except FileNotFoundError:
@@ -830,6 +840,29 @@ class Manager:
             jd["root"] = ff.safe_text(str(jd.get("root") or ""))
             jd["path"] = ff.safe_text(str(jd.get("path") or ""))
         return {"job": jd, "totals": self.totals(found_dir), "other": other}
+
+    def timing(self, found_dir: str):
+        """이 목록 폴더의 마지막 작업이 실제로 처리한 수와 걸린 시간 → {"done", "deleted", "secs", "workers"} / 없으면 None.
+        모의 실행(finddry)이 '실제로 지우는 속도'로 쓴다 — 화면용 값(0.1초로 반올림)이 아니라 잰 그대로의 시간을 준다
+        (‘먼저 100개만’은 0.05초 안에 끝나기도 한다)."""
+        with self._lock:
+            j = self._job
+            if j is not None and j.found_dir == found_dir:
+                with j._lock:
+                    secs = j.active_secs + ((time.time() - j._t_run) if j._t_run else 0.0)
+                    d = {"done": j.done, "deleted": j.deleted, "secs": secs, "workers": j.workers}
+            else:
+                d = None
+        if d is None:
+            jd = load_job(found_dir)
+            if jd is None:
+                return None
+            try:
+                d = {"done": int(jd.get("done") or 0), "deleted": int(jd.get("deleted") or 0),
+                     "secs": float(jd.get("active_secs") or 0.0), "workers": jd.get("workers")}
+            except (TypeError, ValueError):
+                return None
+        return d if (d["deleted"] > 0 and d["secs"] > 0) else None
 
     # -- 준비·시작·멈춤
     def prepare(self, *, scan_id, root: str, found_dir: str, path: str, pi=None, pattern=None, picks=None,
