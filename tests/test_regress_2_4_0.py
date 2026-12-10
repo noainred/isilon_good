@@ -406,7 +406,7 @@ def check_g_server_ui_docs() -> None:
     for needle in ('"하위 폴더별 작업 분배"', '"아직 열지 않은 폴더"', '"방금 넘겨받은 일"', '"쉬는 워커 없음"'):
         assert needle in en, needle
     assert __version__ == "2.4.0" and SCHEMA_VERSION == 17                                   # G5 버전
-    assert "parent INTEGER" in _read("db.py")
+    assert 'ensure_column(conn, "pscan_units", "parent", "INTEGER")' in _read("db.py")   # 기존 DB 에도 열 추가
     with open(os.path.join(REPO, "CHANGELOG.md"), encoding="utf-8") as fh:
         ch = fh.read()
     assert "## [2.4.0]" in ch and "작업 분배" in ch
