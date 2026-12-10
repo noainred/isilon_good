@@ -188,6 +188,15 @@
     "기본으로 찾을 이름 — 한 줄에 하나": "Default names to find — one per line",
     "스캔하면서 이름으로 찾은 파일의 목록입니다. 찾을 이름은 ‘새 스캔·진행’에서 스캔을 시작할 때 적습니다.":
       "Files found by name during a scan. Enter the names when starting a scan in ‘New scan’.",
+    // --- 파일 찾기: 기간 조건(2.5.0) ---
+    "이름으로": "By name", "기간으로": "By period", "수정된 시각": "Modified time", "생성된 시각": "Created time",
+    "수정 또는 생성": "Modified or created", "변경된 시각": "Changed time", "시작(날짜와 시각)": "Start (date and time)",
+    "끝(날짜와 시각)": "End (date and time)", "최근 24시간": "Last 24 hours", "최근 7일": "Last 7 days",
+    "최근 30일": "Last 30 days", "이번 달": "This month", "기간 지우기": "Clear period", "이렇게 찾습니다": "This will find",
+    "기간만": "Period only", "모든 이름": "Any name", "알 수 없음": "Unknown",
+    "찾을 이름 — 한 줄에 하나(비우면 이름은 따지지 않습니다)": "Names to find — one per line (leave empty to ignore names)",
+    "이 브라우저의 시각 기준 · 분 단위 · 시작과 끝 시각도 기간에 넣습니다. 한쪽을 비우면 그쪽은 제한하지 않습니다.":
+      "In this browser's time zone, to the minute; start and end are inclusive. Leave either side empty for no limit.",
     "찾은 파일 보기": "View found files", "스캔 완료": "Scan complete", "스캔 진행 중": "Scan running", "일부만": "Partial",
     "전체": "All", "이전": "Previous", "다음": "Next", "폴더": "Folder", "크기 합계": "Total size", "크기": "Size",
     "수정한 날": "Modified", "소유자(uid)": "Owner (uid)", "찾은 이름": "Matched name", "경로(이 폴더 기준)": "Path (from this folder)",

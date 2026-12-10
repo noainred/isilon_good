@@ -2343,6 +2343,9 @@ class ScanController:
             if _fe:
                 return {"ok": False, "error": _fe}
             if _fsp is not None and then_scan:
+                _bw = findmod.btime_why(_fsp, path)     # 기준이 생성 시각인데 이 경로가 알려 주지 않으면 지금 알린다
+                if _bw:
+                    return {"ok": False, "error": _bw}
                 _fb = self.find_base_dir()
                 _pb = findmod.probe_dir(_fb, [path])
                 if not _pb["ok"]:
@@ -2828,6 +2831,16 @@ class ScanController:
                 find_note = ("파일 찾기는 빠른 병렬 스캔에서만 합니다 — 이번 스캔은 빠른 병렬 스캔으로 진행합니다"
                              "(폴더별 용량은 1단계까지만 저장됩니다).")
         if find_spec is not None:
+            # 기간 조건(2.5.0)의 기준이 생성 시각인데 이 경로(마운트)가 알려 주지 않으면 시작하지 않는다 —
+            # 조용히 0개를 찾았다고 하지 않는다. 예약·반복 스캔은 용량 스캔까지 막지 않고 찾기만 건너뛴다.
+            _bw = findmod.btime_why(find_spec, path)
+            if _bw:
+                if not (find_from_settings or find_soft):
+                    return {"ok": False, "reason": _bw}
+                find_spec = None
+                find_note = _bw + " — 이번 스캔은 찾기 없이 진행합니다."
+                self._log("scan start: " + find_note)
+        if find_spec is not None:
             find_base = self.find_base_dir()
             _pb = findmod.probe_dir(find_base, [path])
             if not _pb["ok"]:
@@ -2849,6 +2862,21 @@ class ScanController:
             # 같은 폴더로 확인된 마운트만 쓴다(확인은 제한 시간 안에 — 응답 없는 마운트가 시작을 붙잡지 않게).
             # 하나도 확인되지 않으면 마운트 하나로 진행한다(스캔은 막지 않는다).
             mounts_info = mountsmod.equivalents(path, use_mounts)
+            if find_spec is not None and findmod.needs_btime(find_spec):
+                # 생성 시각으로 찾을 때는 그 시각을 알려 주는 마운트만 쓴다 — 알려 주지 않는 마운트로 훑은 폴더의
+                # 파일이 조용히 빠지지 않게(마운트마다 NFS 버전·옵션이 다를 수 있다).
+                _keep = []
+                for _e in mounts_info["use"]:
+                    _bw = findmod.btime_why(find_spec, _e["path"])
+                    if _bw:
+                        mounts_info["dropped"].append({"mount": _e["mount"],
+                                                       "reason": "생성 시각을 알려 주지 않아 이번 찾기에는 쓰지 않음"})
+                    else:
+                        _keep.append(_e)
+                if len(_keep) != len(mounts_info["use"]):
+                    mounts_info["use"] = _keep
+                    use_mounts = [_e["mount"] for _e in _keep]
+                    mounts_info["distinct"] = len({_e.get("dev") for _e in _keep})
             if not mounts_info["use"]:
                 mounts_note = "확인된 분산 마운트가 없어 마운트 하나로 진행합니다."
 
@@ -2876,7 +2904,7 @@ class ScanController:
             self._save_auto_restart()       # 재시작·업그레이드 후에도 반복이 살아남도록 디스크에 기록
         self._log("scan #%d start: %s (engine=%s, backend=%s, size=%s, x=%s, ro=%s, loop=%s%s)" % (
             scan_id, path, engine, backend, size_mode, one_file_system, readonly, auto_restart,
-            (", find=%d개 이름 → %s" % (len(find_spec["patterns"]), find_cfg["dir"])) if find_cfg else ""))
+            (", find=%s → %s" % (findmod.spec_text(find_spec), find_cfg["dir"])) if find_cfg else ""))
         # 이번 시작에 사용한 파라미터 + 적용된 변수를 기억한다(다음 시작 폼 복원·참고용).
         try:
             merged = dict(self.settings)
@@ -3013,6 +3041,9 @@ class ScanController:
         pats = fi.get("patterns") or []
         if pi is not None and not _int(pi, 0, len(pats) - 1):
             return {"ok": False, "_status": 400, "reason": "pi(찾는 이름 번호)가 올바르지 않습니다."}
+        if sub == root and body.get("items") is None and fi.get("period_only"):
+            # 기간만으로 찾은 목록(2.5.0) = 그 기간의 모든 파일 — 스캔 경로 전체를 한 번에 지우지 않는다(폴더 하나·고른 줄만)
+            return {"ok": False, "_status": 403, "reason": findmod.BULK_ROOT_WHY}
         limit = body.get("limit")
         if limit is not None and not _int(limit, 1, 10 ** 12):
             return {"ok": False, "_status": 400, "reason": "limit 는 1 이상의 숫자여야 합니다."}
@@ -5477,6 +5508,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _find_api(self, mconn, path: str, qs: dict) -> None:
         """파일 찾기 결과 조회. 찾은 목록은 스캔마다 저장 폴더의 조각 파일에 있다(findfiles.py) — 폴더별 묶음은
         장부만 읽고, 줄 단위 목록은 필요한 조각만 읽는다(찾은 파일이 수억 개여도 한 번에 다 읽지 않는다)."""
+        if path == "/api/find/times":       # 이 경로가 파일의 '생성된 시각'을 알려 주는가(새 스캔 폼 — 기간 조건의 기준)
+            _tp = (qs.get("path", [""])[0] or "").strip()
+            if not _tp or not _tp.startswith("/") or "\0" in _tp:
+                self._send_json({"ok": False, "reason": "확인할 스캔 경로(절대 경로)를 주세요."}, status=400)
+                return
+            _tp = os.path.abspath(_tp)
+            if not os.path.isdir(_tp):      # 스캔 시작과 같은 검사(지정 경로 밖도 확인을 거치면 스캔할 수 있으므로 여기서 막지 않는다)
+                self._send_json({"ok": False, "reason": "디렉터리가 아니거나 접근할 수 없습니다.", "path": _tp}, status=400)
+                return
+            from . import ftimes as _ftimes
+            _pr = _ftimes.probe(_tp)
+            self._send_json({"ok": True, "path": _tp, "btime": bool(_pr["btime"]), "why": _pr["why"]})
+            return
         if path == "/api/find/scans":       # 파일 찾기를 한 스캔 목록(최신순)
             out = []
             for r in mgrmod.list_scans(mconn):
@@ -5487,7 +5531,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 out.append({"scan_id": r["id"], "root_path": dbmod.fs_text(r["root_path"]),
                             "status": r.get("status"), "started_at": r.get("started_at"),
                             "finished_at": r.get("finished_at"), "total": fi["total"],
-                            "complete": fi["complete"], "patterns": fi["patterns"]})
+                            "complete": fi["complete"], "patterns": fi["patterns"],
+                            "period": fi.get("period"), "period_only": bool(fi.get("period_only"))})
             out.sort(key=lambda x: -int(x["scan_id"]))
             self._send_json({"ok": True, "scans": out})
             return
@@ -5536,6 +5581,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/find/summary":
             base["find"] = fi
+            # 스캔 경로 전체를 한 번에 지우기·지우기 스크립트로 내려받기를 막는 사유(기간만으로 찾은 목록) — 화면이 그대로 보인다
+            base["root_why"] = findmod.BULK_ROOT_WHY if fi.get("period_only") else None
             base["running"] = row.get("status") in ("discovering", "sizing")
             base["started_at"] = row.get("started_at")
             base["finished_at"] = row.get("finished_at")
@@ -5591,14 +5638,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if perr or rm not in findexpmod.RM:
                 self._send_json({"ok": False, "reason": perr or "rm 은 f 또는 rf 여야 합니다."}, status=400)
                 return
+            if fmt == "sh" and sub == root and fi.get("period_only"):
+                self._send_json({"ok": False, "reason": findmod.BULK_ROOT_WHY}, status=403)
+                return
             name = "found_scan%d%s" % (int(row["id"]), findexpmod.SUFFIX[fmt])
             if fmt == "csv":
                 self._send_csv_stream(name, findexpmod.iter_csv(fdir, root, sub, pidx, todo=todo, files_only=files_only,
                                                                 prefix=prefix))
             else:
                 pats = fi.get("patterns") or []
-                title = "스캔 #%d %s%s" % (int(row["id"]), root,
-                                          (" · 이름 " + pats[pidx]) if pidx is not None and pidx < len(pats) else "")
+                title = "스캔 #%d %s%s%s" % (
+                    int(row["id"]), root,
+                    (" · 이름 " + findmod.pattern_label(pats[pidx])) if pidx is not None and pidx < len(pats) else "",
+                    (" · " + findmod.period_text(fi["period"])) if fi.get("period") else "")
                 self._send_bytes_stream(name, findexpmod.CTYPE[fmt], findexpmod.iter_bytes(
                     fdir, root, sub, pidx, fmt=fmt, todo=todo, files_only=files_only, prefix=prefix, rm=rm,
                     guard=flag("guard", True), title=title))

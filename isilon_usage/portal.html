@@ -1987,14 +1987,24 @@ function _foStateCell(r){
   if(r.lost) sub+=(sub?" · ":"")+'<span style="color:var(--warn-ink)">목록에 못 남긴 수 '+fmtNum(r.lost)+'</span>';
   return `<span class="badge ${cls}">${txt}</span>${sub?`<div class="sub" style="margin-top:3px;">${sub}</div>`:""}`;
 }
+// 기간 조건(2.5.0) — 엣지가 기간으로 찾은 스캔. 찾는 이름 '*' 는 '모든 이름'(기간만으로 찾음)
+function _foPat(p){ return p==="*"?"모든 이름":p; }
+function _foPeriod(per){
+  if(!per) return "";
+  const f=t=>{ const d=new Date(t*1000), z=n=>String(n).padStart(2,"0"); return isNaN(d.getTime())?"":`${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+  const rng=(per.start!=null&&per.end!=null)?`${f(per.start)} ~ ${f(per.end)} 사이에`:(per.start!=null?`${f(per.start)} 이후에`:`${f(per.end)} 이전에`);
+  return rng+" "+({m:"수정된", b:"생성된", mb:"수정되었거나 생성된", c:"변경된"}[per.basis]||"수정된");
+}
 function _foRootRows(r){
   const rs=r.roots||[];
   if(!rs.length) return `<div class="sub">이 법인은 아직 이름으로 파일을 찾은 스캔이 없습니다. 엣지의 ‘새 스캔·진행’에서 찾을 이름을 적고 스캔하면 여기에 모입니다.</div>`;
   return rs.map(x=>{
     const st=x.status==="done"?(x.complete?"끝남":"끝남(일부만 찾음)")
       :(x.status==="paused"?"멈춤":(x.status==="error"?"오류":("찾는 중"+(x.pct!=null?" "+Math.floor(x.pct)+"%":""))));
-    const names=(x.patterns||[]).map((p,i)=>`<span class="pill mono" translate="no" title="${escAttr(p)}">${_he(p)} <b>${fmtNum((x.n||[])[i]||0)}</b></span>`).join(" ");
-    const cond=(x.case?"":"대소문자 무시 · ")+(x.mode==="contains"?"이름에 들어 있음":"이름 전체가 같음");
+    const names=(x.patterns||[]).map((p,i)=>`<span class="pill mono" translate="no" title="${escAttr(_foPat(p))}">${_he(_foPat(p))} <b>${fmtNum((x.n||[])[i]||0)}</b></span>`).join(" ");
+    const ponly=(x.patterns||[]).length===1&&x.patterns[0]==="*";
+    const cond=(ponly?"":((x.case?"":"대소문자 무시 · ")+(x.mode==="contains"?"이름에 들어 있음":"이름 전체가 같음")))
+      +(x.period?((ponly?"":" · ")+"기간: "+_foPeriod(x.period)+" (이 브라우저의 시각)"):"");
     return `<div style="padding:8px 0; border-top:1px solid var(--line);">
       <div style="display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline;">
         <span class="mono" style="overflow-wrap:anywhere; font-weight:600;" translate="no">${_he(x.root_path||"")}</span>
@@ -2052,7 +2062,7 @@ function renderFinds(){
       +(open?`<tr data-fodetail="${escAttr(r.id)}"><td colspan="9" style="background:var(--panel2);">${_foRootRows(r)}</td></tr>`:"");
   }).join(""):`<tr><td colspan="9" class="sub">${(j.nodes||[]).length?"이 상태인 법인이 없습니다.":"등록된 노드가 없습니다 — 노드·설정에서 엣지를 등록하세요."}</td></tr>`;
   const pl=j.patterns||[];
-  $("foPats").innerHTML=pl.length?pl.map(x=>`<tr><td><span class="mono" translate="no">${_he(x.pattern)}</span>${(!x.case||x.mode==="contains")?` <span class="sub">(${[x.case?"":"대소문자 무시", x.mode==="contains"?"이름에 들어 있음":""].filter(Boolean).join(" · ")})</span>`:""}</td>
+  $("foPats").innerHTML=pl.length?pl.map(x=>`<tr><td><span class="mono" translate="no">${_he(_foPat(x.pattern))}</span>${x.pattern==="*"?' <span class="sub">(기간으로 찾음)</span>':""}${(x.pattern!=="*"&&(!x.case||x.mode==="contains"))?` <span class="sub">(${[x.case?"":"대소문자 무시", x.mode==="contains"?"이름에 들어 있음":""].filter(Boolean).join(" · ")})</span>`:""}</td>
       <td class="num">${fmtNum(x.total)}</td><td class="num">${fmtNum(x.nodes)}곳</td><td>${x.top?(`<span translate="no">${_he(x.top)}</span>`+` <span class="sub">${fmtNum(x.top_n)}</span>`):"—"}</td></tr>`).join("")
     :'<tr><td colspan="4" class="sub">아직 찾은 이름이 없습니다.</td></tr>';
   $("foPatsNote").textContent="같은 이름이라도 ‘대소문자 무시’·‘이름에 들어 있음’으로 찾은 것은 따로 셉니다(조건이 다르면 찾은 파일도 다르다)."

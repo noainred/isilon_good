@@ -1039,7 +1039,7 @@ def iter_result_csv(found_dir: str):
                 except (OverflowError, ValueError, OSError):
                     when = ""
                 yield ",".join((ff.csv_cell(ff._join(ff._join(e["p"], rel), nm)), str(size), when, str(uid),
-                                ff.csv_cell(pats[pi] if 0 <= pi < len(pats) else ""),
+                                ff.csv_cell(ff.pattern_label(pats[pi]) if 0 <= pi < len(pats) else ""),
                                 CODE_KO.get(code, str(code)))) + "\r\n"
         except (OSError, EOFError):
             continue

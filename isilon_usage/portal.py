@@ -471,6 +471,22 @@ def _ts(v):
     return v if (v is not None and 0 < v < TS_MAX) else None
 
 
+def _sanitize_period(per):
+    """엣지가 보낸 기간 조건(2.5.0) → {"basis", "start", "end"} 또는 None(없거나 믿을 수 없는 값)."""
+    if not isinstance(per, dict) or per.get("basis") not in ("m", "b", "mb", "c"):
+        return None
+    out = {"basis": per["basis"]}
+    for k in ("start", "end"):
+        v = per.get(k)
+        if v is None:
+            out[k] = None
+        elif isinstance(v, bool) or not isinstance(v, (int, float)) or not (0 <= v <= 10 ** 11):
+            return None
+        else:
+            out[k] = int(v)
+    return out if (out["start"] is not None or out["end"] is not None) else None
+
+
 def _sanitize_find(fi):
     """엣지가 보낸 루트별 파일 찾기 요약(manager.find_info + 지운 수) → 포탈이 믿고 쓸 모양. 아니면 None.
     목록 폴더 위치(dir)처럼 포탈에 필요 없는 값은 버린다 — 포탈에는 수만 모은다."""
@@ -486,6 +502,7 @@ def _sanitize_find(fi):
     return {"patterns": pats, "n": n, "total": sum(n),
             "case": fi.get("case", True) is not False,
             "mode": "contains" if fi.get("mode") == "contains" else "exact",
+            "period": _sanitize_period(fi.get("period")),   # 기간 조건(2.5.0) — 구버전 엣지는 없음(None)
             "bytes": _count(fi.get("bytes")) or 0, "lost": _count(fi.get("lost")) or 0,
             "deleted": _count(fi.get("deleted")),           # 구버전 엣지(2.2 이하)는 없음 → None('모름')
             "err": _short(fi.get("err"), 300), "ok": fi.get("ok", True) is not False,
@@ -3475,6 +3492,7 @@ class PortalController:
                           "rate": rate, "started_at": _ts(rt.get("started_at")),
                           "finished_at": _ts(rt.get("finished_at")), "updated_at": _ts(rt.get("updated_at")),
                           "patterns": fi["patterns"], "n": fi["n"], "case": fi["case"], "mode": fi["mode"],
+                          "period": fi.get("period"),
                           "found": fi["total"], "found_bytes": fi["bytes"], "deleted": fi.get("deleted"),
                           "lost": fi["lost"], "err": fi.get("err"), "complete": fi["complete"]})
             for p_, k_ in zip(fi["patterns"], fi["n"]):
@@ -3551,7 +3569,8 @@ class PortalController:
             pct = r.get("pct")
             if r.get("state") == "deleting" and fdl.get("count"):
                 pct = round(100.0 * (fdl.get("done") or 0) / fdl["count"], 1)
-            names = sorted({p_ for rt in (r.get("roots") or []) for p_ in rt.get("patterns") or []})
+            names = sorted({("모든 이름(기간으로 찾음)" if p_ == "*" else p_)
+                            for rt in (r.get("roots") or []) for p_ in rt.get("patterns") or []})
             errs = [str(rt.get("err")) for rt in (r.get("roots") or []) if rt.get("err")]
             vals = [r.get("id"), r.get("region"), self.FIND_STATE_KO.get(r.get("state"), r.get("state")),
                     "" if pct is None else pct, len(r.get("roots") or []), r.get("files") or 0, r.get("found") or 0,

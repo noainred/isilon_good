@@ -1,7 +1,11 @@
-"""findfiles — 스캔하면서 파일 이름 찾기(2.1.0).
+"""findfiles — 스캔하면서 파일 찾기(2.1.0 이름 · 2.5.0 기간).
 
 용량 스캔(pscan)이 폴더를 훑는 김에 파일 이름을 '찾는 이름' 목록과 견줘, 맞는 파일의 목록을 지정한 폴더에 남긴다.
 따로 한 번 더 훑지 않는다(이름 비교만 더한다).
+
+기간 조건(2.5.0): 파일의 시각(수정된 · 생성된 · 변경된)이 시작~끝 사이인 파일만 남긴다. 이름 조건과 함께 주면 둘 다
+맞는 파일만, 기간만 주면 이름과 상관없이 찾는다(그때 '찾는 이름'은 ``*`` 하나로 둔다 — 합계·목록의 모양이 같게).
+수정·변경 시각은 스캔이 이미 읽은 값으로 견주고, 생성 시각만 파일마다 한 번 더 묻는다(ftimes.py).
 
 규모(훑는 파일 수십억 · 찾은 파일 수억)를 전제로 한 설계:
   * 찾은 목록은 **워커(프로세스)가 작업 단위마다 따로** 조각 파일로 쓴다 — 코디네이터·단일 DB 를 거치지 않는다
@@ -16,6 +20,7 @@
 조각 파일(``<단위>.jsonl.gz``) 한 줄:
   {"d": "단위 루트 기준 폴더", "k": 블록 번호, "c": [[찾는 이름 번호, 수, 바이트]…]}   ← 아래 줄들이 속한 폴더와 그 묶음의 합
   ["이름", 크기, 수정 시각, 소유자 uid, 찾는 이름 번호, "f|l|o"]   ← 찾은 항목(f 일반 파일 · l 심볼릭 링크 · o 그 밖)
+  기간의 기준이 생성(b·mb)·변경(c) 시각이면 끝에 그 시각을 하나 더 적는다(생성 시각을 모르면 0) — 화면·CSV 의 둘째 시각.
 경로를 단위 루트 기준으로 적으므로 분산 마운트로 훑어도 내용이 같다(단위의 논리 경로는 장부에 있다).
 폴더 머리줄에 그 묶음의 합을 적어 두므로, 폴더별 묶음·쪽 넘김은 항목 줄을 풀지 않고 머리줄만 읽는다.
 """
@@ -27,6 +32,8 @@ import re
 import stat as _stat
 import threading
 import time
+
+from . import ftimes as _ftimes
 
 MAX_PATTERNS = 64
 MAX_PATTERN_LEN = 255
@@ -43,6 +50,11 @@ ROOT_UID = "root"                # 스캔 루트 직속 파일 조각의 단위 
 READ_BUDGET_SECS = 8.0           # 화면 요청 하나가 조각 파일을 읽는 데 쓰는 시간 상한(넘으면 '일부만'으로 답한다)
 MAX_KIDS = 100000                # 폴더별 묶음에서 이름을 따로 세는 하위 폴더 수 상한(넘는 것은 '그 밖'으로 합친다)
 MAX_CHILD_ROWS = 2000            # 한 번에 돌려주는 하위 폴더 줄 수(찾은 수가 많은 순)
+ALL_NAMES = "*"                  # 기간만으로 찾을 때의 '찾는 이름'(모든 이름)
+BASES = ("m", "b", "mb", "c")    # 기간의 기준: 수정된 시각 · 생성된 시각 · 수정 또는 생성 · 변경된 시각
+BASIS_KO = {"m": "수정된", "b": "생성된", "mb": "수정되었거나 생성된", "c": "변경된"}
+EXTRA_KO = {"b": "생성된 시각", "mb": "생성된 시각", "c": "변경된 시각"}   # 목록에 함께 적는 둘째 시각의 이름
+MAX_EPOCH = 10 ** 11             # 기간 시각의 상한(초) — 그 너머는 잘못 적은 값으로 본다
 
 # 찾은 파일 지우기(finddelete.py)가 같은 폴더에 남기는 파일 — 조각마다 줄별 결과(<조각>.del), 작업 상태, 작업 기록
 DEL_EXT = ".del"
@@ -73,21 +85,121 @@ class _Budget(Exception):
 
 # ---------------------------------------------------------------- 찾는 이름
 
+def normalize_period(raw):
+    """기간 조건을 정리한다 → (period 또는 None, 오류 문장 또는 None).
+
+    raw: {"basis": "m"(수정된 시각, 기본) | "b"(생성된 시각) | "mb"(수정 또는 생성 — 하나라도) | "c"(변경된 시각),
+          "start": 시작(epoch 초 — 없으면 제한 없음), "end": 끝(epoch 초 — 그 초까지 넣는다. 없으면 제한 없음)}.
+    시작·끝이 둘 다 없으면 기간 조건이 없는 것이다 → (None, None).
+    """
+    if raw is None or raw is False or raw == {} or raw == "":
+        return None, None
+    if not isinstance(raw, dict):
+        return None, "기간 조건이 올바르지 않습니다"
+    vals = []
+    for key in ("start", "end"):
+        v = raw.get(key)
+        if v is None or v == "":
+            vals.append(None)
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not (0 <= v <= MAX_EPOCH):   # NaN·무한대도 걸린다
+            return None, "기간의 시작·끝 시각이 올바르지 않습니다"
+        vals.append(int(v))
+    start, end = vals
+    if start is None and end is None:
+        return None, None
+    basis = raw.get("basis") or "m"
+    if basis not in BASES:
+        return None, "기간의 기준(수정·생성·변경)이 올바르지 않습니다"
+    if start is not None and end is not None and start > end:
+        return None, "기간의 시작이 끝보다 늦습니다"
+    return {"basis": basis, "start": start, "end": end}, None
+
+
+def _period_of(spec):
+    """저장돼 있던 조건(spec.json·스캔 기록)의 기간 — 읽지 못하는 값은 없는 것으로 본다."""
+    p, err = normalize_period(spec.get("period") if isinstance(spec, dict) else None)
+    return None if err else p
+
+
+def period_only(spec) -> bool:
+    """이름 없이 기간만으로 찾은 조건인가(찾는 이름이 '모든 이름' 하나뿐 — 이름으로는 아무것도 거르지 않는다)."""
+    return bool(isinstance(spec, dict) and [str(x) for x in (spec.get("patterns") or [])] == [ALL_NAMES])
+
+
+def needs_btime(spec) -> bool:
+    """이 조건이 파일의 '생성된 시각'을 읽어야 하는가(기준이 생성 · 수정 또는 생성)."""
+    per = _period_of(spec)
+    return bool(per and per["basis"] in ("b", "mb"))
+
+
+def btime_why(spec, path):
+    """생성 시각이 필요한 조건인데 이 경로가 알려 주지 않으면 그 사유(문장) — 문제없으면 None."""
+    if not needs_btime(spec):
+        return None
+    pr = _ftimes.probe(path)
+    if pr["btime"]:
+        return None
+    return "생성된 시각으로는 찾을 수 없습니다 — %s 기준을 ‘수정된 시각’이나 ‘변경된 시각’으로 바꾸세요." % pr["why"]
+
+
+BULK_ROOT_WHY = ("이름 없이 기간만으로 찾은 목록입니다 — 스캔 경로 전체를 한 번에 지우거나 지우기 스크립트로 내려받을 수 없습니다. "
+                 "폴더를 하나 골라 그 아래만 하거나, 목록에서 골라서 하세요.")
+
+
+def bulk_root_why(spec):
+    """스캔 경로 전체를 한 번에 지우지 못하게 막는 사유(기간만으로 찾은 목록 — 사실상 그 기간의 모든 파일) — 아니면 None."""
+    return BULK_ROOT_WHY if period_only(spec) else None
+
+
+def spec_text(spec) -> str:
+    """찾는 조건을 한 줄로(기록·스크립트 머리말) — 예: '이름 3개 · 2026-12-01 00:00:00 이후에 수정된'."""
+    if not isinstance(spec, dict):
+        return ""
+    per = _period_of(spec)
+    names = "모든 이름" if period_only(spec) else "이름 %d개" % len(spec.get("patterns") or [])
+    return names + ((" · " + period_text(per)) if per else "")
+
+
+def pattern_label(p) -> str:
+    """찾는 이름을 사람이 읽는 글로 — 기간만으로 찾을 때의 '*' 는 '모든 이름'."""
+    return "모든 이름" if p == ALL_NAMES else str(p)
+
+
+def period_text(period) -> str:
+    """기간 조건을 한 줄로(기록·안내용, 이 서버의 시각으로) — 예: '2026-12-01 00:00:00 ~ 2026-12-03 06:00:59 사이에 수정된'."""
+    if not period:
+        return ""
+    s, e = period.get("start"), period.get("end")
+    if s is not None and e is not None:
+        rng = "%s ~ %s 사이에" % (when_text(s), when_text(e))
+    elif s is not None:
+        rng = "%s 이후에" % when_text(s)
+    else:
+        rng = "%s 이전에" % when_text(e)
+    return "%s %s" % (rng, BASIS_KO.get(period.get("basis"), "수정된"))
+
+
 def normalize_spec(raw):
     """입력을 정리한다 → (spec 또는 None, 오류 문장 또는 None).
 
     raw: {"patterns": [이름…] 또는 줄바꿈으로 나눈 문자열, "case": 대소문자 구분(기본 True),
-          "mode": "exact"(이름 전체) | "contains"(이름에 들어 있음)}. 찾을 이름이 없으면 (None, None).
+          "mode": "exact"(이름 전체) | "contains"(이름에 들어 있음), "period": 기간 조건(normalize_period, 없어도 된다)}.
+    이름과 기간을 둘 다 주면 둘 다 맞는 파일만 찾는다. 기간만 주면 이름과 상관없이 찾는다(찾는 이름 = ``*`` 하나).
+    찾을 이름도 기간도 없으면 (None, None).
     """
     if not raw:
         return None, None
     if not isinstance(raw, dict):
         return None, "파일 찾기 설정이 올바르지 않습니다"
+    period, perr = normalize_period(raw.get("period"))
+    if perr:
+        return None, perr
     pats = raw.get("patterns")
     if isinstance(pats, str):
         pats = pats.split("\n")
     if pats is None:
-        return None, None
+        pats = []
     if not isinstance(pats, (list, tuple)):
         return None, "찾을 이름 목록이 올바르지 않습니다"
     mode = "contains" if raw.get("mode") == "contains" else "exact"
@@ -104,16 +216,26 @@ def normalize_spec(raw):
             return None, "찾을 이름에는 / 를 쓸 수 없습니다 — 경로가 아니라 파일 이름만 적습니다: %s" % p
         lit = p.replace("*", "").replace("?", "")
         if not lit and "*" in p:
-            return None, "모든 파일에 맞는 이름(%s)은 쓸 수 없습니다" % p
+            if period is None:
+                return None, "모든 파일에 맞는 이름(%s)은 쓸 수 없습니다 — 기간 조건과 함께라면 쓸 수 있습니다" % p
+            out = [ALL_NAMES]               # 기간과 함께면 '모든 이름' — 다른 이름은 뜻이 없으므로 이것 하나로 둔다
+            break
         if mode == "contains" and len(lit) < 2:
             return None, "‘이름에 들어 있을 때’는 글자를 2자 이상 적어야 합니다: %s" % p
         if p not in out:
             out.append(p)
     if not out:
-        return None, None
+        if period is None:
+            return None, None
+        out = [ALL_NAMES]
     if len(out) > MAX_PATTERNS:
         return None, "찾을 이름은 %d개까지 적을 수 있습니다" % MAX_PATTERNS
-    return {"patterns": out, "case": raw.get("case", True) is not False, "mode": mode}, None
+    if out == [ALL_NAMES]:
+        mode = "exact"                      # '모든 이름'은 맞는 기준과 상관없다
+    spec = {"patterns": out, "case": raw.get("case", True) is not False, "mode": mode}
+    if period is not None:
+        spec["period"] = period
+    return spec, None
 
 
 def _rx(p: str) -> str:
@@ -182,6 +304,8 @@ def compile_matcher(spec):
     """
     case = spec.get("case", True) is not False
     pats = [p if case else p.lower() for p in spec["patterns"]]
+    if pats == [ALL_NAMES]:
+        return lambda name: 0               # 기간만으로 찾기 — 이름은 견주지 않는다
     contains = spec.get("mode") == "contains"
     exact: dict = {}
     subs: list = []
@@ -270,6 +394,43 @@ def _typ(mode: int) -> str:
 
 # ---------------------------------------------------------------- 워커 쪽: 단위 하나의 목록 쓰기
 
+def time_filter(period):
+    """기간 조건 → 함수 (경로, os.stat 결과) → 기간에 들면 '목록에 함께 적을 둘째 시각'(없으면 -1), 안 들면 None.
+    기간 조건이 없으면 None(부르는 쪽이 이름만 견준다).
+
+    수정된 시각(m)·변경된 시각(c)은 스캔이 이미 읽은 값으로 견준다(더 묻지 않는다). 생성된 시각(b·mb)은 파일마다 한 번
+    더 묻는다(ftimes.btime) — 이름 조건이 있으면 이름이 맞은 파일에만 묻는다(부르는 쪽이 이름부터 견준다).
+    생성 시각을 알 수 없는 파일은 b 에서는 맞지 않는 것으로, mb 에서는 수정 시각만으로 가린다(둘째 시각은 0 = 모름).
+    끝 시각은 그 초까지 넣는다(시작 <= 시각 < 끝+1).
+    """
+    if not period:
+        return None
+    basis = period.get("basis") or "m"
+    t0, t1 = period.get("start"), period.get("end")
+    lo = float(t0) if t0 is not None else float("-inf")
+    hi = float(t1) + 1.0 if t1 is not None else float("inf")
+    bt = _ftimes.btime
+    if basis == "c":
+        def fn(path, st):
+            t = st.st_ctime
+            return max(0, int(t)) if lo <= t < hi else None
+    elif basis == "b":
+        def fn(path, st):
+            t = bt(path)
+            return max(0, int(t)) if (t is not None and lo <= t < hi) else None
+    elif basis == "mb":
+        def fn(path, st):
+            if lo <= st.st_mtime < hi:
+                t = bt(path)
+                return max(0, int(t)) if t is not None else 0
+            t = bt(path)
+            return max(0, int(t)) if (t is not None and lo <= t < hi) else None
+    else:
+        def fn(path, st):
+            return -1 if lo <= st.st_mtime < hi else None
+    return fn
+
+
 class UnitWriter:
     """작업 단위 하나에서 찾은 파일을 조각 파일로 쓴다(워커 프로세스 안, 스레드 여럿이 함께 써도 된다).
 
@@ -281,6 +442,7 @@ class UnitWriter:
 
     def __init__(self, spec, part: str, unit_path: str) -> None:
         self.match = cached_matcher(spec)
+        self.when = time_filter(_period_of(spec))      # 기간 조건(없으면 None) — 이름이 맞은 파일에만 부른다
         self.dir = spec["dir"]
         self.part = part
         self.min_free = int(spec.get("min_free", MIN_FREE_BYTES) or 0)
@@ -298,7 +460,8 @@ class UnitWriter:
         self._tmp = os.path.join(self.dir, part + PART_EXT + TMP_EXT)
 
     def add(self, blk, d: str, items):
-        """폴더 d 에서 찾은 항목 [(이름, 크기, 수정 시각, uid, 이름 번호, st_mode)] 을 적는다.
+        """폴더 d 에서 찾은 항목 [(이름, 크기, 수정 시각, uid, 이름 번호, st_mode[, 둘째 시각])] 을 적는다.
+        둘째 시각(기간의 기준이 생성·변경 시각일 때)은 0 이상일 때만 적는다(-1·없음 = 적지 않는다).
         → 블록(같은 폴더의 다음 조각·cancel 에 다시 넘긴다)."""
         if not items:
             return blk
@@ -345,8 +508,11 @@ class UnitWriter:
             self._free_check()
         rel = d[len(self._base):] if d.startswith(self._base) else ("" if d == self.unit else d)
         out = [json.dumps({"d": rel, "k": blk[0], "c": [[pi, a[0], a[1]] for pi, a in sorted(agg.items())]})]
-        for name, size, mtime, uid, pi, mode in items:
-            out.append(json.dumps([name, size, mtime, uid, pi, _typ(mode)]))
+        for it in items:
+            row = [it[0], it[1], it[2], it[3], it[4], _typ(it[5])]
+            if len(it) > 6 and it[6] >= 0:
+                row.append(it[6])
+            out.append(json.dumps(row))
         self._fh.write(("\n".join(out) + "\n").encode("ascii"))
 
     def cancel(self, blk) -> None:
@@ -437,8 +603,7 @@ class Collector:
     """
 
     def __init__(self, spec: dict, out_dir: str, min_free=None) -> None:
-        self.spec = {"patterns": list(spec["patterns"]), "case": spec.get("case", True) is not False,
-                     "mode": "contains" if spec.get("mode") == "contains" else "exact"}
+        self.spec = self._clean(spec)
         self.dir = os.path.abspath(out_dir)
         self.min_free = MIN_FREE_BYTES if min_free is None else int(min_free)
         self.ok = False
@@ -451,6 +616,15 @@ class Collector:
         self._torn = False              # 장부에 쓰다 실패했다 — 다음에 쓸 때 줄부터 끝낸다
         self._pending: list = []        # 아직 장부에 못 적은 줄(다음 기회에 다시 적는다)
         self._zero()
+
+    @staticmethod
+    def _clean(spec: dict) -> dict:
+        out = {"patterns": list(spec["patterns"]), "case": spec.get("case", True) is not False,
+               "mode": "contains" if spec.get("mode") == "contains" else "exact"}
+        per = _period_of(spec)
+        if per is not None:
+            out["period"] = per
+        return out
 
     def _zero(self) -> None:
         k = len(self.spec["patterns"])
@@ -518,8 +692,7 @@ class Collector:
         끝나지 않은 단위의 조각(끝났다고 적기 직전에 멈춘 경우)은 지운다 — 그 단위는 다시 훑는다."""
         st = read_spec(self.dir)
         if st is not None:
-            self.spec = {"patterns": list(st["patterns"]), "case": st.get("case", True) is not False,
-                         "mode": "contains" if st.get("mode") == "contains" else "exact"}
+            self.spec = self._clean(st)
             self._zero()
         else:
             # 이전 세션의 찾기 결과가 없다(저장 폴더를 못 썼거나 지워졌다) — 이미 끝난 단위는 다시 훑지 않으므로 일부만
@@ -655,6 +828,7 @@ class Collector:
 
     def summary(self) -> dict:
         return {"patterns": list(self.spec["patterns"]), "case": self.spec["case"], "mode": self.spec["mode"],
+                "period": self.spec.get("period"),
                 "dir": self.dir, "n": list(self.n), "b": list(self.b), "total": sum(self.n),
                 "bytes": sum(self.b), "parts": self.parts, "err": self.err, "lost": self.lost,
                 "per_top": [{"path": k_, "n": v[0], "b": v[1]} for k_, v in sorted(self.per_top.items())]}
@@ -765,6 +939,7 @@ def read_summary(found_dir: str):
         lost += e["x"]
         err = err or e["e"]
     return {"patterns": spec["patterns"], "case": spec.get("case", True), "mode": spec.get("mode", "exact"),
+            "period": _period_of(spec),
             "dir": found_dir, "n": n, "b": b, "total": sum(n), "bytes": sum(b), "parts": parts, "err": err,
             "lost": lost, "complete": False}
 
@@ -992,14 +1167,27 @@ def _units_for(found_dir: str, path: str, pidx):
             yield e, whole, cnt
 
 
-def iter_found(found_dir: str, path: str, pidx=None):
+def extra_time(rec):
+    """항목 줄의 둘째 시각(생성·변경 시각) — 없으면 None, 0 은 '알 수 없음'."""
+    if len(rec) > 6:
+        x = rec[6]
+        if isinstance(x, int) and not isinstance(x, bool) and x >= 0:
+            return x
+    return None
+
+
+def iter_found(found_dir: str, path: str, pidx=None, extra: bool = False):
     """path 아래(하위 포함)에서 찾은 항목을 차례로: (조각 이름, 줄 번호, 폴더 경로, 이름, 크기, 수정 시각, uid, 이름 번호, 종류).
+    extra 면 끝에 둘째 시각(extra_time)을 하나 더 붙인다.
     순서는 늘 같다(단위 경로순 → 조각 안의 순서) — 줄 번호로 항목을 가리킬 수 있다."""
     for e, whole, _cnt in _units_for(found_dir, path, pidx):
         f = e["f"]
         try:
             for d, i, rec in _part_items(os.path.join(found_dir, f), e["p"], whole, path, pidx, [0]):
-                yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5]
+                if extra:
+                    yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5], extra_time(rec)
+                else:
+                    yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5]
         except (OSError, EOFError):
             continue
 
@@ -1044,8 +1232,12 @@ def list_found(found_dir: str, path: str, pidx=None, offset: int = 0, limit: int
         f = e["f"]
         try:
             for d, i, rec in _part_items(os.path.join(found_dir, f), e["p"], whole, path, pidx, skip, deadline):
-                rows.append({"part": f, "line": i, "dir": safe_text(d), "name": safe_text(rec[0]), "size": rec[1],
-                             "mtime": rec[2], "uid": rec[3], "pi": rec[4], "type": rec[5]})
+                row = {"part": f, "line": i, "dir": safe_text(d), "name": safe_text(rec[0]), "size": rec[1],
+                       "mtime": rec[2], "uid": rec[3], "pi": rec[4], "type": rec[5]}
+                xt = extra_time(rec)
+                if xt is not None:
+                    row["xtime"] = xt       # 둘째 시각(생성·변경 시각 — 조건의 기준에 따라), 0 = 알 수 없음
+                rows.append(row)
                 if len(rows) >= limit:
                     return rows
         except _Budget:
@@ -1055,6 +1247,20 @@ def list_found(found_dir: str, path: str, pidx=None, offset: int = 0, limit: int
         except (OSError, EOFError):
             continue
     return rows
+
+
+def extra_name(spec):
+    """이 조건의 목록에 함께 적힌 둘째 시각의 이름('생성된 시각' · '변경된 시각') — 없으면 None."""
+    per = _period_of(spec)
+    return EXTRA_KO.get(per["basis"]) if per else None
+
+
+def when_text(t) -> str:
+    """시각(초) → 'YYYY-MM-DD HH:MM:SS'(이 서버의 시각). 나타낼 수 없으면 빈 글."""
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    except (OverflowError, ValueError, OSError, TypeError):
+        return ""
 
 
 def csv_cell(v) -> str:
@@ -1071,15 +1277,15 @@ def iter_csv(found_dir: str, path: str, pidx=None):
     """내려받기용 CSV 줄(문자열)을 차례로 — 메모리에 다 올리지 않는다."""
     spec = read_spec(found_dir) or {"patterns": []}
     pats = spec["patterns"]
-    yield "﻿경로,크기(바이트),수정한 날,소유자(uid),찾는 이름,종류\r\n"
+    xname = extra_name(spec)
+    yield "﻿경로,크기(바이트),수정한 날,소유자(uid),찾는 이름,종류" + (("," + xname) if xname else "") + "\r\n"
     kinds = {"f": "파일", "l": "링크", "o": "기타"}
-    for _f, _i, d, nm, size, mt, uid, pi, t in iter_found(found_dir, path, pidx):
-        try:
-            when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(mt))
-        except (OverflowError, ValueError, OSError):
-            when = ""
-        yield ",".join((csv_cell(_join(d, nm)), str(size), when, str(uid),
-                        csv_cell(pats[pi] if 0 <= pi < len(pats) else ""), kinds.get(t, t))) + "\r\n"
+    for _f, _i, d, nm, size, mt, uid, pi, t, xt in iter_found(found_dir, path, pidx, extra=True):
+        cells = [csv_cell(_join(d, nm)), str(size), when_text(mt), str(uid),
+                 csv_cell(pattern_label(pats[pi]) if 0 <= pi < len(pats) else ""), kinds.get(t, t)]
+        if xname:
+            cells.append(when_text(xt) if xt else "")
+        yield ",".join(cells) + "\r\n"
 
 
 def probe_dir(path: str, scan_roots=()) -> dict:
