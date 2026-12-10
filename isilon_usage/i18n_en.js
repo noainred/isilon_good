@@ -214,6 +214,18 @@
     "지운 파일은 이 프로그램으로 되살릴 수 없습니다": "Deleted files cannot be restored by this program",
     "숫자": "Number", "지울 파일을 세는 중…": "Counting files to delete…", "멈추는 중…": "Pausing…",
     "확인 못 함": "Unknown (may be deleted)",
+    // --- 목록 없이 수·용량만 · 끝나면 메일(2.7.0) ---
+    "찾은 결과": "Found results", "목록으로 저장": "Save as a list", "목록 없이 수·용량만": "Counts and sizes only (no list)",
+    "그때는 목록 없이 수·용량만": "Then counts and sizes only (no list)",
+    "— 찾은 파일을 하나씩 적어 둡니다(목록 보기·내려받기·지우기를 할 수 있습니다)":
+      "— every found file is written down (you can view, download and delete from the list)",
+    "— 찾은 수와 용량(이름별·폴더별 합계)만 남깁니다. 더 빠르고 저장 공간을 거의 쓰지 않지만 목록 보기·내려받기·지우기는 할 수 없습니다":
+      "— only the number and size found are kept (totals per name and per folder). Faster and uses almost no storage, but you cannot view, download or delete from a list",
+    "파일 목록은 없습니다 — 목록 없이 수·용량만 센 스캔입니다.": "There is no file list — this scan kept counts and sizes only.",
+    "목록 없이 수·용량만 센 스캔입니다 — 파일마다의 목록이 없어 목록 보기·내려받기·지우기를 할 수 없습니다. 목록이 필요하면 ‘목록으로 저장’으로 다시 스캔하세요. 이름별·폴더별 수와 용량은 아래에서 볼 수 있습니다.":
+      "This scan kept counts and sizes only — there is no per-file list, so viewing, downloading and deleting are not available. Scan again with ‘Save as a list’ if you need the list. Counts and sizes per name and per folder are shown below.",
+    "예약·포털·반복 스캔이 이 기본 이름으로 찾을 때 파일마다의 목록을 쓰지 않고 수·용량만 셉니다(목록 보기·내려받기·지우기는 할 수 없습니다)":
+      "When scheduled, portal or repeating scans search with these default names, no per-file list is written — only counts and sizes (viewing, downloading and deleting are not available)",
     // --- 지우기 모의 실행(2.6.0) ---
     "모의 실행(지우지 않음)…": "Dry run (deletes nothing)…", "모의 실행 시작": "Start dry run",
     "모의 실행 범위": "Dry run scope", "확인할 파일 수": "Files to check",

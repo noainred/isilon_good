@@ -1998,7 +1998,7 @@ class ScanController:
             if _fe:
                 return {"ok": False, "_status": 400, "reason": _fe}
         # 파일 찾기 설정의 형식 — 잘못된 값을 조용히 기본값으로 바꾸지 않고 알린다(2.1.0 리뷰)
-        for _k in ("find_case", "find_auto", "find_delete"):
+        for _k in ("find_case", "find_auto", "find_delete", "find_count_only"):
             if _k in new and not isinstance(new.get(_k), bool):
                 return {"ok": False, "_status": 400, "reason": "%s 는 참/거짓이어야 합니다" % _k}
         if "find_mode" in new and new.get("find_mode") not in ("exact", "contains"):
@@ -2770,6 +2770,8 @@ class ScanController:
             if self.settings.get("find_auto") and self.settings.get("find_patterns"):
                 find = {"patterns": self.settings.get("find_patterns"),
                         "case": self.settings.get("find_case", True), "mode": self.settings.get("find_mode")}
+                if self.settings.get("find_count_only"):     # 예약·포털·반복 스캔의 기본 찾기도 목록 없이 수·용량만(2.7.0)
+                    find["list"] = False
                 find_from_settings = True
         elif not find:
             find = None
@@ -2981,6 +2983,8 @@ class ScanController:
     def find_delete_why(self, row, fi, dry: bool = False) -> Optional[str]:
         """이 스캔의 찾은 목록으로 지울 수 없는 사유(지울 수 있으면 None). 화면 표시와 요청 검사가 같은 규칙을 쓴다.
         dry: 모의 실행(지우지 않음)의 사유 — 지우기가 꺼져 있어도 할 수 있고, 나머지 조건은 지우기와 같다."""
+        if fi is not None and fi.get("count_only"):   # 목록 없이 수·용량만 센 스캔(2.7.0) — 지울 목록이 없다(모의 실행도 같다).
+            return findmod.COUNT_ONLY_WHY             # 설정보다 먼저 본다(지우기를 켜도 되지 않으므로 그 안내를 하지 않는다)
         if not dry and not self.settings.get("find_delete"):
             return "찾은 파일 지우기가 꺼져 있습니다 — 설정의 ‘파일 이름 찾기’에서 켤 수 있습니다."
         if not finddelmod.supported():
@@ -3640,6 +3644,7 @@ class ScanController:
                     "scanned_human": human,
                     "hostname": row["hostname"],
                     "error": _row_get(row, "error") or "",   # 오류·자동 일시정지 사유(39회차: 왜 멈췄는지 없었다)
+                    "find": self._find_notice(row),          # 파일 찾기 결과(2.7.0) — 찾기를 하지 않은 스캔이면 None
                 })
             # 메일 알림 — 이벤트(완료/장애/중단)별로 켜진 조건만 발송
             status = row["status"]
@@ -3682,8 +3687,81 @@ class ScanController:
         _err = _row_get(row, "error") or ""
         if _err:
             bodytxt += "사유     : %s\n" % _err   # 오류·자동 일시정지 사유(39회차 점검)
+        fn = self._find_notice(row)             # 파일 찾기 결과(2.7.0) — 찾기를 하지 않은 스캔이면 None
+        if fn:
+            subject += " — 찾은 파일 %s개(%s)" % ("{:,}".format(fn["total"]), _human_bytes(fn["bytes"]))
+        bodytxt += self._find_notice_text(fn)
         from . import notify as notifymod
         notifymod.send_email(self.settings, subject, bodytxt)
+
+    def notify_done_status(self) -> dict:
+        """스캔이 끝나면 메일이 가는가 — {"on", "to"(받는 사람 목록), "why"(가지 않는 사유 — 가면 None)}.
+        새 스캔 폼이 그대로 보인다(알림 정책은 설정 한 곳 — 스캔마다 따로 두지 않는다)."""
+        from . import notify as notifymod
+        to = notifymod.parse_recipients((self.settings.get("notify_email") or "").strip())
+        if not (self.settings.get("smtp_host") or "").strip():
+            why = "메일 서버(SMTP)가 설정되어 있지 않습니다"
+        elif not to:
+            why = "받는 메일이 설정되어 있지 않습니다"
+        elif not self.settings.get("notify_on_done", True):
+            why = "알림 조건의 ‘작업 완료시’가 꺼져 있습니다"
+        else:
+            why = None
+        return {"on": why is None, "to": to, "why": why}
+
+    FIND_NOTICE_NAMES = 20       # 알림에 이름별로 적는 수(많이 찾은 순) — 나머지는 '그 밖에 N개 이름'으로
+
+    def _find_notice(self, row):
+        """스캔 끝 알림(웹훅·메일)에 넣을 파일 찾기 결과 — 찾기를 하지 않은 스캔이면 None.
+        {"condition"(한 줄 조건), "total", "bytes", "count_only"(목록 없이 수·용량만), "complete"(끝까지 훑었는가),
+         "lost"(목록에 남기지 못한 수), "err", "dir"(목록 폴더 — 목록이 없으면 None),
+         "names": [{"name", "n", "bytes"(모르면 None)}…](많이 찾은 순, FIND_NOTICE_NAMES 개까지), "names_more": 나머지 이름 수}"""
+        try:
+            fi = mgrmod.find_info(dict(row))
+        except Exception:  # noqa: BLE001
+            fi = None
+        if not fi:
+            return None
+        pats, n = fi.get("patterns") or [], fi.get("n") or []
+        nb = None
+        try:                                # 이름별 바이트는 목록 폴더의 요약에 있다(없거나 모양이 다르면 수만 적는다)
+            sm = findmod.read_summary(fi["dir"]) if fi.get("dir") else None
+            if isinstance(sm, dict) and isinstance(sm.get("b"), list) and len(sm["b"]) == len(pats):
+                nb = [int(x) for x in sm["b"]]
+        except Exception:  # noqa: BLE001
+            nb = None
+        order = sorted(range(len(pats)), key=lambda i: (-(n[i] if i < len(n) else 0), i))
+        names = [{"name": findmod.pattern_label(pats[i]), "n": int(n[i]) if i < len(n) else 0,
+                  "bytes": nb[i] if nb is not None else None} for i in order[:self.FIND_NOTICE_NAMES]]
+        return {"condition": findmod.spec_text({"patterns": pats, "period": fi.get("period"),
+                                                "list": not fi.get("count_only")}),
+                "total": int(fi.get("total") or 0), "bytes": int(fi.get("bytes") or 0),
+                "count_only": bool(fi.get("count_only")), "complete": bool(fi.get("complete")),
+                "lost": int(fi.get("lost") or 0), "err": fi.get("err"),
+                "dir": None if fi.get("count_only") else fi.get("dir"),
+                "names": names, "names_more": max(0, len(pats) - len(names))}
+
+    @staticmethod
+    def _find_notice_text(fn) -> str:
+        """메일 본문에 붙일 파일 찾기 결과(여러 줄) — 없으면 빈 글."""
+        if not fn:
+            return ""
+        out = ["", "파일 찾기", "조건     : %s" % fn["condition"],
+               # '조사 용량'(기본은 디스크 사용량)과 다른 값이다 — 찾은 파일의 크기를 더한 값임을 적는다
+               "찾은 파일: %s개 · 크기 합계 %s%s" % ("{:,}".format(fn["total"]), _human_bytes(fn["bytes"]),
+                                              "" if fn["complete"] else " — 스캔이 끝까지 가지 않아 일부만 찾은 값"),
+               "목록     : %s" % ("저장하지 않음(목록 없이 수·용량만 센 스캔)" if fn["count_only"] else (fn["dir"] or "-"))]
+        if len(fn["names"]) > 1 or fn["names_more"]:
+            for x in fn["names"]:
+                out.append("  %s : %s개%s" % (x["name"], "{:,}".format(x["n"]),
+                                             (" (%s)" % _human_bytes(x["bytes"])) if x["bytes"] is not None else ""))
+            if fn["names_more"]:
+                out.append("  … 그 밖에 이름 %d개" % fn["names_more"])
+        if fn["lost"]:
+            out.append("목록에 남기지 못한 수: %s개(저장 오류)" % "{:,}".format(fn["lost"]))
+        if fn["err"]:
+            out.append("찾기 오류: %s" % fn["err"])
+        return "\n".join(out) + "\n"
 
     def _check_pause_watch(self, now: float) -> None:
         """중단(paused)된 스캔이 N분간 재시작/재개되지 않으면 알림 메일을 보낸다.
@@ -5034,6 +5112,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         # 파일 찾기: 지금 쓰는 저장 폴더와, 설정을 비웠을 때의 기본 폴더(화면 안내용)
                         "find_base": (self.controller.find_base_dir() if self.controller is not None else None),
                         "find_default": os.path.join(os.path.abspath(self.data_dir), "found"),
+                        # 스캔이 끝나면 메일이 가는가(2.7.0) — 새 스캔 폼이 받는 사람 또는 가지 않는 사유를 보인다
+                        "notify_done": (self.controller.notify_done_status() if self.controller is not None else None),
                     },
                 })
                 return
@@ -5656,6 +5736,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             base["find"] = fi
             # 스캔 경로 전체를 한 번에 지우기·지우기 스크립트로 내려받기를 막는 사유(기간만으로 찾은 목록) — 화면이 그대로 보인다
             base["root_why"] = findmod.BULK_ROOT_WHY if fi.get("period_only") else None
+            # 목록 없이 수·용량만 센 스캔(2.7.0) — 목록 보기·내려받기·지우기를 할 수 없는 사유(화면이 그대로 보인다)
+            base["list_why"] = findmod.COUNT_ONLY_WHY if fi.get("count_only") else None
             base["running"] = row.get("status") in ("discovering", "sizing")
             base["started_at"] = row.get("started_at")
             base["finished_at"] = row.get("finished_at")
@@ -5683,7 +5765,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             finddelmod.status_of(fdir, rows)    # 줄마다 지우기 결과("del": 0=손대지 않음 · 1=지움 · …)
             # timeout: 읽기 시간 상한에 걸려 이 쪽을 다 채우지 못했다(아주 뒤쪽 — CSV 로 내려받도록 화면이 안내한다)
             base.update(path=sub, offset=off, limit=lim, more=len(rows) > lim, rows=rows[:lim],
-                        timeout=bool(info.get("timeout")))
+                        timeout=bool(info.get("timeout")),
+                        list_why=findmod.COUNT_ONLY_WHY if fi.get("count_only") else None)
             self._send_json(base)
             return
         if path == "/api/find/export":
@@ -5705,6 +5788,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             rm = (qs.get("rm", ["f"])[0] or "f").strip()
             if perr or rm not in findexpmod.RM:
                 self._send_json({"ok": False, "reason": perr or "rm 은 f 또는 rf 여야 합니다."}, status=400)
+                return
+            if fi.get("count_only"):          # 목록이 없다 — 머리말만 든 빈 파일을 내려보내지 않고 사유를 알린다
+                self._send_json({"ok": False, "reason": findmod.COUNT_ONLY_WHY}, status=409)
                 return
             if fmt == "sh" and sub == root and fi.get("period_only"):
                 self._send_json({"ok": False, "reason": findmod.BULK_ROOT_WHY}, status=403)

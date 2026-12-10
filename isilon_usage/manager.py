@@ -513,7 +513,8 @@ def find_info(s) -> Optional[dict]:
     """스캔 행(dict)의 파일 찾기 요약 — 화면·포털이 쓰는 단일 소스. 찾기를 하지 않은 스캔이면 None.
     {"patterns", "case", "mode", "dir", "n"(이름별 찾은 수), "total", "bytes", "parts", "err", "ok", "complete",
      "lost"(찾았지만 저장 오류로 목록에 남기지 못한 수),
-     "period"(기간 조건 {"basis", "start", "end"} 또는 None — 2.5.0), "period_only"(이름 없이 기간만으로 찾았는가)}"""
+     "period"(기간 조건 {"basis", "start", "end"} 또는 None — 2.5.0), "period_only"(이름 없이 기간만으로 찾았는가),
+     "count_only"(목록 없이 수·용량만 센 스캔인가 — 2.7.0)}"""
     from . import findfiles as _ff
     opt = _json_obj(s.get("opt_find"))
     spec = (opt or {}).get("spec")
@@ -538,6 +539,7 @@ def find_info(s) -> Optional[dict]:
             "n": n, "total": sum(n), "bytes": _i(st.get("bytes")), "parts": _i(st.get("parts")),
             "lost": max(0, _i(st.get("lost"))),
             "period": _ff._period_of(spec), "period_only": _ff.period_only(spec),
+            "count_only": _ff.count_only(spec),     # 목록 없이 수·용량만 센 스캔(2.7.0)
             "err": st.get("err") if isinstance(st.get("err"), str) else None,
             "ok": st.get("ok", True) is not False, "complete": bool(st.get("complete"))}
 
