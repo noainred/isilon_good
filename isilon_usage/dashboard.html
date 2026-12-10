@@ -4874,7 +4874,7 @@ function renderDistCard() {
   const now = Date.now();
   if (!_distSt.busy && now - _distSt.at >= 2000) {      // 서버 값도 2초마다 새로 센다 — 더 자주 묻지 않는다
     _distSt.busy = true; _distSt.at = now;
-    fetch("/api/scan/dist?scan=" + sid, {cache: "no-store"}).then(r => r.json())
+    fetchJsonTimeout("/api/scan/dist?scan=" + sid, 8000)          // 응답이 없어도 다음 조회가 막히지 않게(시간 제한)
       .then(j => { _distSt.busy = false; if (_distSt.sid === sid) { _distSt.data = (j && j.ok && j.running && j.dist) || null; _distDraw(); } })
       .catch(() => { _distSt.busy = false; });
   }
@@ -4886,12 +4886,15 @@ function _distDraw() {
   if (!d || !d.n_tops) { if (card.style.display !== "none") card.style.display = "none"; _setHtml($("distBody"), ""); _setHtml($("distBadge"), ""); return; }
   card.style.display = "";
   const procs = d.procs || 0, busy = d.busy || 0, idle = Math.max(0, procs - busy);
-  _setHtml($("distBadge"), !d.on ? '<span class="badge paused">작업 분배 꺼짐</span>'
+  const nowS = Date.now() / 1000 + _srvSkew;
+  const stale = d.at ? Math.round(nowS - d.at) : 0;           // 스캔이 10초 넘게 보고하지 않으면 마지막 값임을 알린다
+  _setHtml($("distBadge"), stale > 10 ? `<span class="badge paused">마지막 값 · <span translate="no">${fmtNum(stale)}</span>초 전</span>`
+    : !d.on ? '<span class="badge paused">작업 분배 꺼짐</span>'
     : (!idle ? '<span class="badge done">쉬는 워커 없음</span>'
        : (d.unopened ? `<span class="badge paused">쉬는 워커 ${fmtNum(idle)}개 — 곧 넘겨받습니다</span>`
           : `<span class="badge">쉬는 워커 ${fmtNum(idle)}개 — 나눌 폴더가 남지 않았습니다</span>`)));
   const kpi = (l, v, sub) => `<div class="dkpi"><div class="dl">${l}</div><div class="dv">${v}</div><div class="ds">${sub}</div></div>`;
-  const stB = {reading: '<span class="badge sizing">읽는 중</span>', waiting: '<span class="badge paused">기다림</span>', done: '<span class="badge done">끝남</span>'};
+  const stB = {reading: '<span class="badge sizing">읽는 중</span>', waiting: '<span class="badge">기다림</span>', done: '<span class="badge done">끝남</span>'};
   const tops = d.tops || [];
   const mx = Math.max(1, ...tops.map(t => t.unopened || 0));
   const fcol = !!d.find;
@@ -4905,8 +4908,9 @@ function _distDraw() {
   const more = m ? `<tr><td class="sub">그 밖 <span translate="no">${fmtNum(m.n)}</span>개 폴더</td><td></td>
       <td class="num" translate="no">${fmtNum(m.workers)}</td><td class="num" translate="no">${fmtNum(m.unopened)}</td>
       <td class="num" translate="no">${fmtNum(m.files)}</td>${fcol ? `<td class="num" translate="no">${fmtNum(m.found)}</td>` : ""}</tr>` : "";
-  const nowS = Date.now() / 1000 + _srvSkew;
-  const ev = (d.events || []).map(e => `<li><span class="sub" translate="no">${fmtNum(Math.max(0, Math.round(nowS - e.t)))}초 전</span> ·
+  const hms = t => { const x = new Date((t - _srvSkew) * 1000), p = n => String(n).padStart(2, "0");   // 서버 시각 → 이 PC 시각
+    return `${p(x.getHours())}:${p(x.getMinutes())}:${p(x.getSeconds())}`; };   // 시각으로(‘N초 전’이면 매번 다시 그려진다)
+  const ev = (d.events || []).map(e => `<li><span class="sub" translate="no">${hms(e.t)}</span> ·
       쉬는 워커 <span translate="no">${fmtNum(e.idle)}</span>개 → ${name(e.top)} 에서 폴더 <b translate="no">${fmtNum(e.n)}</b>개를 넘겨받음
       <span class="sub">(아직 열지 않은 폴더 <span translate="no">${fmtNum(e.pend)}</span>개로 가장 많았음)</span></li>`).join("");
   _setHtml($("distBody"), `
