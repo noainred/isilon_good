@@ -646,7 +646,12 @@ def check_g_review2() -> None:
             pscan.parallel_scan(root, processes=8, size_mode="apparent", checkpoint=fresh("t.db"), spill_secs=0,
                                 on_progress=lambda p: slots.extend(p.get("slots") or []))
         assert any(x["dir"] == big and x["direct"] is True for x in slots), [x for x in slots if x["dir"] == big][:3]
-        assert not any(x["direct"] for x in slots if x["dir"] != big)
+        # '직속'으로 보이는 칸은 펼친 부모(직속 파일만 세는 단위)뿐이다. big 말고 tNN 도 펼친 부모라, 그 단위가 도는
+        # 0.2ms 남짓 사이에 보고가 걸리면 tNN 이 직속으로 보이는 게 맞다 — 예전 검사('big 만')는 그때마다 실패했다
+        # (2.1.0 작업 중 측정: 변경 전 코드 10번 중 2번, 변경 후 10번 중 3번 — 제품 결함이 아니라 검사의 전제가 틀렸다).
+        shallow = {p_ for p_, _t, rec_ in plan if rec_ is False}
+        assert big in shallow and all(x["dir"] in shallow for x in slots if x["direct"]), (
+            [x for x in slots if x["direct"] and x["dir"] not in shallow][:3])
     finally:
         os.scandir = _REAL_SCANDIR
         shutil.rmtree(d, ignore_errors=True)

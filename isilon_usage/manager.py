@@ -139,6 +139,9 @@ def init_manager(data_dir: str) -> str:
         dbmod.ensure_column(conn, "scans", "skipped", "TEXT")
         # 진행 중: 가장 오래 머문 폴더와 머문 시간·마지막 소식 뒤 시간(JSON {dir, in_secs, stale_secs}) — 건너뛰기 버튼용
         dbmod.ensure_column(conn, "scans", "cur_info", "TEXT")
+        # 파일 찾기(2.1.0): 이 스캔의 찾기 조건·저장 폴더(JSON {spec, dir} — 재개도 같은 조건)와 찾은 수(JSON)
+        dbmod.ensure_column(conn, "scans", "opt_find", "TEXT")
+        dbmod.ensure_column(conn, "scans", "find_stats", "TEXT")
         dbmod.ensure_column(conn, "scans", "excluded_dirs", "INTEGER")
         # 멈춘 이유: 'orphan' = 실행 중 프로세스가 죽어 재기동 정리로 멈춤(예약 스캔은 이어서 재개)
         dbmod.ensure_column(conn, "scans", "paused_by", "TEXT")
@@ -345,6 +348,13 @@ def delete_scan(data_dir: str, scan_id: int) -> dict:
                     os.remove(db_path + suffix)
                 except OSError:
                     pass
+        _fo = _json_obj(dict(row).get("opt_find"))      # 이 스캔이 찾은 파일 목록(조각 파일)도 함께 지운다
+        if _fo and isinstance(_fo.get("dir"), str):
+            try:
+                from . import findfiles as _ff
+                _ff.remove_run_dir(_fo["dir"])
+            except Exception:  # noqa: BLE001 — 목록을 못 지워도 스캔 기록 삭제는 진행
+                pass
         conn.execute("DELETE FROM scans WHERE id=?", (scan_id,))
         conn.commit()
         return {"ok": True, "scan_id": scan_id}
@@ -497,6 +507,36 @@ def _json_obj(text):
     except (TypeError, ValueError):
         return None
     return v if isinstance(v, dict) else None
+
+
+def find_info(s) -> Optional[dict]:
+    """스캔 행(dict)의 파일 찾기 요약 — 화면·포털이 쓰는 단일 소스. 찾기를 하지 않은 스캔이면 None.
+    {"patterns", "case", "mode", "dir", "n"(이름별 찾은 수), "total", "bytes", "parts", "err", "ok", "complete",
+     "lost"(찾았지만 저장 오류로 목록에 남기지 못한 수)}"""
+    opt = _json_obj(s.get("opt_find"))
+    spec = (opt or {}).get("spec")
+    if not isinstance(spec, dict) or not isinstance(spec.get("patterns"), list) or not spec["patterns"]:
+        return None
+    st = _json_obj(s.get("find_stats")) or {}
+    pats = [str(x) for x in spec["patterns"]]
+    if isinstance(st.get("patterns"), list) and st["patterns"]:
+        pats = [str(x) for x in st["patterns"]]      # 재개는 처음 조건으로 이어 간다 — 실제로 쓴 이름을 보인다
+    n = st.get("n")
+    if not (isinstance(n, list) and len(n) == len(pats) and all(isinstance(x, int) for x in n)):
+        n = [0] * len(pats)
+
+    def _i(v):
+        try:
+            return int(v or 0)
+        except (TypeError, ValueError):
+            return 0
+    return {"patterns": pats, "case": spec.get("case", True) is not False,
+            "mode": "contains" if spec.get("mode") == "contains" else "exact",
+            "dir": opt.get("dir") if isinstance(opt.get("dir"), str) else None,
+            "n": n, "total": sum(n), "bytes": _i(st.get("bytes")), "parts": _i(st.get("parts")),
+            "lost": max(0, _i(st.get("lost"))),
+            "err": st.get("err") if isinstance(st.get("err"), str) else None,
+            "ok": st.get("ok", True) is not False, "complete": bool(st.get("complete"))}
 
 
 def _json_list(text) -> list:
@@ -726,6 +766,7 @@ def overall_capacity(conn) -> dict:
             "opt_exclude": s.get("opt_exclude"),
             "mount_stats": _json_obj(s.get("mount_stats")),   # 분산 마운트별 처리량(없으면 None — 마운트 하나로 스캔)
             "skipped": _json_list(s.get("skipped")),          # 스캔 중 건너뛴 폴더(없으면 빈 목록)
+            "find": find_info(s),                             # 파일 찾기 요약(이 스캔이 찾기를 안 했으면 None)
             # 지금 가장 오래 머문 폴더에서 보낸 시간·그 워커의 마지막 소식 뒤 시간(초) — 응답이 없으면 화면이 '강제로'를 보인다
             "current_dir_secs": ((_json_obj(s.get("cur_info")) or {}).get("in_secs")
                                  if s["status"] in ("discovering", "sizing") else None),
