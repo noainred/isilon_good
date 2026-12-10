@@ -608,13 +608,13 @@ def check_g_review2() -> None:
     finally:
         os.scandir = _REAL_SCANDIR
         shutil.rmtree(d, ignore_errors=True)
-    # G2 '노는 프로세스' 신호도 스캔별 등록부에 들어간다(다시 나누기를 쓰는 스캔)
+    # G2 작업 분배 칸(2.4.0 — 예전 '노는 프로세스' 신호)도 스캔별 등록부에 들어간다(다시 나누기를 쓰는 스캔)
     d = tempfile.mkdtemp(prefix="iu201g2_")
     try:
         root, big = _tree(d, big_files=50)
         seen = []
         pscan.parallel_scan(root, processes=2, size_mode="apparent",
-                            on_progress=lambda p: seen.extend(v.get("hungry") is not None and "q" in v
+                            on_progress=lambda p: seen.extend("useq" in v and "ask" in v and "q" in v
                                                               for v in pscan._SKIP_REG.values()))
         assert seen and all(seen), seen
         assert pscan._SKIP_REG == {}
@@ -646,7 +646,12 @@ def check_g_review2() -> None:
             pscan.parallel_scan(root, processes=8, size_mode="apparent", checkpoint=fresh("t.db"), spill_secs=0,
                                 on_progress=lambda p: slots.extend(p.get("slots") or []))
         assert any(x["dir"] == big and x["direct"] is True for x in slots), [x for x in slots if x["dir"] == big][:3]
-        assert not any(x["direct"] for x in slots if x["dir"] != big)
+        # '직속'으로 보이는 칸은 펼친 부모(직속 파일만 세는 단위)뿐이다. big 말고 tNN 도 펼친 부모라, 그 단위가 도는
+        # 0.2ms 남짓 사이에 보고가 걸리면 tNN 이 직속으로 보이는 게 맞다 — 예전 검사('big 만')는 그때마다 실패했다
+        # (2.1.0 작업 중 측정: 변경 전 코드 10번 중 2번, 변경 후 10번 중 3번 — 제품 결함이 아니라 검사의 전제가 틀렸다).
+        shallow = {p_ for p_, _t, rec_ in plan if rec_ is False}
+        assert big in shallow and all(x["dir"] in shallow for x in slots if x["direct"]), (
+            [x for x in slots if x["direct"] and x["dir"] not in shallow][:3])
     finally:
         os.scandir = _REAL_SCANDIR
         shutil.rmtree(d, ignore_errors=True)
@@ -705,7 +710,8 @@ def check_g_review2() -> None:
     assert "_stuck = [x for x in slots if float(x.get(\"stale_secs\") or 0) > 15]" in src
     assert "opt_exclude=json.dumps(rules))" in src and "opt_exclude=json.dumps(rules), skipped=json.dumps(sk))" in src
     assert 'direct = any(sl.get("dir") == path and sl.get("direct") for sl in (rec.get("slots") or []))' in src
-    assert ps.index("hungry = _HUNGRY = ctx.Event()") < ps.index('skip_sh["hungry"] = hungry')
+    # 공유 칸(작업 분배 포함)은 풀을 만들기 전에 등록한다 — fork 된 워커가 물려받게(2.4.0: '노는 프로세스' 신호 대신)
+    assert ps.index("skip_sh = _skip_shared(ctx, procs)") < ps.index("ex = ProcessPoolExecutor(max_workers=procs, mp_context=ctx)")
     assert "_drain()                   # 방금 도착한 '건너뜀' 알림을 받아 둔다" in ps
     d = tempfile.mkdtemp(prefix="iu201g4_")
     try:

@@ -53,6 +53,7 @@ PORTAL_HTML = os.path.join(HERE, "portal.html")
 # 폴링(연결+요약)은 자주, 복제(완료 DB 내려받기)는 노드별 주기마다.
 # 둘은 서로 막지 않는다 — 큰 DB 복제(수 분~수 시간)가 도는 동안에도 폴링은 계속 돈다.
 POLL_EVERY = 15.0       # 초
+NAV_VIEWS = ("dash", "netmon", "compare", "finds")   # 숨길 수 있는 상단 메뉴(노드·설정은 늘 보인다 — portal.html P_VIEWS 와 같게)
 SCHED_TICK = 5.0        # 초
 FAR_FUTURE = 9999999999  # since 가 미래면 meta.json 만 받아 가볍게 연결/요약 확인
 # 폴링에서 '새로 완료된 스캔'을 보면 복제 주기를 기다리지 않고 바로 복제한다.
@@ -436,8 +437,89 @@ def _sanitize_overall(ov) -> dict:
                 r[k] = str(r[k])
         if "slow" in r:
             r["slow"] = r["slow"] is True       # 참/거짓만(다른 값은 거짓)
+        if "find" in r:
+            r["find"] = _sanitize_find(r["find"])
         roots.append(r)
     out["roots"] = roots
+    if "find_delete" in out:
+        out["find_delete"] = _sanitize_find_delete(out["find_delete"])
+    return out
+
+
+FIND_PAT_MAX = 64            # 찾는 이름 수(엣지 normalize_spec 상한과 같게 넉넉히)
+FIND_PAT_LEN = 256           # 이름 하나의 길이
+FIND_DEL_STATES = ("counting", "ready", "running", "pausing", "paused")
+
+
+def _count(v):
+    """0 이상의 정수(아니면 None) — 찾은 수·지운 수처럼 음수·소수가 될 수 없는 값."""
+    v = _num(v)
+    return int(v) if (v is not None and v >= 0 and float(v).is_integer()) else None
+
+
+def _short(v, n: int):
+    return v[:n] if isinstance(v, str) else None
+
+
+TS_MAX = 32503680000.0        # 3000-01-01 — 이보다 큰 시각은 잘못된 값(시각 변환이 예외를 낸다)
+
+
+def _ts(v):
+    """화면·CSV 에 쓸 시각(초) — 0 이하·너무 큰 값(엣지 시계 오류·깨진 값)은 None. 1e18 같은 값이 time.localtime 에서
+    예외를 내 법인 전체 CSV 가 실패했다(2.3.0 리뷰)."""
+    v = _num(v)
+    return v if (v is not None and 0 < v < TS_MAX) else None
+
+
+def _sanitize_period(per):
+    """엣지가 보낸 기간 조건(2.5.0) → {"basis", "start", "end"} 또는 None(없거나 믿을 수 없는 값)."""
+    if not isinstance(per, dict) or per.get("basis") not in ("m", "b", "mb", "c"):
+        return None
+    out = {"basis": per["basis"]}
+    for k in ("start", "end"):
+        v = per.get(k)
+        if v is None:
+            out[k] = None
+        elif isinstance(v, bool) or not isinstance(v, (int, float)) or not (0 <= v <= 10 ** 11):
+            return None
+        else:
+            out[k] = int(v)
+    return out if (out["start"] is not None or out["end"] is not None) else None
+
+
+def _sanitize_find(fi):
+    """엣지가 보낸 루트별 파일 찾기 요약(manager.find_info + 지운 수) → 포탈이 믿고 쓸 모양. 아니면 None.
+    목록 폴더 위치(dir)처럼 포탈에 필요 없는 값은 버린다 — 포탈에는 수만 모은다."""
+    if not isinstance(fi, dict):
+        return None
+    pats = fi.get("patterns")
+    if not isinstance(pats, list) or not pats:
+        return None
+    pats = [str(x)[:FIND_PAT_LEN] for x in pats[:FIND_PAT_MAX]]
+    n = fi.get("n")
+    n = [_count(x) or 0 for x in n[:len(pats)]] if isinstance(n, list) else []
+    n += [0] * (len(pats) - len(n))
+    return {"patterns": pats, "n": n, "total": sum(n),
+            "case": fi.get("case", True) is not False,
+            "mode": "contains" if fi.get("mode") == "contains" else "exact",
+            "period": _sanitize_period(fi.get("period")),   # 기간 조건(2.5.0) — 구버전 엣지는 없음(None)
+            "bytes": _count(fi.get("bytes")) or 0, "lost": _count(fi.get("lost")) or 0,
+            "deleted": _count(fi.get("deleted")),           # 구버전 엣지(2.2 이하)는 없음 → None('모름')
+            "err": _short(fi.get("err"), 300), "ok": fi.get("ok", True) is not False,
+            "complete": fi.get("complete") is True}
+
+
+def _sanitize_find_delete(d):
+    """엣지에서 지금 도는 찾은 파일 지우기 작업(server.find_delete_overall) → 포탈이 믿고 쓸 모양. 아니면 None."""
+    if not isinstance(d, dict) or d.get("state") not in FIND_DEL_STATES:
+        return None
+    out = {"state": d["state"], "root_path": _short(d.get("root_path"), 4096)}
+    for k in ("scan_id", "count", "done", "deleted", "deleted_bytes", "gone", "changed", "failed", "unsafe", "pending",
+              "eta"):
+        out[k] = _count(d.get(k))
+    for k in ("rate", "started_at", "finished_at"):
+        v = _num(d.get(k))
+        out[k] = v if (v is not None and v >= 0) else None
     return out
 
 
@@ -915,7 +997,7 @@ class PortalController:
                 out["portal_subtitle"] = str(s.get("portal_subtitle") or "").strip()
                 # 상단 메뉴 숨김 목록('nodes'=설정은 잠금 방지를 위해 숨길 수 없음)
                 out["nav_hidden"] = [v for v in (s.get("nav_hidden") or [])
-                                     if v in ("dash", "netmon", "compare")]
+                                     if v in NAV_VIEWS]
                 out["export_token"] = str(s.get("export_token") or "").strip()
                 try:
                     out["op_ttl_minutes"] = max(1, min(10080, int(s.get("op_ttl_minutes", 30))))
@@ -1032,7 +1114,7 @@ class PortalController:
         """상단에 숨길 메뉴 목록을 저장한다('nodes'=설정은 잠금 방지로 숨길 수 없음)."""
         if not isinstance(items, list):   # 목록이 아니면 거부(예전엔 ok:true 인데 저장 안 됨). 모르는 항목은 걸러 냄(호환)
             return {"ok": False, "reason": "숨길 메뉴는 dash·netmon·compare 목록이어야 합니다."}
-        hidden = [v for v in items if v in ("dash", "netmon", "compare")]
+        hidden = [v for v in items if v in NAV_VIEWS]
         self.settings["nav_hidden"] = hidden
         self._save_settings()
         return {"ok": True, "nav_hidden": hidden}
@@ -3333,6 +3415,172 @@ class PortalController:
     # 윈도우(초): 1분·10분·30분·1시간·10시간·1일
     THRU_WINDOWS = (60, 600, 1800, 3600, 36000, 86400)
 
+    # ------------------------------------------------------------ 파일 찾기 종합(2.3.0)
+    FIND_STATE_ORDER = ("deleting", "finding", "stopped", "done", "none", "offline", "off", "never")
+
+    def find_overview(self) -> dict:
+        """전체 법인(엣지)의 파일 찾기 상태 종합 — 엣지가 보낸 overall(루트별 찾기 요약·지우기 작업)의 **수만** 모은다.
+        목록(수억 개일 수 있다)은 포탈로 옮기지 않는다 — 목록 보기·지우기는 각 엣지에서 한다.
+        같은 엣지를 두 번 등록한 노드는 현황과 같은 규칙(_edge_reps)으로 한 번만 센다. 연결이 끊긴·꺼진 노드는
+        마지막으로 받은 값을 합계에 넣고 stale 로 표시한다(현황의 조사 용량과 같은 정책)."""
+        with self._lock:
+            cache = dict(self._cache)
+            nodes_snapshot = list(self.nodes)
+        reps = self._edge_reps(nodes_snapshot, cache)
+        rows, dups = [], 0
+        pats: dict = {}
+        for n in nodes_snapshot:
+            nid = n.get("id")
+            try:
+                k = self._edge_key(n.get("url"))
+                if k and reps.get(k) not in (None, nid):
+                    dups += 1
+                    continue
+                c = cache.get(nid, {}) or {}
+                rows.append(self._find_row(n, c, pats))
+            except Exception as exc:  # noqa: BLE001 — 노드 하나의 이상 값이 전체 화면을 멈추지 않게
+                rows.append({"id": nid, "region": n.get("region") or "", "state": "offline", "stale": True,
+                             "roots": [], "error": "집계 오류: %s" % exc})
+        order = {s_: i for i, s_ in enumerate(self.FIND_STATE_ORDER)}
+        rows.sort(key=lambda r: (order.get(r.get("state"), 99), -(r.get("found") or 0), str(r.get("id") or "")))
+        counts = {s_: 0 for s_ in self.FIND_STATE_ORDER}
+        for r in rows:
+            counts[r.get("state")] = counts.get(r.get("state"), 0) + 1
+        totals = {
+            "nodes": len(rows), "states": counts,
+            "files": sum(r.get("files") or 0 for r in rows),
+            "found": sum(r.get("found") or 0 for r in rows),
+            "found_bytes": sum(r.get("found_bytes") or 0 for r in rows),
+            "found_nodes": sum(1 for r in rows if (r.get("found") or 0) > 0),
+            "find_nodes": sum(1 for r in rows if r.get("roots")),
+            "deleted": sum(r.get("deleted") or 0 for r in rows),
+            "deleted_unknown": sum(1 for r in rows if r.get("roots") and r.get("deleted") is None),
+            "stale_nodes": sum(1 for r in rows if r.get("stale") and r.get("roots")),
+            "duplicates": dups,
+        }
+        plist = sorted(pats.values(), key=lambda x: (-x["total"], x["pattern"]))
+        for x in plist:
+            x["nodes"] = len(x.pop("_nodes"))
+        return {"ok": True, "version": __version__, "server_time": time.time(),
+                "tz_offset_min": int(time.localtime().tm_gmtoff // 60),
+                "totals": totals, "nodes": rows, "patterns": plist[:500], "patterns_total": len(plist)}
+
+    def _find_row(self, n: dict, c: dict, pats: dict) -> dict:
+        """노드 하나의 찾기 요약 줄(find_overview) — pats(찾는 이름별 합계)에 이 노드 값을 더한다."""
+        ov = c.get("overall") or {}
+        enabled = bool(n.get("enabled", True))
+        is_on = bool(c.get("online")) and enabled
+        recv, edge_now = c.get("ts"), c.get("edge_now")
+        roots = []
+        mine: dict = {}                       # 이 법인의 (이름, 대소문자, 방식) → 찾은 수
+        for rt in (ov.get("roots") or []):
+            fi = rt.get("find") if isinstance(rt, dict) else None
+            if not isinstance(fi, dict):
+                continue
+            rt = self._edge_to_portal_clock(rt, recv, edge_now)
+            running = rt.get("status") in ("discovering", "sizing")
+            pct = None
+            if running:
+                if rt.get("progress_pct") is not None:
+                    pct = rt.get("progress_pct")
+                elif rt.get("phase") == "sizing" and (rt.get("total_dirs") or 0) > 0:
+                    pct = 100.0 * (rt.get("processed_dirs") or 0) / rt["total_dirs"]
+            rate = (rt.get("recent_files_per_sec") or rt.get("files_per_sec")) if (running and is_on) else None
+            roots.append({"root_path": rt.get("root_path"), "scan_id": rt.get("scan_id"), "status": rt.get("status"),
+                          "phase": rt.get("phase"), "files": rt.get("total_files") or 0,
+                          "pct": (round(min(100.0, max(0.0, float(pct))), 1) if pct is not None else None),
+                          "rate": rate, "started_at": _ts(rt.get("started_at")),
+                          "finished_at": _ts(rt.get("finished_at")), "updated_at": _ts(rt.get("updated_at")),
+                          "patterns": fi["patterns"], "n": fi["n"], "case": fi["case"], "mode": fi["mode"],
+                          "period": fi.get("period"),
+                          "found": fi["total"], "found_bytes": fi["bytes"], "deleted": fi.get("deleted"),
+                          "lost": fi["lost"], "err": fi.get("err"), "complete": fi["complete"]})
+            for p_, k_ in zip(fi["patterns"], fi["n"]):
+                key = (p_, fi["case"], fi["mode"])
+                mine[key] = mine.get(key, 0) + k_
+        for key, k_ in mine.items():          # 이름별 합계 — '가장 많은 법인'은 법인 합계로(경로 하나의 수가 아니라)
+            x = pats.get(key)
+            if x is None:
+                x = pats[key] = {"pattern": key[0], "case": key[1], "mode": key[2], "total": 0,
+                                 "_nodes": set(), "top": None, "top_n": 0}
+            x["total"] += k_
+            if k_ > 0:
+                x["_nodes"].add(n.get("id"))
+                if k_ > x["top_n"]:
+                    x["top"], x["top_n"] = n.get("id"), k_
+        fd = ov.get("find_delete") if is_on else None
+        running = [r for r in roots if r["status"] in ("discovering", "sizing")]
+        if not enabled:
+            state = "off"
+        elif not is_on:
+            state = "offline" if (ov or c.get("ts")) else "never"
+        elif fd:
+            state = "deleting"
+        elif running:
+            state = "finding"
+        elif not roots:
+            state = "none"
+        elif any(r["status"] in ("paused", "error") for r in roots):
+            state = "stopped"
+        else:
+            state = "done"
+        pcts = [r["pct"] for r in running if r["pct"] is not None]
+        dels = [r["deleted"] for r in roots if r["deleted"] is not None]
+        return {
+            "id": n.get("id"), "region": n.get("region") or "", "url": netutil.mask_url_secret(n.get("url") or ""),
+            "state": state, "stale": not is_on, "online": is_on, "enabled": enabled,
+            "version": c.get("version"),
+            "updated": recv, "last_ok": n.get("last_ok"),
+            "error": netutil.redact_urls(n.get("last_error") or c.get("error") or "") if not is_on else "",
+            "roots": roots, "running": len(running),
+            "pct": (round(sum(pcts) / len(pcts), 1) if pcts else None),
+            "files": sum(r["files"] for r in roots),
+            "found": sum(r["found"] for r in roots),
+            "found_bytes": sum(r["found_bytes"] for r in roots),
+            "deleted": (sum(dels) if dels else None),
+            "rate": (sum(r["rate"] for r in running if r["rate"]) or None) if running else None,
+            "last_done_at": max([r["finished_at"] or 0 for r in roots if r["status"] == "done"] or [0]) or None,
+            "lost": sum(r["lost"] for r in roots),
+            "incomplete": sum(1 for r in roots if r["status"] in ("paused", "error") or
+                              (r["status"] == "done" and not r["complete"])),
+            "find_delete": fd,
+        }
+
+    FIND_STATE_KO = {"deleting": "지우기", "finding": "찾는 중", "stopped": "멈춤·오류", "done": "끝남",
+                     "none": "찾기 안 함", "offline": "연결 끊김", "off": "꺼짐", "never": "응답 없음"}
+
+    def find_overview_csv(self) -> bytes:
+        """법인별 합계 CSV(엑셀용 BOM) — 화면 표와 같은 값(find_overview 하나에서)."""
+        from .findfiles import csv_cell
+        fo = self.find_overview()
+        head = ["법인", "지역", "상태", "진행(%)", "찾는 경로 수", "훑은 파일", "찾은 파일", "찾은 크기(바이트)",
+                "지운 파일", "초당 처리(파일)", "마지막 찾기 끝남", "마지막 받은 시각", "마지막 값(연결 끊김)",
+                "찾는 이름", "오류"]
+        lines = [",".join(head)]
+
+        def _t(v):
+            v = _ts(v)
+            try:
+                return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(v)) if v else ""
+            except (OverflowError, OSError, ValueError):
+                return ""
+        for r in fo["nodes"]:
+            fdl = r.get("find_delete") or {}
+            pct = r.get("pct")
+            if r.get("state") == "deleting" and fdl.get("count"):
+                pct = round(100.0 * (fdl.get("done") or 0) / fdl["count"], 1)
+            names = sorted({("모든 이름(기간으로 찾음)" if p_ == "*" else p_)
+                            for rt in (r.get("roots") or []) for p_ in rt.get("patterns") or []})
+            errs = [str(rt.get("err")) for rt in (r.get("roots") or []) if rt.get("err")]
+            vals = [r.get("id"), r.get("region"), self.FIND_STATE_KO.get(r.get("state"), r.get("state")),
+                    "" if pct is None else pct, len(r.get("roots") or []), r.get("files") or 0, r.get("found") or 0,
+                    r.get("found_bytes") or 0, "" if r.get("deleted") is None else r["deleted"],
+                    "" if not r.get("rate") else round(r["rate"], 1), _t(r.get("last_done_at")), _t(r.get("updated")),
+                    "예" if (r.get("stale") and r.get("roots")) else "", " ; ".join(names),
+                    " ; ".join(errs + ([r["error"]] if r.get("error") else []))]
+            lines.append(",".join(csv_cell("" if v is None else v) for v in vals))
+        return ("\ufeff" + "\r\n".join(lines) + "\r\n").encode("utf-8")
+
     def throughput_windows(self) -> dict:
         """노드(법인)별 시간당 처리량 + 윈도우별(최근 1분~1일) 처리량.
 
@@ -4444,6 +4692,20 @@ class PortalHandler(BaseHTTPRequestHandler):
                 return
             if path == "/api/portal/throughput":   # 법인별 시간당 처리량 + 윈도우별(영구 DB)
                 self._send_json(c.throughput_windows())
+                return
+            if path == "/api/portal/find":         # 전체 법인 파일 찾기 종합(수만 — 목록은 각 엣지에, 2.3.0)
+                self._send_json(c.find_overview())
+                return
+            if path == "/api/portal/find/export":  # 법인별 찾기 합계 CSV
+                data = c.find_overview_csv()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="find_summary.csv"')
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
                 return
             if path == "/api/portal/ping":
                 self._send_json(c.ping_nodes())

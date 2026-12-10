@@ -1,0 +1,1336 @@
+"""findfiles — 스캔하면서 파일 찾기(2.1.0 이름 · 2.5.0 기간).
+
+용량 스캔(pscan)이 폴더를 훑는 김에 파일 이름을 '찾는 이름' 목록과 견줘, 맞는 파일의 목록을 지정한 폴더에 남긴다.
+따로 한 번 더 훑지 않는다(이름 비교만 더한다).
+
+기간 조건(2.5.0): 파일의 시각(수정된 · 생성된 · 변경된)이 시작~끝 사이인 파일만 남긴다. 이름 조건과 함께 주면 둘 다
+맞는 파일만, 기간만 주면 이름과 상관없이 찾는다(그때 '찾는 이름'은 ``*`` 하나로 둔다 — 합계·목록의 모양이 같게).
+수정·변경 시각은 스캔이 이미 읽은 값으로 견주고, 생성 시각만 파일마다 한 번 더 묻는다(ftimes.py).
+
+규모(훑는 파일 수십억 · 찾은 파일 수억)를 전제로 한 설계:
+  * 찾은 목록은 **워커(프로세스)가 작업 단위마다 따로** 조각 파일로 쓴다 — 코디네이터·단일 DB 를 거치지 않는다
+    (단일 락·단일 DB 연결이 병목이라는 기존 측정 결과를 피한다). 코디네이터는 단위가 끝날 때 합계(숫자 몇 개)만 받는다.
+  * 메모리에 쌓지 않는다 — 폴더 하나에서 찾은 것이 FLUSH_ITEMS 를 넘으면 그때그때 파일에 적는다.
+  * 화면은 조각 파일을 다 읽지 않는다 — 단위별 합계 장부(manifest)로 폴더별 묶음을 만들고, 줄 단위 목록은
+    필요한 조각만 읽는다.
+
+이름 규칙: 특수문자(! # [ ] 등)는 **글자 그대로** 견준다. ``*``(아무 글자 0개 이상)와 ``?``(아무 글자 1개)만
+와일드카드다. 대소문자는 기본으로 구분한다.
+
+조각 파일(``<단위>.jsonl.gz``) 한 줄:
+  {"d": "단위 루트 기준 폴더", "k": 블록 번호, "c": [[찾는 이름 번호, 수, 바이트]…]}   ← 아래 줄들이 속한 폴더와 그 묶음의 합
+  ["이름", 크기, 수정 시각, 소유자 uid, 찾는 이름 번호, "f|l|o"]   ← 찾은 항목(f 일반 파일 · l 심볼릭 링크 · o 그 밖)
+  기간의 기준이 생성(b·mb)·변경(c) 시각이면 끝에 그 시각을 하나 더 적는다(생성 시각을 모르면 0) — 화면·CSV 의 둘째 시각.
+경로를 단위 루트 기준으로 적으므로 분산 마운트로 훑어도 내용이 같다(단위의 논리 경로는 장부에 있다).
+폴더 머리줄에 그 묶음의 합을 적어 두므로, 폴더별 묶음·쪽 넘김은 항목 줄을 풀지 않고 머리줄만 읽는다.
+"""
+
+import gzip
+import json
+import os
+import re
+import stat as _stat
+import threading
+import time
+
+from . import ftimes as _ftimes
+
+MAX_PATTERNS = 64
+MAX_PATTERN_LEN = 255
+PART_EXT = ".jsonl.gz"
+TMP_EXT = ".tmp"
+FILTER_EXT = ".filter" + TMP_EXT
+MANIFEST = "manifest.jsonl"
+SPEC = "spec.json"
+SUMMARY = "summary.json"
+FLUSH_ITEMS = 20000              # 한 폴더에서 찾은 것이 이만큼 모이면 파일에 적는다(메모리 상한)
+MIN_FREE_BYTES = 256 * 1024 * 1024   # 저장 폴더 여유가 이보다 적으면 목록 쓰기를 멈춘다(수는 계속 센다)
+GZ_LEVEL = 3
+ROOT_UID = "root"                # 스캔 루트 직속 파일 조각의 단위 id
+READ_BUDGET_SECS = 8.0           # 화면 요청 하나가 조각 파일을 읽는 데 쓰는 시간 상한(넘으면 '일부만'으로 답한다)
+MAX_KIDS = 100000                # 폴더별 묶음에서 이름을 따로 세는 하위 폴더 수 상한(넘는 것은 '그 밖'으로 합친다)
+MAX_CHILD_ROWS = 2000            # 한 번에 돌려주는 하위 폴더 줄 수(찾은 수가 많은 순)
+ALL_NAMES = "*"                  # 기간만으로 찾을 때의 '찾는 이름'(모든 이름)
+BASES = ("m", "b", "mb", "c")    # 기간의 기준: 수정된 시각 · 생성된 시각 · 수정 또는 생성 · 변경된 시각
+BASIS_KO = {"m": "수정된", "b": "생성된", "mb": "수정되었거나 생성된", "c": "변경된"}
+EXTRA_KO = {"b": "생성된 시각", "mb": "생성된 시각", "c": "변경된 시각"}   # 목록에 함께 적는 둘째 시각의 이름
+MAX_EPOCH = 10 ** 11             # 기간 시각의 상한(초) — 그 너머는 잘못 적은 값으로 본다
+
+# 찾은 파일 지우기(finddelete.py)가 같은 폴더에 남기는 파일 — 조각마다 줄별 결과(<조각>.del), 작업 상태, 작업 기록
+DEL_EXT = ".del"
+DEL_JOB = "delete_job.json"
+DEL_LOG = "delete_log.jsonl"
+
+# 이 프로그램이 저장 폴더에 만드는 파일 이름 — 정리(새 스캔·임시 파일 청소·스캔 기록 삭제)는 이 이름만 지운다
+_OURS_RX = re.compile(r"^(?:(?:u\d+|s\d+|root)\.(?:jsonl\.gz(?:\.tmp|\.filter\.tmp)?|del)|summary\.json\.tmp"
+                      r"|delete_job\.json\.tmp|\.probe-\d+\.tmp)$")
+
+
+def is_ours(name: str) -> bool:
+    return name in (MANIFEST, SPEC, SUMMARY, DEL_JOB, DEL_LOG) or _OURS_RX.match(name) is not None
+
+
+def has_delete_records(found_dir: str) -> bool:
+    """이 폴더의 목록으로 파일을 지운 적이 있는가(줄별 결과 파일이 있다). 그런 폴더는 정리하지 않는다 — 무엇을 지웠는지의
+    기록이 목록(조각)과 줄별 결과가 함께 있어야 읽히기 때문이다."""
+    try:
+        return any(n.endswith(DEL_EXT) and is_ours(n) for n in os.listdir(found_dir))
+    except OSError:
+        return False
+
+
+class _Budget(Exception):
+    """읽기 시간 상한을 넘었다."""
+
+
+# ---------------------------------------------------------------- 찾는 이름
+
+def normalize_period(raw):
+    """기간 조건을 정리한다 → (period 또는 None, 오류 문장 또는 None).
+
+    raw: {"basis": "m"(수정된 시각, 기본) | "b"(생성된 시각) | "mb"(수정 또는 생성 — 하나라도) | "c"(변경된 시각),
+          "start": 시작(epoch 초 — 없으면 제한 없음), "end": 끝(epoch 초 — 그 초까지 넣는다. 없으면 제한 없음)}.
+    시작·끝이 둘 다 없으면 기간 조건이 없는 것이다 → (None, None).
+    """
+    if raw is None or raw is False or raw == {} or raw == "":
+        return None, None
+    if not isinstance(raw, dict):
+        return None, "기간 조건이 올바르지 않습니다"
+    vals = []
+    for key in ("start", "end"):
+        v = raw.get(key)
+        if v is None or v == "":
+            vals.append(None)
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not (0 <= v <= MAX_EPOCH):   # NaN·무한대도 걸린다
+            return None, "기간의 시작·끝 시각이 올바르지 않습니다"
+        vals.append(int(v))
+    start, end = vals
+    if start is None and end is None:
+        return None, None
+    basis = raw.get("basis") or "m"
+    if basis not in BASES:
+        return None, "기간의 기준(수정·생성·변경)이 올바르지 않습니다"
+    if start is not None and end is not None and start > end:
+        return None, "기간의 시작이 끝보다 늦습니다"
+    return {"basis": basis, "start": start, "end": end}, None
+
+
+def _period_of(spec):
+    """저장돼 있던 조건(spec.json·스캔 기록)의 기간 — 읽지 못하는 값은 없는 것으로 본다."""
+    p, err = normalize_period(spec.get("period") if isinstance(spec, dict) else None)
+    return None if err else p
+
+
+def period_only(spec) -> bool:
+    """이름 없이 기간만으로 찾은 조건인가(찾는 이름이 '모든 이름' 하나뿐 — 이름으로는 아무것도 거르지 않는다)."""
+    return bool(isinstance(spec, dict) and [str(x) for x in (spec.get("patterns") or [])] == [ALL_NAMES])
+
+
+def needs_btime(spec) -> bool:
+    """이 조건이 파일의 '생성된 시각'을 읽어야 하는가(기준이 생성 · 수정 또는 생성)."""
+    per = _period_of(spec)
+    return bool(per and per["basis"] in ("b", "mb"))
+
+
+def btime_why(spec, path):
+    """생성 시각이 필요한 조건인데 이 경로가 알려 주지 않으면 그 사유(문장) — 문제없으면 None."""
+    if not needs_btime(spec):
+        return None
+    pr = _ftimes.probe(path)
+    if pr["btime"]:
+        return None
+    return "생성된 시각으로는 찾을 수 없습니다 — %s 기준을 ‘수정된 시각’이나 ‘변경된 시각’으로 바꾸세요." % pr["why"]
+
+
+BULK_ROOT_WHY = ("이름 없이 기간만으로 찾은 목록입니다 — 스캔 경로 전체를 한 번에 지우거나 지우기 스크립트로 내려받을 수 없습니다. "
+                 "폴더를 하나 골라 그 아래만 하거나, 목록에서 골라서 하세요.")
+
+
+def bulk_root_why(spec):
+    """스캔 경로 전체를 한 번에 지우지 못하게 막는 사유(기간만으로 찾은 목록 — 사실상 그 기간의 모든 파일) — 아니면 None."""
+    return BULK_ROOT_WHY if period_only(spec) else None
+
+
+def spec_text(spec) -> str:
+    """찾는 조건을 한 줄로(기록·스크립트 머리말) — 예: '이름 3개 · 2026-12-01 00:00:00 이후에 수정된'."""
+    if not isinstance(spec, dict):
+        return ""
+    per = _period_of(spec)
+    names = "모든 이름" if period_only(spec) else "이름 %d개" % len(spec.get("patterns") or [])
+    return names + ((" · " + period_text(per)) if per else "")
+
+
+def pattern_label(p) -> str:
+    """찾는 이름을 사람이 읽는 글로 — 기간만으로 찾을 때의 '*' 는 '모든 이름'."""
+    return "모든 이름" if p == ALL_NAMES else str(p)
+
+
+def period_text(period) -> str:
+    """기간 조건을 한 줄로(기록·안내용, 이 서버의 시각으로) — 예: '2026-12-01 00:00:00 ~ 2026-12-03 06:00:59 사이에 수정된'."""
+    if not period:
+        return ""
+    s, e = period.get("start"), period.get("end")
+    if s is not None and e is not None:
+        rng = "%s ~ %s 사이에" % (when_text(s), when_text(e))
+    elif s is not None:
+        rng = "%s 이후에" % when_text(s)
+    else:
+        rng = "%s 이전에" % when_text(e)
+    return "%s %s" % (rng, BASIS_KO.get(period.get("basis"), "수정된"))
+
+
+def normalize_spec(raw):
+    """입력을 정리한다 → (spec 또는 None, 오류 문장 또는 None).
+
+    raw: {"patterns": [이름…] 또는 줄바꿈으로 나눈 문자열, "case": 대소문자 구분(기본 True),
+          "mode": "exact"(이름 전체) | "contains"(이름에 들어 있음), "period": 기간 조건(normalize_period, 없어도 된다)}.
+    이름과 기간을 둘 다 주면 둘 다 맞는 파일만 찾는다. 기간만 주면 이름과 상관없이 찾는다(찾는 이름 = ``*`` 하나).
+    찾을 이름도 기간도 없으면 (None, None).
+    """
+    if not raw:
+        return None, None
+    if not isinstance(raw, dict):
+        return None, "파일 찾기 설정이 올바르지 않습니다"
+    period, perr = normalize_period(raw.get("period"))
+    if perr:
+        return None, perr
+    pats = raw.get("patterns")
+    if isinstance(pats, str):
+        pats = pats.split("\n")
+    if pats is None:
+        pats = []
+    if not isinstance(pats, (list, tuple)):
+        return None, "찾을 이름 목록이 올바르지 않습니다"
+    mode = "contains" if raw.get("mode") == "contains" else "exact"
+    out = []
+    for p in pats:
+        if not isinstance(p, str):
+            return None, "찾을 이름 목록이 올바르지 않습니다"
+        p = p.strip()
+        if not p:
+            continue
+        if len(p) > MAX_PATTERN_LEN:
+            return None, "찾을 이름이 너무 깁니다(%d자까지): %s…" % (MAX_PATTERN_LEN, p[:30])
+        if "/" in p or "\x00" in p or "\n" in p or "\r" in p:
+            return None, "찾을 이름에는 / 를 쓸 수 없습니다 — 경로가 아니라 파일 이름만 적습니다: %s" % p
+        lit = p.replace("*", "").replace("?", "")
+        if not lit and "*" in p:
+            if period is None:
+                return None, "모든 파일에 맞는 이름(%s)은 쓸 수 없습니다 — 기간 조건과 함께라면 쓸 수 있습니다" % p
+            out = [ALL_NAMES]               # 기간과 함께면 '모든 이름' — 다른 이름은 뜻이 없으므로 이것 하나로 둔다
+            break
+        if mode == "contains" and len(lit) < 2:
+            return None, "‘이름에 들어 있을 때’는 글자를 2자 이상 적어야 합니다: %s" % p
+        if p not in out:
+            out.append(p)
+    if not out:
+        if period is None:
+            return None, None
+        out = [ALL_NAMES]
+    if len(out) > MAX_PATTERNS:
+        return None, "찾을 이름은 %d개까지 적을 수 있습니다" % MAX_PATTERNS
+    if out == [ALL_NAMES]:
+        mode = "exact"                      # '모든 이름'은 맞는 기준과 상관없다
+    spec = {"patterns": out, "case": raw.get("case", True) is not False, "mode": mode}
+    if period is not None:
+        spec["period"] = period
+    return spec, None
+
+
+def _rx(p: str) -> str:
+    return "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in p)
+
+
+def _glob_fn(p: str, contains: bool):
+    """``*`` 가 둘 이상인 이름(또는 ‘이름에 들어 있을 때’의 와일드카드)을 견주는 함수 — 조각을 왼쪽부터 차례로 찾는다.
+
+    정규식 ``.*a.*a.*b`` 꼴은 맞지 않는 이름에서 되돌아가며 다시 견줘, 걸리는 시간이 이름 길이의 거듭제곱으로 는다
+    (2.1.0 리뷰 측정: 별 9개 · 같은 글자 40자 이름에서 한 번에 1.3초 — 워커가 멈춘 것처럼 보인다).
+    이 방식은 되돌아가지 않는다: 첫 조각은 앞에, 끝 조각은 뒤에 붙고, 가운데 조각은 가장 왼쪽 것을 차례로 잡는다.
+    """
+    if contains:
+        p = "*" + p + "*"
+    segs = p.split("*")
+
+    def _seg(x):
+        if "?" in x:
+            return len(x), None, re.compile("".join("." if c == "?" else re.escape(c) for c in x), re.S)
+        return len(x), x, None
+    hl, hs, hr = _seg(segs[0])
+    tl, ts, tr = _seg(segs[-1])
+    mid = [_seg(x) for x in segs[1:-1] if x]
+    need = hl + tl + sum(m[0] for m in mid)
+
+    def fn(name):
+        n = len(name)
+        if n < need:
+            return False
+        if hl:
+            if hs is not None:
+                if not name.startswith(hs):
+                    return False
+            elif hr.match(name) is None:
+                return False
+        end = n - tl
+        if tl:
+            if ts is not None:
+                if not name.endswith(ts):
+                    return False
+            elif tr.match(name, end) is None:
+                return False
+        pos = hl
+        for ln, x, rx in mid:
+            if x is not None:
+                i = name.find(x, pos, end)
+            else:
+                m = rx.search(name, pos, end)
+                i = m.start() if m is not None else -1
+            if i < 0:
+                return False
+            pos = i + ln
+        return True
+    return fn
+
+
+def compile_matcher(spec):
+    """이름 → 맞은 '찾는 이름'의 번호(없으면 -1)를 돌려주는 함수.
+
+    파일마다 불리므로 싼 길부터 본다: 와일드카드 없는 이름은 사전 조회 한 번, ``*.locked`` 처럼 앞·뒤에 ``*`` 하나만
+    있는 이름은 끝/앞 글자 비교, ``*`` 가 하나 이하인 나머지는 정규식 하나로 묶어 한 번에, ``*`` 가 둘 이상이면
+    되돌아가지 않는 조각 찾기(_glob_fn)로 견준다. 여러 이름에 맞아도 하나로만 센다
+    (정확한 이름 → 끝 글자 → 앞 글자 → 부분 문자열 → 별 하나 이하 와일드카드 → 별 둘 이상 순).
+    대소문자를 구분하지 않을 때는 이름과 찾는 이름을 모두 소문자로 바꿔 견준다(모든 길이 같은 규칙).
+    """
+    case = spec.get("case", True) is not False
+    pats = [p if case else p.lower() for p in spec["patterns"]]
+    if pats == [ALL_NAMES]:
+        return lambda name: 0               # 기간만으로 찾기 — 이름은 견주지 않는다
+    contains = spec.get("mode") == "contains"
+    exact: dict = {}
+    subs: list = []
+    sufs: list = []
+    pres: list = []
+    rxs: list = []
+    globs: list = []
+    for i, p in enumerate(pats):
+        while "**" in p:
+            p = p.replace("**", "*")
+        stars = p.count("*")
+        wild = stars > 0 or "?" in p
+        if not wild and not contains:
+            exact.setdefault(p, i)
+        elif not wild:
+            subs.append((p, i))
+        elif contains or stars >= 2:
+            globs.append((_glob_fn(p, contains), i))
+        elif "?" not in p and p[0] == "*":
+            sufs.append((p[1:], i))
+        elif "?" not in p and p[-1] == "*":
+            pres.append((p[:-1], i))
+        else:
+            rxs.append((i, _rx(p)))          # 별이 하나 이하 — 되돌아가도 이름 길이에 비례한다
+    get = exact.get
+    if not (subs or sufs or pres or rxs or globs):
+        if case:
+            return lambda name: get(name, -1)
+        return lambda name: get(name.lower(), -1)
+    fm = None
+    rx_idx: list = []
+    if rxs:
+        fm = re.compile("|".join("(%s)" % b for _, b in rxs), re.S).fullmatch
+        rx_idx = [i for i, _ in rxs]
+    suf_t = tuple(x for x, _ in sufs)
+    pre_t = tuple(x for x, _ in pres)
+
+    def match(name):
+        key = name if case else name.lower()
+        i = get(key, -1)
+        if i >= 0:
+            return i
+        if suf_t and key.endswith(suf_t):
+            for x, j in sufs:
+                if key.endswith(x):
+                    return j
+        if pre_t and key.startswith(pre_t):
+            for x, j in pres:
+                if key.startswith(x):
+                    return j
+        for x, j in subs:
+            if x in key:
+                return j
+        if fm is not None:
+            m = fm(key)
+            if m is not None:
+                return rx_idx[m.lastindex - 1]
+        for fn, j in globs:
+            if fn(key):
+                return j
+        return -1
+    return match
+
+
+_MATCHERS: dict = {}
+
+
+def cached_matcher(spec):
+    """프로세스마다 한 번만 컴파일한다(워커는 단위마다 같은 조건으로 불린다)."""
+    key = json.dumps([spec["patterns"], bool(spec.get("case", True)), spec.get("mode")], sort_keys=True)
+    fn = _MATCHERS.get(key)
+    if fn is None:
+        if len(_MATCHERS) > 32:
+            _MATCHERS.clear()
+        fn = _MATCHERS[key] = compile_matcher(spec)
+    return fn
+
+
+def _typ(mode: int) -> str:
+    if _stat.S_ISREG(mode):
+        return "f"
+    if _stat.S_ISLNK(mode):
+        return "l"
+    return "o"
+
+
+# ---------------------------------------------------------------- 워커 쪽: 단위 하나의 목록 쓰기
+
+def time_filter(period):
+    """기간 조건 → 함수 (경로, os.stat 결과) → 기간에 들면 '목록에 함께 적을 둘째 시각'(없으면 -1), 안 들면 None.
+    기간 조건이 없으면 None(부르는 쪽이 이름만 견준다).
+
+    수정된 시각(m)·변경된 시각(c)은 스캔이 이미 읽은 값으로 견준다(더 묻지 않는다). 생성된 시각(b·mb)은 파일마다 한 번
+    더 묻는다(ftimes.btime) — 이름 조건이 있으면 이름이 맞은 파일에만 묻는다(부르는 쪽이 이름부터 견준다).
+    생성 시각을 알 수 없는 파일은 b 에서는 맞지 않는 것으로, mb 에서는 수정 시각만으로 가린다(둘째 시각은 0 = 모름).
+    끝 시각은 그 초까지 넣는다(시작 <= 시각 < 끝+1).
+    """
+    if not period:
+        return None
+    basis = period.get("basis") or "m"
+    t0, t1 = period.get("start"), period.get("end")
+    lo = float(t0) if t0 is not None else float("-inf")
+    hi = float(t1) + 1.0 if t1 is not None else float("inf")
+    bt = _ftimes.btime
+    if basis == "c":
+        def fn(path, st):
+            t = st.st_ctime
+            return max(0, int(t)) if lo <= t < hi else None
+    elif basis == "b":
+        def fn(path, st):
+            t = bt(path)
+            return max(0, int(t)) if (t is not None and lo <= t < hi) else None
+    elif basis == "mb":
+        def fn(path, st):
+            if lo <= st.st_mtime < hi:
+                t = bt(path)
+                return max(0, int(t)) if t is not None else 0
+            t = bt(path)
+            return max(0, int(t)) if (t is not None and lo <= t < hi) else None
+    else:
+        def fn(path, st):
+            return -1 if lo <= st.st_mtime < hi else None
+    return fn
+
+
+class UnitWriter:
+    """작업 단위 하나에서 찾은 파일을 조각 파일로 쓴다(워커 프로세스 안, 스레드 여럿이 함께 써도 된다).
+
+    폴더 하나의 값은 '블록'으로 묶는다 — 그 폴더를 읽다가 건너뛰면(cancel) 그 블록에서 센 수를 빼고, 이미 적은 줄은
+    닫을 때 걸러 낸다(용량 스캔이 그 폴더를 '센 것 없음'으로 하는 것과 같게). 조각은 처음부터 압축해서 쓴다 —
+    건너뛴 폴더가 있을 때만(드물다) 닫으면서 한 번 다시 쓴다. 쓰기 오류(디스크 가득 등)는 스캔을 멈추지 않는다 —
+    수는 계속 세고, 그 단위의 목록은 통째로 남기지 않는다(err 와 lost 로 알린다: 센 수와 목록이 어긋난 만큼).
+    """
+
+    def __init__(self, spec, part: str, unit_path: str) -> None:
+        self.match = cached_matcher(spec)
+        self.when = time_filter(_period_of(spec))      # 기간 조건(없으면 None) — 이름이 맞은 파일에만 부른다
+        self.dir = spec["dir"]
+        self.part = part
+        self.min_free = int(spec.get("min_free", MIN_FREE_BYTES) or 0)
+        self.unit = unit_path
+        self._base = unit_path if unit_path.endswith("/") else unit_path + "/"
+        npat = len(spec["patterns"])
+        self.n = [0] * npat
+        self.b = [0] * npat
+        self.err = None
+        self._fh = None
+        self._lock = threading.Lock()
+        self._seq = 0
+        self._chunks = 0
+        self._cancel: set = set()
+        self._tmp = os.path.join(self.dir, part + PART_EXT + TMP_EXT)
+
+    def add(self, blk, d: str, items):
+        """폴더 d 에서 찾은 항목 [(이름, 크기, 수정 시각, uid, 이름 번호, st_mode[, 둘째 시각])] 을 적는다.
+        둘째 시각(기간의 기준이 생성·변경 시각일 때)은 0 이상일 때만 적는다(-1·없음 = 적지 않는다).
+        → 블록(같은 폴더의 다음 조각·cancel 에 다시 넘긴다)."""
+        if not items:
+            return blk
+        agg: dict = {}
+        for it in items:
+            a = agg.get(it[4])
+            if a is None:
+                a = agg[it[4]] = [0, 0]
+            a[0] += 1
+            a[1] += it[1]
+        with self._lock:
+            if blk is None:
+                self._seq += 1
+                blk = [self._seq, False, {}]        # 번호, 파일에 적었는가, {이름 번호: [수, 바이트]}
+            cnt = blk[2]
+            n, b = self.n, self.b
+            for pi, a in agg.items():
+                c = cnt.get(pi)
+                if c is None:
+                    c = cnt[pi] = [0, 0]
+                c[0] += a[0]
+                c[1] += a[1]
+                n[pi] += a[0]
+                b[pi] += a[1]
+            if self.err is None:
+                blk[1] = True                       # 쓰다 실패해도 일부 줄이 남을 수 있다 — 건너뛰면 걸러 내게 먼저 표시
+                try:
+                    self._write(blk, d, items, agg)
+                except (OSError, ValueError) as e:
+                    self.err = "%s: %s" % (type(e).__name__, e)
+        return blk
+
+    def _free_check(self) -> None:
+        if self.min_free:
+            st = os.statvfs(self.dir)
+            if st.f_bavail * st.f_frsize < self.min_free:
+                raise OSError("저장 폴더 여유 공간 부족(%s)" % self.dir)
+
+    def _write(self, blk, d: str, items, agg) -> None:
+        if self._fh is None:
+            self._fh = gzip.open(self._tmp, "wb", compresslevel=GZ_LEVEL)
+        self._chunks += 1
+        if (self._chunks & 63) == 1:
+            self._free_check()
+        rel = d[len(self._base):] if d.startswith(self._base) else ("" if d == self.unit else d)
+        out = [json.dumps({"d": rel, "k": blk[0], "c": [[pi, a[0], a[1]] for pi, a in sorted(agg.items())]})]
+        for it in items:
+            row = [it[0], it[1], it[2], it[3], it[4], _typ(it[5])]
+            if len(it) > 6 and it[6] >= 0:
+                row.append(it[6])
+            out.append(json.dumps(row))
+        self._fh.write(("\n".join(out) + "\n").encode("ascii"))
+
+    def cancel(self, blk) -> None:
+        """그 폴더를 건너뛰었다 — 거기서 센 수를 빼고, 적은 줄은 닫을 때 걸러 낸다."""
+        if blk is None:
+            return
+        with self._lock:
+            for pi, c in blk[2].items():
+                self.n[pi] -= c[0]
+                self.b[pi] -= c[1]
+            blk[2].clear()                          # 같은 블록을 두 번 버려도 한 번만 뺀다
+            if blk[1]:
+                self._cancel.add(blk[0])
+
+    def _filter(self) -> None:
+        """건너뛴 폴더의 블록을 걸러 조각을 다시 쓴다(그 단위에서 폴더를 건너뛰었을 때만)."""
+        self._free_check()
+        out = os.path.join(self.dir, self.part + PART_EXT + FILTER_EXT)
+        try:
+            with gzip.open(self._tmp, "rb") as src, gzip.open(out, "wb", compresslevel=GZ_LEVEL) as dst:
+                keep = True
+                for line in src:
+                    if line[:1] == b"{":
+                        try:
+                            keep = json.loads(line.decode("ascii")).get("k") not in self._cancel
+                        except ValueError:
+                            keep = False
+                    if keep:
+                        dst.write(line)
+            os.replace(out, self._tmp)
+        except BaseException:
+            _rm(out)
+            raise
+
+    def close(self):
+        """단위 끝 — 조각 파일을 닫는다 → {"n", "b", "file"(임시 이름 또는 None), "err", "part", "lost"(목록에 못 남긴 수)}
+        / 찾은 것도 오류도 없으면 None."""
+        with self._lock:
+            fh, self._fh = self._fh, None
+            total = sum(self.n)
+            err = self.err
+            if fh is not None:
+                try:
+                    fh.close()
+                except (OSError, ValueError) as e:
+                    err = err or "%s: %s" % (type(e).__name__, e)
+            keep = fh is not None and err is None and total > 0
+            if keep and self._cancel:
+                try:
+                    self._filter()
+                except (OSError, ValueError, EOFError) as e:
+                    err = "%s: %s" % (type(e).__name__, e)
+                    keep = False
+            if not keep:
+                _rm(self._tmp)
+            self.err = err
+            if total <= 0 and not err:
+                return None
+            return {"n": list(self.n), "b": list(self.b), "file": (self.part + PART_EXT + TMP_EXT) if keep else None,
+                    "err": err, "part": self.part, "lost": 0 if keep else max(0, total)}
+
+    def abort(self) -> None:
+        """단위가 예외로 끝났다 — 쓰던 조각을 닫고 지운다(결과는 어차피 받아들여지지 않는다)."""
+        with self._lock:
+            fh, self._fh = self._fh, None
+            try:
+                if fh is not None:
+                    fh.close()
+            except (OSError, ValueError):
+                pass
+            _rm(self._tmp)
+
+
+def _rm(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+# ---------------------------------------------------------------- 코디네이터 쪽: 조각 확정 · 합계
+
+class Collector:
+    """스캔 하나의 찾기 결과를 모은다 — 단위가 끝날 때마다 조각 파일을 확정하고 장부(manifest)에 한 줄 적는다.
+
+    조각 파일 이름은 단위 id 로 정한다(``u<id>``) — 중지·재개로 같은 단위를 다시 훑으면 같은 이름을 덮어써 목록이
+    겹치지 않는다. 장부는 뒤에만 붙이고, 같은 단위의 줄이 여럿이면 마지막 줄이 맞는 값이다.
+    """
+
+    def __init__(self, spec: dict, out_dir: str, min_free=None) -> None:
+        self.spec = self._clean(spec)
+        self.dir = os.path.abspath(out_dir)
+        self.min_free = MIN_FREE_BYTES if min_free is None else int(min_free)
+        self.ok = False
+        self.err = None
+        self.parts = 0
+        self.lost = 0                   # 찾았지만 목록에 남기지 못한 수(저장 오류)
+        self.per_top: dict = {}         # 1단계 폴더 → [찾은 수, 바이트]
+        self._seq = 0
+        self._mf = None
+        self._torn = False              # 장부에 쓰다 실패했다 — 다음에 쓸 때 줄부터 끝낸다
+        self._pending: list = []        # 아직 장부에 못 적은 줄(다음 기회에 다시 적는다)
+        self._zero()
+
+    @staticmethod
+    def _clean(spec: dict) -> dict:
+        out = {"patterns": list(spec["patterns"]), "case": spec.get("case", True) is not False,
+               "mode": "contains" if spec.get("mode") == "contains" else "exact"}
+        per = _period_of(spec)
+        if per is not None:
+            out["period"] = per
+        return out
+
+    def _zero(self) -> None:
+        k = len(self.spec["patterns"])
+        self.n = [0] * k
+        self.b = [0] * k
+
+    # -- 시작/끝
+    def start(self, resumed_done=None) -> bool:
+        """저장 폴더를 준비한다. resumed_done: 재개면 '끝난 단위 id' 모음(새 스캔이면 None).
+        폴더를 쓸 수 없으면 False(찾기 없이 스캔만 한다 — err 에 사유)."""
+        try:
+            os.makedirs(self.dir, exist_ok=True)
+            if resumed_done is None:
+                self._wipe()
+                self._write_spec()
+            else:
+                self._heal_manifest()
+                self._resume(set(resumed_done))
+            self._sweep_tmp()
+            self._mf = open(os.path.join(self.dir, MANIFEST), "ab", buffering=0)
+            self.ok = True
+        except (OSError, ValueError) as e:
+            self.err = "저장 폴더를 쓸 수 없습니다(%s): %s" % (self.dir, e)
+            self.ok = False
+        return self.ok
+
+    def worker_spec(self) -> dict:
+        """워커에게 넘길 조건(피클 가능)."""
+        return dict(self.spec, dir=self.dir, min_free=self.min_free)
+
+    def _write_spec(self) -> None:
+        with open(os.path.join(self.dir, SPEC), "w", encoding="utf-8") as fh:
+            json.dump(self.spec, fh, ensure_ascii=True)
+
+    def _wipe(self) -> None:
+        """새 스캔 — 이 폴더에 남은 우리 파일만 지운다(이름이 우리 것인 파일만 — 다른 파일은 건드리지 않는다).
+        이 폴더의 목록으로 파일을 지운 기록이 있으면 덮어쓰지 않는다(찾기 없이 스캔만 한다 — 기록을 지키는 쪽)."""
+        if has_delete_records(self.dir):
+            raise ValueError("이 폴더에는 파일을 지운 기록이 있어 새 목록으로 덮어쓰지 않습니다")
+        for name in os.listdir(self.dir):
+            if is_ours(name):
+                _rm(os.path.join(self.dir, name))
+
+    def _sweep_tmp(self) -> None:
+        for name in os.listdir(self.dir):
+            if name.endswith(TMP_EXT) and is_ours(name):
+                _rm(os.path.join(self.dir, name))
+
+    def _heal_manifest(self) -> None:
+        """장부의 마지막 줄이 쓰다 끊겼으면(디스크 가득·강제 종료) 줄을 끝낸다 — 그대로 두면 다음 줄이 거기에 붙어
+        둘 다 읽지 못한다(그 단위는 '끝남'으로 저장돼 다시 훑지도 않으므로 찾은 것이 목록에서 빠진다, 2.1.0 리뷰)."""
+        try:
+            with open(os.path.join(self.dir, MANIFEST), "rb+") as fh:
+                fh.seek(0, 2)
+                if fh.tell() > 0:
+                    fh.seek(-1, 2)
+                    if fh.read(1) != b"\n":
+                        fh.seek(0, 2)
+                        fh.write(b"\n")
+        except FileNotFoundError:
+            pass
+
+    def _resume(self, done: set) -> None:
+        """재개 — 조건은 처음 스캔 때 것을 쓴다(이름 번호가 바뀌면 합계가 어긋난다). 끝난 단위의 값만 이어받고,
+        끝나지 않은 단위의 조각(끝났다고 적기 직전에 멈춘 경우)은 지운다 — 그 단위는 다시 훑는다."""
+        st = read_spec(self.dir)
+        if st is not None:
+            self.spec = self._clean(st)
+            self._zero()
+        else:
+            # 이전 세션의 찾기 결과가 없다(저장 폴더를 못 썼거나 지워졌다) — 이미 끝난 단위는 다시 훑지 않으므로 일부만
+            # 찾는다. 조건을 모르는 옛 장부·조각은 이름 번호가 맞는지 알 수 없으니 섞지 않고 지운다.
+            self._wipe()
+            self._write_spec()
+            self.err = "이전에 훑은 부분의 찾기 결과가 없어 이어받지 못했습니다 — 이번에 훑는 부분만 찾습니다"
+            return
+        prev = _read_json(os.path.join(self.dir, SUMMARY))
+        if isinstance(prev, dict) and prev.get("err"):
+            self.err = str(prev["err"])[:300]     # 이전 세션의 저장 오류는 재개해도 남긴다(목록 일부가 빠졌다는 사실)
+        k = len(self.spec["patterns"])
+        stale = []
+        for e in read_manifest(self.dir):
+            if e["u"] == ROOT_UID or e["u"] in done:
+                if len(e["n"]) != k:
+                    continue
+                for i in range(k):
+                    self.n[i] += e["n"][i]
+                    self.b[i] += e["b"][i]
+                t = self.per_top.setdefault(e["t"], [0, 0])
+                t[0] += sum(e["n"])
+                t[1] += sum(e["b"])
+                if e.get("f"):
+                    self.parts += 1
+                self.lost += e["x"]
+                if e.get("e") and not self.err:
+                    self.err = e["e"]
+            else:
+                stale.append(e)
+        if stale:
+            with open(os.path.join(self.dir, MANIFEST), "ab") as mf:
+                for e in stale:
+                    if e.get("f"):
+                        _rm(os.path.join(self.dir, e["f"]))
+                    mf.write((json.dumps({"u": e["u"], "p": e["p"], "t": e["t"], "r": e["r"], "f": None,
+                                          "n": [0] * len(e["n"]), "b": [0] * len(e["b"])}) + "\n").encode("ascii"))
+
+    def _flush_log(self) -> None:
+        """못 적은 장부 줄을 적는다. 쓰다 실패하면 다음 기회에 줄부터 끝내고(끊긴 줄에 붙지 않게) 다시 적는다."""
+        if not self._pending or self._mf is None:
+            return
+        data = (b"\n" if self._torn else b"") + b"".join(self._pending)
+        try:
+            self._torn = True                       # 일부만 써지고 실패해도 다음에 줄부터 끝낸다
+            done = 0
+            while done < len(data):
+                w = self._mf.write(data[done:])
+                if not w:
+                    raise OSError("장부에 쓰지 못했습니다")
+                done += w
+            self._pending = []
+            self._torn = False
+        except (OSError, ValueError) as e:
+            self.err = self.err or "%s: %s" % (type(e).__name__, e)
+            if len(self._pending) > 20000:          # 계속 못 쓰는 상태 — 메모리에 끝없이 쌓지 않는다
+                del self._pending[:-20000]
+
+    def finish(self, complete: bool = True) -> None:
+        """스캔(세션) 끝 — 워커가 모두 끝난 뒤에 부른다. 임시 파일을 치우고 요약을 남긴다."""
+        if self._mf is not None:
+            self._flush_log()
+            try:
+                self._mf.close()
+            except OSError:
+                pass
+            self._mf = None
+        if not self.ok:
+            return
+        try:
+            self._sweep_tmp()
+            tmp = os.path.join(self.dir, SUMMARY + TMP_EXT)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(dict(self.summary(), complete=bool(complete), at=time.time()), fh, ensure_ascii=True)
+            os.replace(tmp, os.path.join(self.dir, SUMMARY))
+        except OSError as e:
+            self.err = self.err or "%s: %s" % (type(e).__name__, e)
+
+    # -- 단위 결과
+    def part_name(self, uid) -> str:
+        if uid is not None:
+            return "u%d" % int(uid)
+        self._seq += 1
+        return "s%d" % self._seq
+
+    def accept(self, uid, upath: str, top: str, rec: bool, res) -> None:
+        """끝난 단위의 결과를 받아들인다(용량 값을 합계에 더하는 바로 그때 부른다)."""
+        if not res or not self.ok:
+            return
+        n, b = list(res["n"]), list(res["b"])
+        if len(n) != len(self.n):
+            self.discard(res)
+            return
+        name = None
+        err = res.get("err")
+        lost = int(res.get("lost") or 0)
+        if res.get("file"):
+            final = res["file"][:-len(TMP_EXT)]
+            try:
+                os.replace(os.path.join(self.dir, res["file"]), os.path.join(self.dir, final))
+                name = final
+            except OSError as e:
+                err = err or "%s: %s" % (type(e).__name__, e)
+                lost = max(lost, sum(n))            # 조각을 확정하지 못했다 — 그 단위의 목록은 없다
+                _rm(os.path.join(self.dir, res["file"]))
+        if err and not self.err:
+            self.err = str(err)[:300]
+        for i in range(len(n)):
+            self.n[i] += n[i]
+            self.b[i] += b[i]
+        t = self.per_top.setdefault(top, [0, 0])
+        t[0] += sum(n)
+        t[1] += sum(b)
+        if name:
+            self.parts += 1
+        self.lost += lost
+        ent = {"u": uid if uid is not None else (res.get("part") or name or "s?"), "p": upath, "t": top,
+               "r": bool(rec), "f": name, "n": n, "b": b}
+        if lost:
+            ent["x"] = lost
+        if err:
+            ent["e"] = str(err)[:300]
+        try:
+            self._pending.append((json.dumps(ent) + "\n").encode("ascii"))
+        except ValueError as e:
+            self.err = self.err or "%s: %s" % (type(e).__name__, e)
+        self._flush_log()
+
+    def discard(self, res) -> None:
+        """버리는 단위 결과(분산 마운트 장애로 다시 훑는 단위 등) — 임시 조각을 지운다."""
+        if res and res.get("file"):
+            _rm(os.path.join(self.dir, res["file"]))
+
+    def summary(self) -> dict:
+        return {"patterns": list(self.spec["patterns"]), "case": self.spec["case"], "mode": self.spec["mode"],
+                "period": self.spec.get("period"),
+                "dir": self.dir, "n": list(self.n), "b": list(self.b), "total": sum(self.n),
+                "bytes": sum(self.b), "parts": self.parts, "err": self.err, "lost": self.lost,
+                "per_top": [{"path": k_, "n": v[0], "b": v[1]} for k_, v in sorted(self.per_top.items())]}
+
+
+# ---------------------------------------------------------------- 읽기(서버 쪽)
+
+def safe_text(s: str) -> str:
+    """화면·JSON 용 — UTF-8 이 아닌 이름(surrogateescape)을 깨지지 않는 글자로 바꾼다(지울 때는 줄 번호로 가리킨다)."""
+    try:
+        s.encode("utf-8")
+        return s
+    except UnicodeEncodeError:
+        return s.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def _read_json(path: str):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def _ints(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, int) and not isinstance(x, bool) for x in v)
+
+
+_MAN_CACHE: dict = {}
+_MAN_LOCK = threading.Lock()
+
+
+def _man_key(found_dir: str):
+    try:
+        st = os.stat(os.path.join(found_dir, MANIFEST))
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def read_manifest(found_dir: str) -> list:
+    """장부 → 단위별 마지막 줄만 [{"u","p","t","r","f","n","b","x"(목록에 못 남긴 수),"e"(오류)}] (값이 0 인 줄 제외)."""
+    path = os.path.join(found_dir, MANIFEST)
+    key = _man_key(found_dir)
+    if key is None:
+        return []
+    with _MAN_LOCK:
+        c = _MAN_CACHE.get(found_dir)
+        if c is not None and c[0] == key:
+            return c[1]
+    last: dict = {}
+    try:
+        with open(path, "rb") as fh:
+            for raw in fh:
+                try:
+                    e = json.loads(raw.decode("ascii"))
+                except ValueError:
+                    continue                          # 쓰다 끊긴 줄
+                if not (isinstance(e, dict) and "u" in e and _ints(e.get("n")) and _ints(e.get("b"))
+                        and len(e["n"]) == len(e["b"]) and isinstance(e.get("p"), str)):
+                    continue
+                f = e.get("f")
+                if f is not None and not (isinstance(f, str) and f.endswith(PART_EXT)
+                                          and os.path.basename(f) == f and is_ours(f)):
+                    continue                          # 조각 이름은 이 폴더 안의 우리 파일만
+                e["t"] = e.get("t") if isinstance(e.get("t"), str) else e["p"]
+                e["r"] = bool(e.get("r"))
+                x = e.get("x")
+                e["x"] = x if isinstance(x, int) and not isinstance(x, bool) and x > 0 else 0
+                e["e"] = e.get("e") if isinstance(e.get("e"), str) else None
+                last[str(e["u"])] = e
+    except OSError:
+        return []
+    out = [e for e in last.values() if sum(e["n"]) > 0]
+    out.sort(key=lambda e: (e["p"], not e["r"]))
+    with _MAN_LOCK:
+        if len(_MAN_CACHE) > 16:
+            _MAN_CACHE.clear()
+        _MAN_CACHE[found_dir] = (key, out)
+    return out
+
+
+def read_spec(found_dir: str):
+    st = _read_json(os.path.join(found_dir, SPEC))
+    if (isinstance(st, dict) and isinstance(st.get("patterns"), list) and st["patterns"]
+            and all(isinstance(p, str) for p in st["patterns"])):
+        return st
+    return None
+
+
+def read_summary(found_dir: str):
+    """끝난(또는 멈춘) 스캔의 요약. 요약 파일이 없으면(스캔 중·비정상 종료) 장부에서 계산한다."""
+    spec = read_spec(found_dir)
+    if spec is None:
+        return None
+    s = _read_json(os.path.join(found_dir, SUMMARY))
+    if isinstance(s, dict) and _ints(s.get("n")):
+        return s
+    k = len(spec["patterns"])
+    n, b, parts, lost, err = [0] * k, [0] * k, 0, 0, None
+    for e in read_manifest(found_dir):
+        if len(e["n"]) != k:
+            continue
+        for i in range(k):
+            n[i] += e["n"][i]
+            b[i] += e["b"][i]
+        parts += 1 if e.get("f") else 0
+        lost += e["x"]
+        err = err or e["e"]
+    return {"patterns": spec["patterns"], "case": spec.get("case", True), "mode": spec.get("mode", "exact"),
+            "period": _period_of(spec),
+            "dir": found_dir, "n": n, "b": b, "total": sum(n), "bytes": sum(b), "parts": parts, "err": err,
+            "lost": lost, "complete": False}
+
+
+def _join(unit: str, rel: str) -> str:
+    if not rel:
+        return unit
+    return unit + rel if unit.endswith("/") else unit + "/" + rel
+
+
+def _under(path: str, base: str) -> bool:
+    """path 가 base 자신이거나 그 아래인가."""
+    if path == base:
+        return True
+    b = base if base.endswith("/") else base + "/"
+    return path.startswith(b)
+
+
+def inside(path: str, base: str) -> bool:
+    """path 가 base 자신이거나 그 아래인가(끝의 / 는 무시)."""
+    return _under(path.rstrip("/") or "/", base.rstrip("/") or "/")
+
+
+def _child(path: str, base: str) -> str:
+    """base 아래 path 의 첫 구성요소(이름)."""
+    b = base if base.endswith("/") else base + "/"
+    rest = path[len(b):]
+    i = rest.find("/")
+    return rest if i < 0 else rest[:i]
+
+
+def _head(raw: bytes):
+    """폴더 머리줄 → (단위 기준 폴더, [[이름 번호, 수, 바이트]…]) / 읽지 못하면 None."""
+    try:
+        rec = json.loads(raw.decode("ascii"))
+    except ValueError:
+        return None
+    if not isinstance(rec, dict):
+        return None
+    d = rec.get("d")
+    c = rec.get("c")
+    return (d if isinstance(d, str) else ""), (c if isinstance(c, list) else ())
+
+
+def _item(raw: bytes):
+    try:
+        rec = json.loads(raw.decode("ascii"))
+    except ValueError:
+        return None
+    return rec if isinstance(rec, list) and len(rec) >= 6 else None
+
+
+def iter_part(path: str):
+    """조각 파일 → (폴더(단위 루트 기준), 줄 번호, 이름, 크기, 수정 시각, uid, 이름 번호, 종류).
+    줄 번호는 머리줄을 뺀 줄의 차례다(읽지 못하는 줄도 센다 — 어느 읽기 방식으로도 같은 번호)."""
+    rel = ""
+    i = 0
+    with gzip.open(path, "rb") as fh:
+        for raw in fh:
+            if raw[:1] == b"{":
+                h = _head(raw)
+                rel = h[0] if h is not None else ""
+                continue
+            rec = _item(raw)
+            if rec is not None:
+                yield rel, i, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5]
+            i += 1
+
+
+def _part_dirs(path: str, deadline=None):
+    """조각 파일의 폴더 머리줄만 차례로 → (단위 기준 폴더, [[이름 번호, 수, 바이트]…]). 항목 줄은 풀지 않는다."""
+    with gzip.open(path, "rb") as fh:
+        for raw in fh:
+            if raw[:1] == b"{":
+                h = _head(raw)
+                if h is not None:
+                    yield h
+                if deadline is not None and time.monotonic() > deadline:
+                    raise _Budget()
+
+
+def _part_items(path: str, unit: str, whole: bool, sub: str, pidx, skip: list, deadline=None):
+    """조각 파일에서 sub 아래(whole 이면 전부)의 항목을 차례로 → (폴더 경로, 줄 번호, 항목).
+    머리줄의 합을 보고 묶음을 통째로 넘긴다(다른 폴더 · 그 이름이 없는 묶음 · 건너뛸 수 skip[0] 안쪽) —
+    그런 묶음의 항목 줄은 풀지 않는다."""
+    i = 0
+    on = False
+    d = unit
+    with gzip.open(path, "rb") as fh:
+        for raw in fh:
+            if raw[:1] == b"{":
+                h = _head(raw)
+                on = False
+                if h is not None:
+                    d = _join(unit, h[0])
+                    if whole or _under(d, sub):
+                        cnt = 0
+                        for c in h[1]:
+                            if pidx is None or c[0] == pidx:
+                                cnt += c[1]
+                        if cnt > 0:
+                            if skip[0] >= cnt:
+                                skip[0] -= cnt
+                            else:
+                                on = True
+                if deadline is not None and time.monotonic() > deadline:
+                    raise _Budget()
+                continue
+            if on:
+                rec = _item(raw)
+                if rec is not None and (pidx is None or rec[4] == pidx):
+                    if skip[0] > 0:
+                        skip[0] -= 1
+                    else:
+                        yield d, i, rec
+            i += 1
+
+
+_ROLL_CACHE: dict = {}
+_ROLL_LOCK = threading.Lock()
+
+
+def rollup(found_dir: str, path: str, pidx=None, budget: float = READ_BUDGET_SECS) -> dict:
+    """폴더 path 바로 아래의 묶음: {"direct": [수, 바이트], "children": [{"name","path","n","b"}], "total": [수, 바이트],
+    "rest": [수, 바이트, 폴더 수(-1 = 모름)] (children 에 싣지 않은 하위 폴더의 합), "partial": 시간 상한에 걸려 일부만}.
+
+    단위 루트보다 위(또는 같은) 폴더는 장부만으로 계산한다(파일을 읽지 않는다). 단위 안쪽 폴더는 그 단위의 조각에서
+    폴더 머리줄만 읽는다(항목 줄은 풀지 않는다). 그래도 budget 초를 넘으면 멈추고 partial 로 알린다 — 화면 요청
+    하나가 서버를 오래 붙잡지 않게(결과는 잠깐 기억해 둔다).
+    """
+    ents = read_manifest(found_dir)
+    ck = (found_dir, path, pidx, _man_key(found_dir))
+    now = time.monotonic()
+    with _ROLL_LOCK:
+        hit = _ROLL_CACHE.get(ck)
+    if hit is not None and (not hit[0]["partial"] or now - hit[1] < 120):
+        return hit[0]
+    direct = [0, 0]
+    kids: dict = {}
+    over = [0, 0]                                   # 이름을 따로 세지 못한 하위 폴더(MAX_KIDS 초과)의 합
+    partial = False
+    deadline = now + max(0.0, float(budget))
+
+    def _cnt(e):
+        if pidx is None:
+            return sum(e["n"]), sum(e["b"])
+        if 0 <= pidx < len(e["n"]):
+            return e["n"][pidx], e["b"][pidx]
+        return 0, 0
+
+    def _add(name, n, b):
+        k = kids.get(name)
+        if k is None:
+            if len(kids) >= MAX_KIDS:
+                over[0] += n
+                over[1] += b
+                return
+            k = kids[name] = [0, 0]
+        k[0] += n
+        k[1] += b
+
+    for e in ents:
+        u = e["p"]
+        n, b = _cnt(e)
+        if not n:
+            continue
+        if u == path and not e["r"]:
+            direct[0] += n
+            direct[1] += b
+        elif u != path and _under(u, path):
+            _add(_child(u, path), n, b)
+        elif e["r"] and _under(path, u) and e.get("f"):
+            # path 가 이 단위 안쪽(또는 단위 루트) — 조각의 폴더 머리줄을 읽어 path 바로 아래로 묶는다
+            if partial:
+                continue
+            try:
+                for rel, cs in _part_dirs(os.path.join(found_dir, e["f"]), deadline):
+                    d = _join(u, rel)
+                    if d != path and not _under(d, path):
+                        continue
+                    cn = cb = 0
+                    for c in cs:
+                        if pidx is None or c[0] == pidx:
+                            cn += c[1]
+                            cb += c[2]
+                    if not cn:
+                        continue
+                    if d == path:
+                        direct[0] += cn
+                        direct[1] += cb
+                    else:
+                        _add(_child(d, path), cn, cb)
+            except _Budget:
+                partial = True
+            except (OSError, EOFError, ValueError, TypeError, IndexError):
+                pass
+    base = path if path.endswith("/") else path + "/"
+    order = sorted(kids.items(), key=lambda kv: (-kv[1][0], kv[0]))
+    children = [{"name": safe_text(k), "path": safe_text(base + k), "n": v[0], "b": v[1]}
+                for k, v in order[:MAX_CHILD_ROWS]]
+    rest = [over[0] + sum(v[0] for _, v in order[MAX_CHILD_ROWS:]),
+            over[1] + sum(v[1] for _, v in order[MAX_CHILD_ROWS:]),
+            -1 if over[0] else max(0, len(order) - MAX_CHILD_ROWS)]
+    tot = [direct[0] + sum(v[0] for v in kids.values()) + over[0],
+           direct[1] + sum(v[1] for v in kids.values()) + over[1]]
+    res = {"direct": direct, "children": children, "total": tot, "rest": rest, "partial": partial}
+    with _ROLL_LOCK:
+        if len(_ROLL_CACHE) > 64:
+            _ROLL_CACHE.clear()
+        _ROLL_CACHE[ck] = (res, now)
+    return res
+
+
+def _units_for(found_dir: str, path: str, pidx):
+    """path 아래 항목이 있을 수 있는 단위를 차례로 → (장부 줄, 단위 전체가 path 아래인가, 그 단위의 수)."""
+    for e in read_manifest(found_dir):
+        if not e.get("f"):
+            continue
+        u = e["p"]
+        whole = _under(u, path)                    # 단위 전체가 path 아래
+        if not whole and not (e["r"] and _under(path, u)):
+            continue
+        cnt = sum(e["n"]) if pidx is None else (e["n"][pidx] if 0 <= pidx < len(e["n"]) else 0)
+        if cnt > 0:
+            yield e, whole, cnt
+
+
+def extra_time(rec):
+    """항목 줄의 둘째 시각(생성·변경 시각) — 없으면 None, 0 은 '알 수 없음'."""
+    if len(rec) > 6:
+        x = rec[6]
+        if isinstance(x, int) and not isinstance(x, bool) and x >= 0:
+            return x
+    return None
+
+
+def iter_found(found_dir: str, path: str, pidx=None, extra: bool = False):
+    """path 아래(하위 포함)에서 찾은 항목을 차례로: (조각 이름, 줄 번호, 폴더 경로, 이름, 크기, 수정 시각, uid, 이름 번호, 종류).
+    extra 면 끝에 둘째 시각(extra_time)을 하나 더 붙인다.
+    순서는 늘 같다(단위 경로순 → 조각 안의 순서) — 줄 번호로 항목을 가리킬 수 있다."""
+    for e, whole, _cnt in _units_for(found_dir, path, pidx):
+        f = e["f"]
+        try:
+            for d, i, rec in _part_items(os.path.join(found_dir, f), e["p"], whole, path, pidx, [0]):
+                if extra:
+                    yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5], extra_time(rec)
+                else:
+                    yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5]
+        except (OSError, EOFError):
+            continue
+
+
+def iter_picked(found_dir: str, picks):
+    """고른 줄만 차례로: picks = [(조각 이름, 줄 번호)…] → iter_found 와 같은 모양. 장부에 없는 조각 이름은 버린다
+    (조각 이름은 장부를 읽을 때 '이 폴더 안의 우리 파일'로 확인된 것만 남는다)."""
+    want: dict = {}
+    for f, i in picks:
+        want.setdefault(f, set()).add(int(i))
+    ents = {e["f"]: e for e in read_manifest(found_dir) if e.get("f")}
+    for f in sorted(want):
+        e = ents.get(f)
+        if e is None:
+            continue
+        lines = want[f]
+        last = max(lines)
+        try:
+            for d, i, rec in _part_items(os.path.join(found_dir, f), e["p"], True, e["p"], None, [0]):
+                if i in lines:
+                    yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5]
+                if i >= last:
+                    break
+        except (OSError, EOFError):
+            continue
+
+
+def list_found(found_dir: str, path: str, pidx=None, offset: int = 0, limit: int = 100,
+               budget: float = READ_BUDGET_SECS, info=None) -> list:
+    """path 아래에서 찾은 항목의 한 쪽(page). 단위 전체가 path 아래면 장부의 수만 보고 통째로 건너뛰고, 조각 안에서는
+    폴더 머리줄의 합으로 묶음을 통째로 건너뛴다(항목 줄을 풀지 않는다). budget 초를 넘으면 거기까지만 돌려주고
+    info["timeout"] = True 로 알린다(아주 뒤쪽 쪽은 CSV 로 내려받는 편이 낫다)."""
+    offset = max(0, int(offset))
+    limit = max(1, min(int(limit), 1000))
+    rows: list = []
+    skip = [offset]
+    deadline = time.monotonic() + max(0.0, float(budget))
+    for e, whole, cnt in _units_for(found_dir, path, pidx):
+        if whole and skip[0] >= cnt:
+            skip[0] -= cnt
+            continue
+        f = e["f"]
+        try:
+            for d, i, rec in _part_items(os.path.join(found_dir, f), e["p"], whole, path, pidx, skip, deadline):
+                row = {"part": f, "line": i, "dir": safe_text(d), "name": safe_text(rec[0]), "size": rec[1],
+                       "mtime": rec[2], "uid": rec[3], "pi": rec[4], "type": rec[5]}
+                xt = extra_time(rec)
+                if xt is not None:
+                    row["xtime"] = xt       # 둘째 시각(생성·변경 시각 — 조건의 기준에 따라), 0 = 알 수 없음
+                rows.append(row)
+                if len(rows) >= limit:
+                    return rows
+        except _Budget:
+            if info is not None:
+                info["timeout"] = True
+            return rows
+        except (OSError, EOFError):
+            continue
+    return rows
+
+
+def extra_name(spec):
+    """이 조건의 목록에 함께 적힌 둘째 시각의 이름('생성된 시각' · '변경된 시각') — 없으면 None."""
+    per = _period_of(spec)
+    return EXTRA_KO.get(per["basis"]) if per else None
+
+
+def when_text(t) -> str:
+    """시각(초) → 'YYYY-MM-DD HH:MM:SS'(이 서버의 시각). 나타낼 수 없으면 빈 글."""
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    except (OverflowError, ValueError, OSError, TypeError):
+        return ""
+
+
+def csv_cell(v) -> str:
+    """CSV 칸 — 따옴표·쉼표·줄바꿈을 감싸고, 표 계산 프로그램이 수식으로 읽을 글자(= + - @)로 시작하면 ' 를 붙인다."""
+    s = safe_text(str(v))
+    if s[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        s = "'" + s
+    if any(c in s for c in (",", '"', "\n", "\r")):
+        s = '"' + s.replace('"', '""') + '"'
+    return s
+
+
+def iter_csv(found_dir: str, path: str, pidx=None):
+    """내려받기용 CSV 줄(문자열)을 차례로 — 메모리에 다 올리지 않는다."""
+    spec = read_spec(found_dir) or {"patterns": []}
+    pats = spec["patterns"]
+    xname = extra_name(spec)
+    yield "﻿경로,크기(바이트),수정한 날,소유자(uid),찾는 이름,종류" + (("," + xname) if xname else "") + "\r\n"
+    kinds = {"f": "파일", "l": "링크", "o": "기타"}
+    for _f, _i, d, nm, size, mt, uid, pi, t, xt in iter_found(found_dir, path, pidx, extra=True):
+        cells = [csv_cell(_join(d, nm)), str(size), when_text(mt), str(uid),
+                 csv_cell(pattern_label(pats[pi]) if 0 <= pi < len(pats) else ""), kinds.get(t, t)]
+        if xname:
+            cells.append(when_text(xt) if xt else "")
+        yield ",".join(cells) + "\r\n"
+
+
+def probe_dir(path: str, scan_roots=()) -> dict:
+    """저장 폴더로 쓸 수 있는지 확인한다 → {"ok", "error", "free_bytes"}.
+    스캔하는 경로 안쪽은 안 된다 — 저장한 목록이 NAS 용량을 쓰고 다음 스캔에 섞인다."""
+    if not path or not os.path.isabs(path):
+        return {"ok": False, "error": "절대 경로로 적어 주세요"}
+    p = os.path.abspath(path)
+    rp = os.path.realpath(p)
+    for r in scan_roots or ():
+        try:
+            rr = os.path.realpath(os.path.abspath(r))
+        except OSError:
+            continue
+        if _under(rp, rr) or _under(p, os.path.abspath(r)):
+            return {"ok": False, "error": "스캔하는 경로(%s) 안쪽은 저장 폴더로 쓸 수 없습니다" % r}
+    try:
+        os.makedirs(p, exist_ok=True)
+        probe = os.path.join(p, ".probe-%d%s" % (os.getpid(), TMP_EXT))
+        with open(probe, "wb") as fh:
+            fh.write(b"ok")
+        os.unlink(probe)
+        st = os.statvfs(p)
+        return {"ok": True, "error": None, "free_bytes": st.f_bavail * st.f_frsize}
+    except OSError as e:
+        return {"ok": False, "error": "쓸 수 없습니다: %s" % e}
+
+
+def remove_run_dir(found_dir: str) -> bool:
+    """스캔 하나의 찾기 결과 폴더를 지운다(스캔 기록을 지울 때) — 우리가 만든 파일만 지우고, 다른 파일이 있으면
+    폴더는 남긴다. 조건 파일(spec.json)이 없는 폴더는 우리 것이 아니므로 건드리지 않는다. 이 목록으로 파일을 지운
+    기록이 있으면 통째로 남긴다(무엇을 지웠는지의 기록 — 스캔 기록을 지워도 사라지지 않게)."""
+    if not found_dir or not os.path.isfile(os.path.join(found_dir, SPEC)):
+        return False
+    if has_delete_records(found_dir):
+        return False
+    try:
+        names = os.listdir(found_dir)
+    except OSError:
+        return False
+    for name in names:
+        if is_ours(name):
+            _rm(os.path.join(found_dir, name))
+    try:
+        os.rmdir(found_dir)
+    except OSError:
+        return False
+    return True
