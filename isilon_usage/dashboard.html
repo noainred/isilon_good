@@ -226,6 +226,17 @@ canvas{ width:100%; height:90px; display:block; }
 .slowlist li:last-child{ border-bottom:0; }
 .slowlist .slowrow{ display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; justify-content:space-between; }
 .slowlist .linkbtn{ min-height:44px; }
+/* ── 하위 폴더별 작업 분배(2.4.0) — 빠른 병렬 스캔이 도는 동안 ── */
+.dkpis{ display:grid; grid-template-columns:repeat(auto-fit, minmax(160px,1fr)); gap:10px; margin-bottom:12px; }
+.dkpi{ background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+.dkpi .dl{ font-size:12.5px; color:var(--muted); }
+.dkpi .dv{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; line-height:1.35; }
+.dkpi .ds{ font-size:12px; color:var(--muted); }
+.dunop{ display:flex; align-items:center; justify-content:flex-end; gap:8px; }
+.dunop .bar{ width:72px; flex:none; }
+.distev{ margin:4px 0 0; padding:0; list-style:none; }
+.distev li{ padding:7px 0; border-bottom:1px solid var(--line); font-size:13px; overflow-wrap:anywhere; }
+.distev li:last-child{ border-bottom:0; }
 .attnlist{ margin:0; padding:0; list-style:none; display:flex; flex-direction:column; }
 .attnlist li{ display:flex; flex-direction:column; gap:4px; padding:12px 0; border-bottom:1px solid var(--line); }
 .attnlist li:first-child{ padding-top:0; }
@@ -1320,6 +1331,17 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       <div class="kv"><span class="k">완료 예상시각</span><span class="v" id="etaClock">—</span></div>
     </div>
   </div>
+
+  <!-- 하위 폴더별 작업 분배(2.4.0) — 빠른 병렬 스캔이 도는 동안만. 진행 패널과 같은 스캔을 따른다(runningProgressScan) -->
+  <section class="card" id="distCard" aria-labelledby="distTitle" style="margin-bottom:14px; display:none;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+      <h2 id="distTitle" style="margin:0;">하위 폴더별 작업 분배</h2>
+      <span id="distBadge" role="status"></span>
+    </div>
+    <div class="sub" style="margin:6px 0 12px;">빠른 병렬 스캔의 워커가 지금 어느 하위 폴더를 읽는지 보여 줍니다.
+      일이 떨어진 워커는 <b>아직 열지 않은 폴더가 가장 많은 곳</b>에서 폴더를 넘겨받아 함께 읽습니다(넘겨준 워커는 하던 일을 계속합니다).</div>
+    <div id="distBody"></div>
+  </section>
 
   <!-- 자원 모니터링 -->
 
@@ -4837,6 +4859,71 @@ function renderMountCard() {
   card.style.display = "";
   $("mountCardBody").innerHTML = html;
 }
+// ── 하위 폴더별 작업 분배(2.4.0) ──
+// 진행 패널(현재 진행 상황·요약)과 작업 분배 카드가 따르는 스캔 — 도는 스캔 중 가장 최근 것(한 곳에서 정한다)
+function runningProgressScan() {
+  return (runningSet && runningSet.size > 0) ? Math.max(...runningSet) : null;
+}
+const _distSt = {sid: null, at: 0, busy: false, data: null};
+function renderDistCard() {
+  const card = $("distCard");
+  if (!card) return;
+  const sid = runningProgressScan();
+  if (sid == null) { _distSt.sid = null; _distSt.data = null; _distDraw(); return; }
+  if (_distSt.sid !== sid) { _distSt.sid = sid; _distSt.data = null; _distSt.at = 0; }
+  const now = Date.now();
+  if (!_distSt.busy && now - _distSt.at >= 2000) {      // 서버 값도 2초마다 새로 센다 — 더 자주 묻지 않는다
+    _distSt.busy = true; _distSt.at = now;
+    fetch("/api/scan/dist?scan=" + sid, {cache: "no-store"}).then(r => r.json())
+      .then(j => { _distSt.busy = false; if (_distSt.sid === sid) { _distSt.data = (j && j.ok && j.running && j.dist) || null; _distDraw(); } })
+      .catch(() => { _distSt.busy = false; });
+  }
+  _distDraw();
+}
+function _distDraw() {
+  const card = $("distCard");
+  const d = _distSt.data;
+  if (!d || !d.n_tops) { if (card.style.display !== "none") card.style.display = "none"; _setHtml($("distBody"), ""); _setHtml($("distBadge"), ""); return; }
+  card.style.display = "";
+  const procs = d.procs || 0, busy = d.busy || 0, idle = Math.max(0, procs - busy);
+  _setHtml($("distBadge"), !d.on ? '<span class="badge paused">작업 분배 꺼짐</span>'
+    : (!idle ? '<span class="badge done">쉬는 워커 없음</span>'
+       : (d.unopened ? `<span class="badge paused">쉬는 워커 ${fmtNum(idle)}개 — 곧 넘겨받습니다</span>`
+          : `<span class="badge">쉬는 워커 ${fmtNum(idle)}개 — 나눌 폴더가 남지 않았습니다</span>`)));
+  const kpi = (l, v, sub) => `<div class="dkpi"><div class="dl">${l}</div><div class="dv">${v}</div><div class="ds">${sub}</div></div>`;
+  const stB = {reading: '<span class="badge sizing">읽는 중</span>', waiting: '<span class="badge paused">기다림</span>', done: '<span class="badge done">끝남</span>'};
+  const tops = d.tops || [];
+  const mx = Math.max(1, ...tops.map(t => t.unopened || 0));
+  const fcol = !!d.find;
+  const name = t => t === "." ? "(루트)" : `<span class="mono" translate="no">${escHtml(t)}</span>`;
+  const unop = n => `<div class="dunop"><span translate="no">${fmtNum(n)}</span><div class="bar thin" aria-hidden="true"><span style="width:${Math.round(100 * (n || 0) / mx)}%"></span></div></div>`;
+  const rows = tops.map(t => `<tr>
+      <td class="path" style="overflow-wrap:anywhere;">${name(t.top)}</td><td>${stB[t.state] || ""}</td>
+      <td class="num" translate="no">${fmtNum(t.workers)}</td><td class="num">${unop(t.unopened)}</td>
+      <td class="num" translate="no">${fmtNum(t.files)}</td>${fcol ? `<td class="num" translate="no">${fmtNum(t.found)}</td>` : ""}</tr>`).join("");
+  const m = d.more;
+  const more = m ? `<tr><td class="sub">그 밖 <span translate="no">${fmtNum(m.n)}</span>개 폴더</td><td></td>
+      <td class="num" translate="no">${fmtNum(m.workers)}</td><td class="num" translate="no">${fmtNum(m.unopened)}</td>
+      <td class="num" translate="no">${fmtNum(m.files)}</td>${fcol ? `<td class="num" translate="no">${fmtNum(m.found)}</td>` : ""}</tr>` : "";
+  const nowS = Date.now() / 1000 + _srvSkew;
+  const ev = (d.events || []).map(e => `<li><span class="sub" translate="no">${fmtNum(Math.max(0, Math.round(nowS - e.t)))}초 전</span> ·
+      쉬는 워커 <span translate="no">${fmtNum(e.idle)}</span>개 → ${name(e.top)} 에서 폴더 <b translate="no">${fmtNum(e.n)}</b>개를 넘겨받음
+      <span class="sub">(아직 열지 않은 폴더 <span translate="no">${fmtNum(e.pend)}</span>개로 가장 많았음)</span></li>`).join("");
+  _setHtml($("distBody"), `
+    <div class="dkpis">
+      ${kpi("하위 폴더", `<span translate="no">${fmtNum(d.n_tops)}</span>개`, `읽는 중 ${fmtNum(d.reading)} · 기다림 ${fmtNum(d.waiting)} · 끝남 ${fmtNum(d.done)}`)}
+      ${kpi("일하는 워커", `<span translate="no">${fmtNum(busy)} / ${fmtNum(procs)}</span>`, "프로세스 수(설정의 워커 수)")}
+      ${kpi("아직 열지 않은 폴더", `<span translate="no">${fmtNum(d.unopened)}</span>개`, "지금까지 발견한 것 기준")}
+      ${kpi("넘겨받은 횟수", `<span translate="no">${fmtNum(d.moves)}</span>회`, `넘겨받은 폴더 ${fmtNum(d.gave_dirs)}개`)}
+    </div>
+    <table>
+      <thead><tr><th>하위 폴더</th><th>상태</th><th class="num">붙은 워커</th><th class="num">아직 열지 않은 폴더</th><th class="num">훑은 파일</th>${fcol ? '<th class="num">찾은 파일</th>' : ""}</tr></thead>
+      <tbody>${rows}${more}</tbody>
+    </table>
+    <div class="sub" style="margin-top:8px;">‘아직 열지 않은 폴더’는 지금까지 발견한 폴더 기준입니다 — 폴더를 열면 그 안에서 새 폴더가 나오므로 늘었다 줄었다 합니다.
+      폴더 하나에 파일이 아주 많은 경우(납작한 큰 폴더)는 나눌 수 없어 한 워커가 끝까지 읽습니다. 수는 2초마다 새로 셉니다.</div>
+    ${ev ? `<h3 style="margin:14px 0 2px; font-size:14px;">방금 넘겨받은 일</h3><ul class="distev">${ev}</ul>` : ""}`);
+}
 function renderHistory(scans) {
   const body = $("histBody");
   if (!body) return;
@@ -5082,6 +5169,7 @@ function renderOverview(j) {
   updateScheduleLock();                              // 반복 중이면 예약 스캔 폼 잠금 + 빨간 안내
   renderHistory(allScans);   // 회차별 소요 시간·결과(runningSet 확정 후)
   renderMountCard();         // 고른 스캔의 분산 마운트별 처리(같은 응답에서 — 따로 묻지 않는다)
+  renderDistCard();          // 도는 빠른 병렬 스캔의 하위 폴더별 작업 분배(2초마다 한 번만 묻는다)
   // 브라우저 탭 제목에 노드명 + 스캔 중 표시 — 여러 탭에서 어느 노드인지 구분.
   // 포탈에서 '열기 ↗'로 띄우면 ?node=<노드명>이 붙어오므로, 그 땐 호스트네임 대신 노드명(예: WA)을 쓴다.
   const _hostnm = ((j.hostname) || (allScans.find(s => s && s.hostname) || {}).hostname
@@ -5891,7 +5979,7 @@ async function poll() {
       // '현재 진행 상황·요약·DB 크기'는 실제로 도는 스캔을 보여준다(완료 스캔을 기본 선택해도
       // 진행 패널이 엉뚱한 DB 를 가리키지 않게). 분석(파이/트리)은 selectedScan 그대로 사용.
       let statusScan = selectedScan;
-      if (runningSet && runningSet.size > 0) statusScan = Math.max(...runningSet);
+      if (runningProgressScan() != null) statusScan = runningProgressScan();   // 작업 분배 카드와 같은 정책
       // 도는 스캔이 없고 사용자가 고르지 않았으면 진행 패널은 가장 최근 스캔(멈춘 것 포함)을 따른다 — 분석의 기본
       // 선택(직전 완료 스캔)을 따라가 '중지'한 스캔 대신 예전에 끝난 다른 스캔이 '완료'로 보였다(17회차 점검).
       else if (!userPicked && allScans && allScans.length) statusScan = allScans[0].id;

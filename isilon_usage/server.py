@@ -3333,6 +3333,8 @@ class ScanController:
                         _rec = self._scans.get(scan_id)
                         if _rec is not None:
                             _rec["slots"] = slots
+                            if p.get("dist") is not None:   # 하위 폴더별 작업 분배(2.4.0 — 화면 '작업 분배', 메모리에만)
+                                _rec["dist"] = dict(p["dist"], at=time.time())
                     # 응답 없는 워커(15초 넘게 소식 없음)가 있으면 그중 가장 오래된 것을, 없으면 가장 오래 머문 폴더를 보인다 —
                     # 살아서 큰 폴더를 읽는 워커 때문에 다른 폴더에서 멈춘 워커가 가려지지 않게(2차 리뷰)
                     _stuck = [x for x in slots if float(x.get("stale_secs") or 0) > 15]
@@ -3857,6 +3859,16 @@ class ScanController:
 
     def live_snapshot_path(self, scan_id: int) -> str:
         return os.path.join(self.data_dir, "snapshots", "scan_%d_live.db" % int(scan_id))
+
+    def scan_dist(self, scan_id) -> dict:
+        """진행 중인 빠른 병렬 스캔의 하위 폴더별 작업 분배(2.4.0) — 워커가 어느 1단계 폴더에 몇 명 붙었는지, 아직 열지
+        않은 폴더 수, 넘겨받은 기록. 스캔이 돌 때만 있다(메모리 — 끝나면 사라진다. 기록 DB 에는 넘겨받은 횟수만 남지 않는다)."""
+        if scan_id is None:
+            return {"ok": False, "reason": "scan 번호가 필요합니다"}
+        with self._lock:
+            rec = self._scans.get(int(scan_id))
+            d = dict(rec.get("dist") or {}) if rec else {}
+        return {"ok": True, "scan_id": int(scan_id), "running": int(scan_id) in self.running_ids(), "dist": d or None}
 
     def live_snapshot_info(self, scan_id) -> dict:
         """스냅샷 상태: building(만드는 중)·at(만든 시각)·rows·error·progress."""
@@ -4845,6 +4857,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
             if path == "/api/scan/partial-aggregate/status":
                 self._send_json(self.controller.partial_aggregate_status(self._query_int(qs, "scan"))
+                                if self.controller else {"ok": False, "reason": "웹 스캔 비활성"})
+                return
+
+            if path == "/api/scan/dist":               # 진행 중 빠른 병렬 스캔의 하위 폴더별 작업 분배(2.4.0)
+                self._send_json(self.controller.scan_dist(self._query_int(qs, "scan"))
                                 if self.controller else {"ok": False, "reason": "웹 스캔 비활성"})
                 return
 

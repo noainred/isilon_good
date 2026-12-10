@@ -564,8 +564,10 @@ def check_g_cli_ui() -> None:
 
 def check_h_respill() -> None:
     import inspect
-    assert inspect.signature(pscan.parallel_scan).parameters["spill_secs"].default == 2.0               # H1 기본 2초
-    assert 'spill_secs=_o["spill_secs"] * (1.0 + len(units) / 5000.0)' in _read("pscan.py")             # 단위 수에 따라 늘림
+    # H1 기본 대기 — 2.0.0 은 2초(예전 20초), 2.4.0 작업 분배는 0.1초(넘기는 워커가 멈추지 않고 가장 큰 것만 절반까지 넘겨
+    # 단위가 덜 불어난다). 단위 수에 따라 늘리는 규칙은 그대로(코디네이터가 판단).
+    assert inspect.signature(pscan.parallel_scan).parameters["spill_secs"].default == pscan.GIVE_MIN_SECS == 0.1
+    assert 'age_min = opts["spill_secs"] * (1.0 + len(units) / 5000.0)' in _read("pscan.py")            # 단위 수에 따라 늘림
     d = tempfile.mkdtemp(prefix="iu20h_")
     try:
         root = os.path.join(d, "root")          # 1단계 40개(처음부터 더 깊이 나누지 않는 수) 중 A 만 무겁다
@@ -587,7 +589,7 @@ def check_h_respill() -> None:
             r = pscan.parallel_scan(root, processes=6, size_mode="apparent", checkpoint={"db": db, "run_id": 1})
             took = time.time() - t0
         assert _tot(r) == _tot(plain), (_tot(r)[:5], _tot(plain)[:5])                                   # H2 합계 동일
-        assert r["spilled_dirs"] > 20 and r["units"] > 60, (r["spilled_dirs"], r["units"])               # 실제로 나뉨
+        assert r["spilled_dirs"] > 5 and r["units"] > 45 and r["dist"]["moves"] > 0, (r["spilled_dirs"], r["units"])  # 실제로 나뉨
         c = DB.connect(db)
         paths = [os.path.relpath(DB.fs_text(x[0]), root) for x in c.execute("SELECT path FROM pscan_units")]
         c.close()
@@ -596,7 +598,7 @@ def check_h_respill() -> None:
         # (소요 시간은 단언하지 않는다 — 실행 환경에 따라 달라진다. 예전 기본 20초면 이 트리는 아예 나뉘지 않았다.)
     finally:
         shutil.rmtree(d, ignore_errors=True)
-    print("[H1~H3] OK  다시 나누기 — 기본 2초·단위 수에 따라 증가, A 의 하위가 되풀이해 나뉨(합계 동일, %.1f초)" % took)
+    print("[H1~H3] OK  다시 나누기(작업 분배) — 기본 0.1초·단위 수에 따라 증가, A 의 하위가 되풀이해 나뉨(합계 동일, %.1f초)" % took)
 
 
 SECTIONS = [check_h_respill, check_a_mounts_module, check_b_engine_same_totals, check_c_failover, check_d_hardlink_dev_alias,
