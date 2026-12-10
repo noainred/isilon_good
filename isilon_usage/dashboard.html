@@ -430,6 +430,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <button class="navbtn" data-group="scan" data-view="scans">지난 스캔</button>
   <button class="navbtn" data-group="scan" data-view="throughput">처리량</button>
   <button class="navbtn" data-group="explore" data-view="analysis">디렉터리 분석</button>
+  <button class="navbtn" data-group="explore" data-view="found">찾은 파일</button>
   <button class="navbtn" data-group="report" data-view="report">분석 리포트</button>
   <button class="navbtn" data-group="report" data-view="trends">추세·비교</button>
   <button class="navbtn" data-group="tools" data-view="depth">대상 분석</button>
@@ -446,6 +447,17 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
        style="display:none; margin-bottom:14px; border-color:var(--warn); background:#F5F1E5; color:#6A5011;">
     ⚠ <b>스캔 진행 중</b> — 폴더별 용량(하위 포함)은 2단계(용량 집계)에서 한꺼번에 계산돼, 지금은 <b>0 이거나 일부만</b>
     보입니다. 스캔이 <b>완료</b>되면 정확한 값으로 바뀝니다.
+  </div>
+</div>
+
+<!-- 찾은 파일(2.1.0) — 스캔하면서 이름으로 찾은 파일의 목록(폴더별 묶음 → 줄 단위). 스캔 선택기는 공유 요소를 옮겨 쓴다 -->
+<div class="wrap view" id="view-found" style="display:none;">
+  <h1 class="page-title">찾은 파일</h1>
+  <p class="page-desc">스캔하면서 이름으로 찾은 파일의 목록입니다. 찾을 이름은 ‘새 스캔·진행’에서 스캔을 시작할 때 적습니다.</p>
+  <div id="foundScanSlot"></div>
+  <div class="card" id="foundCard">
+    <div id="foundHead" role="status"></div>
+    <div id="foundBody" style="margin-top:14px;"></div>
   </div>
 </div>
 
@@ -883,6 +895,31 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         </div>
         <div id="setNodeMountsOut" class="sub" role="status" style="margin-top:8px;"></div>
       </div>
+      <!-- 파일 찾기(2.1.0) — 스캔하면서 파일 이름을 찾아 목록을 저장한다 -->
+      <div data-scat="scan" style="margin-top:14px; border-top:1px solid var(--line); padding-top:10px;">
+        <b>파일 찾기</b> <span class="sub">— 스캔하면서 파일 이름을 찾아 목록을 저장합니다(빠른 병렬 스캔에서만)</span>
+        <label for="setFindNames" style="display:block; margin-top:8px;">기본으로 찾을 이름 — 한 줄에 하나</label>
+        <textarea id="setFindNames" rows="3" class="setinput mono" style="width:100%; resize:vertical;"
+                  placeholder="!Readme.txt&#10;*.locked"></textarea>
+        <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+          <label style="display:flex; align-items:center; gap:6px; min-height:38px;"><input type="checkbox" id="setFindCase" /> 대소문자 구분</label>
+          <label style="display:flex; flex-direction:row; align-items:center; gap:6px; white-space:nowrap;">맞는 기준
+            <select id="setFindMode" class="optsel" style="width:auto;">
+              <option value="exact">이름 전체가 같을 때</option>
+              <option value="contains">이름에 들어 있을 때</option>
+            </select></label>
+          <label style="display:flex; align-items:center; gap:6px; min-height:38px;"><input type="checkbox" id="setFindAuto" /> 예약·포털·반복 스캔에서도 찾기</label>
+        </div>
+        <label for="setFindDir" style="display:block; margin-top:8px;">찾은 목록을 저장할 폴더 — 비우면 <span class="mono" id="setFindDirDefault"></span></label>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <input id="setFindDir" class="setinput mono" style="flex:1 1 320px; min-width:0;" placeholder="/data/isilon_usage/found" />
+          <button type="button" id="setFindDirCheck">쓸 수 있는지 확인</button>
+        </div>
+        <div id="setFindDirOut" class="sub" role="status" style="margin-top:6px;"></div>
+        <span class="sub">기본 이름은 새 스캔 화면의 ‘파일 이름 찾기’에 미리 채워지고, 그 화면에서 이번 스캔만 바꿀 수 있습니다.
+          특수문자는 글자 그대로, <b>*</b>·<b>?</b> 만 와일드카드입니다. 찾은 파일은 목록만 저장합니다 — 스캔마다 저장 폴더 아래에 따로 두고,
+          스캔 기록을 지우면 그 목록도 함께 지웁니다. 저장 폴더는 스캔하는 경로 밖에 두세요.</span>
+      </div>
 
       <div data-scat="alert" style="margin-top:14px; border-top:1px solid var(--line); padding-top:10px;">
         <div class="sub" style="margin-bottom:6px;">예약 스캔(반복) — 기존에 스캔한 루트를 골라 “시작 + 반복주기”로 자동 스캔</div>
@@ -1174,6 +1211,29 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
               분산 마운트(이번 스캔)
               <select id="optMounts" class="optsel"></select>
             </label>
+          </div>
+        </details>
+        <details class="scan-step" id="scanFind">
+          <summary class="step-title"><span class="stepno">4</span>파일 이름 찾기 <span class="sub" style="font-weight:400;">— 선택 · <span id="scanFindSum">찾지 않음</span></span></summary>
+          <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
+            <label class="sub" for="findNames">찾을 이름 — 한 줄에 하나(비우면 찾지 않습니다)</label>
+            <textarea id="findNames" rows="3" class="setinput mono" style="width:100%; resize:vertical;"
+                      placeholder="!Readme.txt&#10;*.locked"></textarea>
+            <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+              <label class="sub" style="display:flex; align-items:center; gap:6px; min-height:38px;">
+                <input type="checkbox" id="findCase" checked /> 대소문자 구분
+              </label>
+              <label class="sub" style="display:flex; align-items:center; gap:6px;">맞는 기준
+                <select id="findMode" class="optsel">
+                  <option value="exact">이름 전체가 같을 때</option>
+                  <option value="contains">이름에 들어 있을 때</option>
+                </select></label>
+            </div>
+            <span class="sub">특수문자(! # [ ] 등)는 글자 그대로 찾습니다. <b>*</b>(아무 글자 여러 개)와 <b>?</b>(아무 글자 하나)만 와일드카드입니다.
+              스캔이 폴더를 훑는 김에 이름을 견주므로 따로 한 번 더 훑지 않습니다. 찾은 파일은 <b>목록만</b> 저장합니다(파일을 복사하거나 고치지 않습니다).
+              결과는 ‘디렉터리 분석 → 찾은 파일’에서 봅니다.</span>
+            <span class="sub">목록 저장 위치 <span class="mono" id="findDirNote"></span></span>
+            <div class="sub" id="findEngineNote" role="status" style="display:none; color:var(--warn);"></div>
           </div>
         </details>
         <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding-top:16px; border-top:1px solid var(--line);">
@@ -2328,6 +2388,21 @@ async function loadSettings() {
     $("setMounts").value = (s.mount_bases || []).join("\n");
     if ($("setExclude")) $("setExclude").value = (s.scan_exclude || []).join("\n");
     if ($("setNodeMounts")) $("setNodeMounts").value = (s.node_mounts || []).join("\n");
+    // 파일 찾기(2.1.0)
+    if ($("setFindNames")) $("setFindNames").value = (s.find_patterns || []).join("\n");
+    if ($("setFindCase")) $("setFindCase").checked = s.find_case !== false;
+    if ($("setFindMode")) $("setFindMode").value = (s.find_mode === "contains") ? "contains" : "exact";
+    if ($("setFindAuto")) $("setFindAuto").checked = !!s.find_auto;
+    if ($("setFindDir")) $("setFindDir").value = s.find_dir || "";
+    if ($("setFindDirDefault")) $("setFindDirDefault").textContent = (j.server && j.server.find_default) || "";
+    if ($("findDirNote")) $("findDirNote").textContent = (j.server && j.server.find_base) || "";
+    if ($("findNames") && !$("findNames").dataset.touched) {   // 새 스캔 폼은 기본 이름으로 채운다(이번 스캔만 바꿀 수 있다)
+      $("findNames").value = (s.find_patterns || []).join("\n");
+      if ($("findCase")) $("findCase").checked = s.find_case !== false;
+      if ($("findMode")) $("findMode").value = (s.find_mode === "contains") ? "contains" : "exact";
+      if ($("scanFind") && (s.find_patterns || []).length) $("scanFind").open = true;
+      syncFindForm();
+    }
     if ($("setNodeMountsPath") && !$("setNodeMountsPath").value)
       $("setNodeMountsPath").value = ((s.last_scan && s.last_scan.path) || (s.mount_bases || [])[0] || "");
     fillOptMounts((s.node_mounts || []).length);
@@ -2406,6 +2481,7 @@ async function loadSettings() {
      "setLogPath","setEmail","setSmtpHost","setSmtpPort","setSmtpTls",
      "setSmtpUser","setSmtpPass","setSmtpFrom",
      "setNotifyDone","setNotifyError","setNotifyStopped","setNotifyStalled","setNotifyStallMin"].forEach(id => { $(id).disabled = !j.editable; });
+    ["setFindNames","setFindCase","setFindMode","setFindAuto","setFindDir","setFindDirCheck"].forEach(id => { if ($(id)) $(id).disabled = !j.editable; });
     // 서버 정보(읽기 전용)
     const sv = j.server || {};
     $("serverInfo").innerHTML =
@@ -3141,6 +3217,11 @@ function _collectSettingsPayload() {
     mount_bases: $("setMounts").value.split("\n").map(x => x.trim()).filter(Boolean),
     scan_exclude: $("setExclude") ? $("setExclude").value.split("\n").map(x => x.trim()).filter(Boolean) : undefined,
     node_mounts: $("setNodeMounts") ? $("setNodeMounts").value.split("\n").map(x => x.trim()).filter(Boolean) : undefined,
+    find_patterns: $("setFindNames") ? $("setFindNames").value.split("\n").map(x => x.trim()).filter(Boolean) : undefined,
+    find_case: $("setFindCase") ? $("setFindCase").checked : undefined,
+    find_mode: $("setFindMode") ? $("setFindMode").value : undefined,
+    find_auto: $("setFindAuto") ? $("setFindAuto").checked : undefined,
+    find_dir: $("setFindDir") ? $("setFindDir").value.trim() : undefined,
     schedules: schedules,
     storage_arrays: storageArrays,
     log_path: $("setLogPath").value.trim(),
@@ -3203,7 +3284,8 @@ async function saveSettings() {
         _opRequired = true;
         startOpCountdown(j.ttl || 10);
       }
-      $("settingsMsg").innerHTML = '<span style="color:var(--ok)">✓ 저장됨(값은 보정될 수 있음)</span>';
+      $("settingsMsg").innerHTML = '<span style="color:var(--ok)">✓ 저장됨(값은 보정될 수 있음)</span>'
+        + (j.note ? '<br><span style="color:var(--warn)">' + escHtml(j.note) + '</span>' : '');   // 저장은 됐지만 알릴 것
       await loadSettings();   // 저장된(보정된) 값으로 다시 채우고 적용
       poll();
     } else {
@@ -3359,7 +3441,7 @@ function confirmOutside(j) {
 async function reqAutotune(path, confirmOut) {
   return (await fetch("/api/autotune/start", {
     method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({path, then_scan: true, confirm_outside: confirmOut}),
+    body: JSON.stringify({path, then_scan: true, confirm_outside: confirmOut, find: findSpec()}),
   })).json();
 }
 async function reqScanStart(path, confirmOut) {
@@ -3374,6 +3456,7 @@ async function reqScanStart(path, confirmOut) {
       auto_restart: $("optAutoRestart") ? $("optAutoRestart").checked : false,
       exclude: excludeRules(),
       mounts: optMountsValue(),
+      find: findSpec(),            // 파일 찾기(이름이 없으면 false — 이번 스캔은 찾지 않는다)
       confirm_outside: confirmOut,
     }),
   })).json();
@@ -3407,6 +3490,59 @@ function mountsStartNote(j) {
   if (j.mounts_note) t += ` · <span style="color:var(--warn)">${escHtml(j.mounts_note)}</span>`;
   return t;
 }
+// ── 파일 찾기(2.1.0): 새 스캔 폼의 찾기 조건. 이름이 없으면 false(이번 스캔은 찾지 않는다 — 설정의 기본 이름도 쓰지 않는다) ──
+function findSpec() {
+  const el = $("findNames");
+  if (!el) return undefined;
+  const pats = el.value.split("\n").map(x => x.trim()).filter(Boolean);
+  if (!pats.length) return false;
+  return {patterns: pats, case: !$("findCase") || $("findCase").checked, mode: $("findMode") ? $("findMode").value : "exact"};
+}
+// 폼 요약(이름 N개)과 안내 — 파일 찾기는 빠른 병렬 스캔에서만 되므로, '꼼꼼하게'를 골랐으면 시작 전에 알린다
+function syncFindForm() {
+  const fs = findSpec(), sum = $("scanFindSum"), note = $("findEngineNote");
+  if (sum) sum.textContent = fs ? ("이름 " + fs.patterns.length + "개") : "찾지 않음";
+  if (note) {
+    const auto = $("optAutotune") && $("optAutotune").checked;
+    const thr = !!fs && !auto && $("optEngine") && $("optEngine").value !== "pscan";
+    note.style.display = thr ? "" : "none";
+    note.textContent = thr ? "파일 찾기는 ‘빠르게’ 방식에서만 됩니다 — 이대로 시작하면 ‘빠르게’(빠른 병렬 스캔)로 진행하고, 폴더별 용량은 바로 아래 폴더까지만 저장됩니다." : "";
+  }
+}
+if ($("findNames")) $("findNames").addEventListener("input", () => { $("findNames").dataset.touched = "1"; syncFindForm(); });
+["findCase", "findMode"].forEach(id => { if ($(id)) $(id).addEventListener("change", () => { if ($("findNames")) $("findNames").dataset.touched = "1"; syncFindForm(); }); });
+["optEngine", "optAutotune"].forEach(id => { if ($(id)) $(id).addEventListener("change", syncFindForm); });
+document.querySelectorAll("#scanMethods .method").forEach(b => b.addEventListener("click", () => setTimeout(syncFindForm, 0)));
+function findStartNote(j) {          // 시작 결과 줄: 파일 찾기를 하는지 + 서버 알림(엔진을 바꿨거나 찾기를 건너뛴 사유)
+  if (!j) return "";
+  let t = "";
+  if (j.find && j.find.spec) t += ` · 파일 찾기 이름 ${(j.find.spec.patterns || []).length}개`;
+  if (j.find_note) t += ` · <span style="color:var(--warn)">${escHtml(j.find_note)}</span>`;
+  return t;
+}
+function findRunLine(r) {            // 진행·멈춤 카드: 찾는 이름별 지금까지 찾은 수
+  const f = r && r.find;
+  if (!f || !Array.isArray(f.patterns)) return "";
+  const per = f.patterns.slice(0, 6).map((p, i) => `<span class="mono">${escHtml(p)}</span> ${fmtNum((f.n || [])[i] || 0)}`).join(" · ")
+    + (f.patterns.length > 6 ? " …" : "");
+  return `<div class="sub">파일 찾기 — ${per} <button type="button" class="linkbtn" data-foundscan="${r.scan_id}">찾은 파일 보기</button>`
+    + (f.err ? ` <span style="color:var(--warn)">· ${escHtml(f.err)}</span>` : "") + `</div>`;
+}
+document.addEventListener("click", (e) => {
+  const t = e.target.closest ? e.target.closest("[data-foundscan]") : null;
+  if (t) { e.preventDefault(); selectScan(parseInt(t.dataset.foundscan)); showView("found"); }
+});
+if ($("setFindDirCheck")) $("setFindDirCheck").addEventListener("click", async () => {
+  const out = $("setFindDirOut"), dir = $("setFindDir").value.trim();
+  out.textContent = "확인 중…";
+  try {
+    const j = await (await fetch("/api/find/probe", {method: "POST", headers: {"Content-Type": "application/json"},
+                                 body: JSON.stringify({dir})})).json();
+    if (j.ok) out.innerHTML = `<span style="color:var(--ok)">✓</span> <span class="mono">${escHtml(j.dir || dir)}</span> — 쓸 수 있습니다(여유 ${fmtBytes(j.free_bytes || 0)}).` + (dir ? " 저장하려면 아래 '설정 저장'을 누르세요." : "");
+    else out.innerHTML = '<span class="err">' + escHtml(j.error || j.reason || "확인 실패") + '</span>';
+  } catch (e) { out.innerHTML = '<span class="err">' + escHtml(String(e)) + '</span>'; }
+});
+
 // 새 스캔 화면의 제외 디렉터리(설정 기본값으로 채워지고 이번 스캔만 바꿀 수 있다)
 function excludeRules() {
   return $("optExclude") ? $("optExclude").value.split("\n").map(x => x.trim()).filter(Boolean) : undefined;
@@ -3434,13 +3570,18 @@ function confirmScanStart(path, useAuto) {
     "• 완료 후 자동 재시작: " + (($("optAutoRestart") && $("optAutoRestart").checked) ? "켜짐(완료되면 같은 설정으로 반복 — 중지하면 멈춤)" : "꺼짐"),
     "• 제외할 디렉터리: " + ((excludeRules() || []).length ? (excludeRules() || []).join(", ") : "없음"),
   ];
+  const fsp = findSpec();
+  lines.push("• 파일 찾기: " + (fsp ? (fsp.patterns.join(", ") + " (" + (fsp.case ? "대소문자 구분" : "대소문자 구분 안 함")
+    + (fsp.mode === "contains" ? " · 이름에 들어 있을 때" : "") + ") — 목록만 저장") : "하지 않음"));
+  if (fsp && !useAuto && engineVal !== "pscan")
+    lines.push("   ⚠ 파일 찾기는 빠른 병렬 스캔(pscan)에서만 됩니다 — 엔진을 pscan 으로 바꿔 진행합니다.");
   if ($("optMounts") && $("optMounts").options.length && $("optMountsWrap").style.display !== "none") {
     const mv = optMountsValue(), reg = $("optMounts").options.length - 1;
     lines.push("• 분산 마운트: " + (useAuto ? "등록한 " + reg + "개 모두(오토튜닝)"
       : (mv === 0 ? "쓰지 않음" : ((mv == null ? reg : mv) + "개"))) + " — 빠른 병렬 스캔에서만 쓰고, 같은 폴더로 확인된 것만 씁니다");
   }
   // pscan 도 이제 중지·재개된다(1.99.50 — 작업 단위별 결과 저장). 도는 중이던 단위만 재개 때 다시 훑는다.
-  if (useAuto || engineVal === "pscan") {
+  if (useAuto || engineVal === "pscan" || fsp) {
     lines.push("",
       "ℹ pscan(멀티프로세스)은 1단계 폴더까지 결과를 보여 줍니다. 중지하면 끝난 작업 단위의 용량·소요 시간이 남고,",
       "   재개하면 남은 단위만 이어서 훑습니다.");
@@ -3517,7 +3658,7 @@ async function _startScanImpl() {
           : (j.mount_readonly
             ? ' · <span style="color:var(--ok)">🔒 읽기전용(ro)</span>'
             : ' · <span style="color:var(--warn)">✏ 쓰기가능(rw)</span>');
-        $("startMsg").innerHTML = `<span style="color:var(--ok)">✓ 스캔 #${j.scan_id} 시작됨: ${escHtml(j.root_path)}</span>${roTxt}${mountsStartNote(j)}`;
+        $("startMsg").innerHTML = `<span style="color:var(--ok)">✓ 스캔 #${j.scan_id} 시작됨: ${escHtml(j.root_path)}</span>${roTxt}${mountsStartNote(j)}${findStartNote(j)}`;
         selectedScan = j.scan_id; userPicked = true;
         updateStartButton(1);   // 즉시 빨간 "스캔 중…"
       } else {
@@ -3573,7 +3714,8 @@ function renderAutotune(j) {
     res.innerHTML = `✅ <b>${best.label}</b>가 가장 빠릅니다`
       + `(${fmtNum(Math.round(best.files_per_sec))} files/s). `
       + (j.scan_id ? `이 설정으로 <b>스캔 #${j.scan_id}</b>을(를) 자동 시작했습니다.`
-        : '본 스캔을 시작합니다.')
+        : (j.error ? `<br><span class="err">${escHtml(j.error)}</span>` : '본 스캔을 시작합니다.'))
+      + (j.find_note ? `<br><span class="sub">${escHtml(j.find_note)}</span>` : "")
       + (j.note ? `<br><span class="sub">참고: ${escHtml(j.note)}</span>` : "");
     // 이 화면에서 측정이 '진행되는 걸 본' 오토튜닝만 그 스캔으로 따라간다 — 예전엔 끝난 지 오래된 결과가
     // 새로고침할 때마다 선택을 그 스캔으로 되돌려, 더 새 스캔이 있어도 옛 스캔이 열렸다(2026-11 사용 흐름 점검).
@@ -3585,6 +3727,8 @@ function renderAutotune(j) {
     _autotuneSawRunning = true;
     res.innerHTML = '<span style="color:var(--accent2)">최적 방법을 찾는 중입니다 — '
       + '끝나면 자동으로 스캔이 시작됩니다.</span>';
+  } else if (j.done && j.error) {     // 측정이 실패했거나 본 스캔을 시작하지 못했다 — 사유를 보인다
+    res.innerHTML = '<span class="err">' + escHtml(j.error) + '</span>';
   }
 }
 
@@ -4837,12 +4981,14 @@ function renderHome(o, j) {
         <div><dt>파일</dt><dd>${fmtNum(r.total_files || 0)}개</dd></div>
         <div><dt>${isPs ? "작업 단위" : "폴더"}</dt><dd>${unitDd}</dd></div>
         <div><dt>최근 1시간</dt><dd>${r.recent_hour_files != null ? "파일 " + fmtNum(r.recent_hour_files) + "개" : "—"}</dd></div>
+        ${r.find ? `<div><dt>찾은 파일</dt><dd>${fmtNum(r.find.total || 0)}개</dd></div>` : ""}
       </dl>
       ${(!r.slow && isPs && r.current_dir) ? `<div class="sub mono" style="overflow-wrap:anywhere;" title="지금 훑는 폴더(가장 먼저 보고한 작업)">현재: ${escHtml(r.current_dir)}</div>` : ""}
       ${slowHtml}
       ${mountRunBox(r)}
       ${_exclRulesLine(r)}
       ${skippedLine(r)}
+      ${findRunLine(r)}
       ${canMutate() ? `<div style="display:flex; flex-wrap:wrap; gap:8px;"><button class="stopbtn" data-hstop="${r.scan_id}">중지</button>${(isPs && r.current_dir) ? skipBtnHtml(r) : ""}${r.current_dir ? `<button type="button" data-exclfrom="${escHtml(r.current_dir)}" title="이 폴더를 설정의 기본 제외 규칙에 넣습니다(다음 스캔부터 — 규칙 편집 창에서 고칠 수 있음)">이 폴더를 제외 규칙에 추가</button>` : ""}</div>` : ""}
     </div>`;
   }).join("");
@@ -4856,6 +5002,7 @@ function renderHome(o, j) {
         <span class="sub">#${r.scan_id}</span>
       </div>
       ${why ? `<div class="sub"><b style="color:var(--text)">멈춘 이유</b> ${escHtml(why)}</div>` : ""}
+      ${findRunLine(r)}
       ${canMutate() ? `<div><button class="primary" data-hresume="${r.scan_id}">이어서 하기</button></div>` : ""}
     </div>`;
   }).join("");
@@ -5048,7 +5195,150 @@ function renderOverview(j) {
   }
   if (selectedScan != null) sel.value = String(selectedScan);
   if (_lostSel) setTimeout(poll, 0);
+  foundTick();     // '찾은 파일' 화면이 열려 있으면 같은 주기로 갱신(고른 스캔이 바뀌었거나 스캔이 도는 동안만)
 }
+
+// ── 찾은 파일 화면(2.1.0) — 고른 스캔(공유 선택기)의 찾기 결과: 요약 → 폴더별 묶음(내려가기) → 줄 단위 목록(쪽 넘김) ──
+// 폴더별 묶음은 서버가 장부만 읽어 만들고, 목록은 100줄씩 가져온다(찾은 파일이 아주 많아도 한 번에 다 받지 않는다).
+const _fd = {scan: null, path: null, pi: null, off: 0, sum: null, total: -1, seq: 0, bseq: 0};
+function _foundVisible() { const v = $("view-found"); return !!v && v.style.display !== "none"; }
+function _setHtml(el, html) { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } }   // 같으면 다시 그리지 않는다(누르는 중 사라짐 방지)
+function foundTick() {
+  if (!_foundVisible()) return;
+  // 고른 스캔이 바뀌었거나, 찾기를 한 스캔이 도는 동안만 다시 읽는다(찾기를 안 한 스캔은 돌고 있어도 다시 묻지 않는다)
+  if (_fd.scan !== selectedScan || (_fd.sum && (runningSet.has(selectedScan) || _fd.sum.running))) foundLoad(false);
+}
+async function foundLoad(force) {
+  if (!_foundVisible()) return;
+  const sid = selectedScan, seq = ++_fd.seq;
+  if (sid == null) {
+    _fd.scan = null; _fd.sum = null;
+    _setHtml($("foundHead"), '<div class="sub">아직 스캔이 없습니다. <button type="button" class="linkbtn" data-goview="scanrun">새 스캔 시작</button></div>');
+    _setHtml($("foundBody"), "");
+    return;
+  }
+  let s;
+  try { s = await (await fetch("/api/find/summary?scan=" + sid)).json(); }
+  catch (e) { return; }
+  if (seq !== _fd.seq) return;
+  if (!s || !s.find) {             // 이 스캔은 찾기를 하지 않았다 — 찾기를 한 스캔을 고를 수 있게 보여 준다
+    _fd.scan = sid; _fd.sum = null; _fd.total = -1;
+    _fd.bseq++;                    // 앞서 보던 스캔의 늦은 목록 응답은 버린다
+    let list = [];
+    try { list = ((await (await fetch("/api/find/scans")).json()).scans) || []; } catch (e) { list = []; }
+    if (seq !== _fd.seq) return;
+    const st = {done: "완료", paused: "일시정지", error: "오류", discovering: "진행 중", sizing: "진행 중"};
+    _setHtml($("foundHead"), `<div><b>스캔 #${sid} 은(는) 파일 찾기를 하지 않았습니다.</b></div>`
+      + (list.length
+        ? `<div class="sub" style="margin-top:8px;">파일 찾기를 한 스캔 — 눌러서 봅니다</div>
+           <div style="display:flex; flex-direction:column; gap:6px; margin-top:6px; align-items:flex-start;">`
+          + list.slice(0, 20).map(x => `<button type="button" class="linkbtn" data-fscan="${x.scan_id}" style="text-align:left;">#${x.scan_id} · <span class="mono">${escHtml(x.root_path)}</span> · ${fmtNum(x.total)}개 · ${st[x.status] || escHtml(x.status || "")}</button>`).join("")
+          + "</div>"
+        : `<div class="sub" style="margin-top:8px;">아직 파일 찾기를 한 스캔이 없습니다. ‘새 스캔·진행’의 ‘파일 이름 찾기’에 찾을 이름을 적고 스캔을 시작하세요.
+           <button type="button" class="linkbtn" data-goview="scanrun">새 스캔 시작</button></div>`));
+    _setHtml($("foundBody"), "");
+    return;
+  }
+  const changed = force || _fd.scan !== sid || !_fd.sum;
+  // 스캔이 방금 끝났다 — 도는 동안의 목록은 끝난 작업까지만이었으니, 찾은 수가 그대로여도 한 번 더 읽는다
+  const ended = !!(_fd.sum && _fd.sum.running && !s.running);
+  if (changed) { _fd.scan = sid; _fd.path = s.root_path; _fd.pi = null; _fd.off = 0; _fd.bseq++; }
+  const grew = _fd.total !== s.find.total;
+  _fd.sum = s; _fd.total = s.find.total;
+  foundRenderHead();
+  if (changed || grew || ended) await foundLoadBody();
+}
+function _foundQuery() {
+  return "scan=" + _fd.scan + "&path=" + encodeURIComponent(_fd.path || "") + (_fd.pi != null ? "&pi=" + _fd.pi : "");
+}
+function foundRenderHead() {
+  const s = _fd.sum;
+  if (!s || !s.find) return;
+  const f = s.find;
+  const st = s.running
+    ? '<span class="badge sizing">스캔 진행 중</span> <span class="sub">수는 지금까지 찾은 것이고, 아래 목록은 끝난 작업까지입니다.</span>'
+    : (f.complete ? '<span class="badge done">스캔 완료</span>'
+       : '<span class="badge paused">일부만</span> <span class="sub">스캔이 끝까지 가지 않아(중지·오류) 훑은 부분에서만 찾았습니다. 이어서 하면 나머지를 마저 찾습니다.</span>');
+  const chip = (pi, label, n) => `<button type="button" class="chip${(_fd.pi === pi) ? " on" : ""}" data-fpi="${pi == null ? "" : pi}" aria-pressed="${_fd.pi === pi}">${label} <b style="margin-left:6px;">${fmtNum(n)}</b></button>`;
+  const chips = chip(null, "전체", f.total) + f.patterns.map((p, i) => chip(i, `<span class="mono">${escHtml(p)}</span>`, (f.n || [])[i] || 0)).join("");
+  _setHtml($("foundHead"), `
+    <div style="display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:space-between;">
+      <div><span style="font-size:22px; font-weight:600; font-variant-numeric:tabular-nums;">${fmtNum(f.total)}개</span>
+        <span class="sub">찾음${f.bytes ? " · 크기 합계 " + fmtBytes(f.bytes) : ""} · 스캔 #${s.scan_id}</span> ${st}</div>
+      <a href="/api/find/export?${_foundQuery()}" style="font-weight:600;">목록 내려받기(CSV)</a>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;" role="group" aria-label="찾는 이름으로 좁히기">${chips}</div>
+    <div class="sub" style="margin-top:10px;">대소문자 ${f.case ? "구분" : "구분 안 함"} · ${f.mode === "contains" ? "이름에 들어 있을 때" : "이름 전체가 같을 때"}
+      · 목록 저장 위치 <span class="mono" style="overflow-wrap:anywhere;">${escHtml(f.dir || "")}</span></div>
+    ${f.lost ? `<div class="sub" style="color:var(--warn); margin-top:6px;">찾았지만 목록에 남기지 못한 파일 ${fmtNum(f.lost)}개 — 저장 오류입니다. 위의 수에는 들어 있고 아래 목록과 CSV 에는 없습니다.</div>` : ""}
+    ${f.err ? `<div class="sub" style="color:var(--warn); margin-top:6px;">${escHtml(f.err)}</div>` : ""}`);
+}
+async function foundLoadBody() {
+  const seq = ++_fd.bseq, q = _foundQuery();
+  let t, l;
+  try {
+    [t, l] = await Promise.all([
+      fetch("/api/find/tree?" + q).then(r => r.json()),
+      fetch("/api/find/list?" + q + "&offset=" + _fd.off + "&limit=100").then(r => r.json())]);
+  } catch (e) {
+    if (seq === _fd.bseq) _setHtml($("foundBody"), '<div class="err">목록을 불러오지 못했습니다: ' + escHtml(String(e)) + '</div>');
+    return;
+  }
+  if (seq !== _fd.bseq) return;
+  if (!t || !t.ok || !l || !l.ok) {
+    _setHtml($("foundBody"), '<div class="err">' + escHtml((t && t.reason) || (l && l.reason) || "목록을 불러오지 못했습니다.") + '</div>');
+    return;
+  }
+  const root = t.root_path, cur = t.path;
+  const rootKey = root.replace(/\/+$/, "");
+  const parts = (cur === root) ? [] : cur.slice(rootKey.length + 1).split("/");
+  let acc = rootKey;
+  const crumbs = [`<button type="button" class="linkbtn mono" data-fpath="${escHtml(root)}">${escHtml(root)}</button>`]
+    .concat(parts.map(p => { acc += "/" + p; return `<button type="button" class="linkbtn mono" data-fpath="${escHtml(acc)}">${escHtml(p)}</button>`; }));
+  const kids = t.children || [];
+  const pats = (_fd.sum && _fd.sum.find && _fd.sum.find.patterns) || [];
+  const folderRows = kids.map(c => `<tr>
+      <td class="path"><button type="button" class="linkbtn mono" data-fpath="${escHtml(c.path)}" style="text-align:left; overflow-wrap:anywhere;">${escHtml(c.name)}</button></td>
+      <td class="num">${fmtNum(c.n)}</td><td class="num">${fmtBytes(c.b)}</td></tr>`).join("");
+  const rest = t.rest || [0, 0, 0];
+  const restRow = rest[0] > 0 ? `<tr><td class="sub">그 밖의 폴더${rest[2] > 0 ? " " + fmtNum(rest[2]) + "개" : ""}</td>
+      <td class="num">${fmtNum(rest[0])}</td><td class="num">${fmtBytes(rest[1])}</td></tr>` : "";
+  const rows = l.rows || [];
+  const fileRows = rows.map(r => {
+    const rel = (r.dir === cur) ? "" : r.dir.slice(cur.replace(/\/+$/, "").length + 1);
+    return `<tr>
+      <td class="path mono" style="overflow-wrap:anywhere;">${rel ? escHtml(rel) + "/" : ""}<b>${escHtml(r.name)}</b>${r.type === "l" ? ' <span class="pill">링크</span>' : (r.type === "o" ? ' <span class="pill">기타</span>' : "")}</td>
+      <td class="num">${fmtBytes(r.size)}</td>
+      <td style="white-space:nowrap;">${r.mtime ? new Date(r.mtime * 1000).toLocaleString(_LOC) : "—"}</td>
+      <td class="num">${r.uid != null ? r.uid : "—"}</td>
+      <td class="mono">${escHtml(pats[r.pi] != null ? pats[r.pi] : "")}</td></tr>`;
+  }).join("");
+  const from = rows.length ? (l.offset + 1) : 0, to = l.offset + rows.length;
+  const pager = (l.offset > 0 || l.more) ? `<div style="display:flex; gap:10px; align-items:center; margin-top:10px;">
+      <button type="button" data-foff="${Math.max(0, l.offset - 100)}"${l.offset > 0 ? "" : " disabled"}>이전</button>
+      <span class="sub">${fmtNum(from)}–${fmtNum(to)}번째 / ${fmtNum(t.total[0])}개</span>
+      <button type="button" data-foff="${l.offset + 100}"${l.more ? "" : " disabled"}>다음</button></div>` : "";
+  _setHtml($("foundBody"), `
+    <div style="display:flex; flex-wrap:wrap; gap:4px 6px; align-items:center;" aria-label="현재 폴더">${crumbs.join('<span class="sub">/</span>')}</div>
+    <div class="sub" style="margin-top:6px;">이 폴더 아래 <b style="color:var(--text)">${fmtNum(t.total[0])}개</b>(${fmtBytes(t.total[1])}) · 바로 이 폴더에 ${fmtNum(t.direct[0])}개</div>
+    ${t.partial ? `<div class="sub" style="color:var(--warn); margin-top:6px;">찾은 파일이 많아 이 폴더의 묶음을 시간 안에 다 계산하지 못했습니다 — 위·아래 수는 일부입니다. 전체는 ‘목록 내려받기(CSV)’로 확인하세요.</div>` : ""}
+    ${kids.length ? `<h3 style="margin:16px 0 6px; font-size:14px;">하위 폴더별 <span class="sub" style="font-weight:400;">— 찾은 수가 많은 순${restRow ? " · 앞 " + fmtNum(kids.length) + "개만" : ""}</span></h3>
+      <div style="overflow-x:auto;"><table><thead><tr><th>폴더</th><th class="num">찾은 파일</th><th class="num">크기 합계</th></tr></thead><tbody>${folderRows}${restRow}</tbody></table></div>` : ""}
+    <h3 style="margin:16px 0 6px; font-size:14px;">파일 목록 <span class="sub" style="font-weight:400;">— 이 폴더와 그 아래 전부, 100개씩</span></h3>
+    ${l.timeout ? `<div class="sub" style="color:var(--warn); margin-bottom:6px;">이 쪽은 시간 안에 다 읽지 못했습니다 — 뒤쪽 목록은 ‘목록 내려받기(CSV)’로 받아 보세요.</div>` : ""}
+    ${rows.length ? `<div style="overflow-x:auto;"><table><thead><tr><th>경로(이 폴더 기준)</th><th class="num">크기</th><th>수정한 날</th><th class="num">소유자(uid)</th><th>찾은 이름</th></tr></thead><tbody>${fileRows}</tbody></table></div>${pager}`
+      : `<div class="sub">${(_fd.sum && _fd.sum.running) ? "아직 끝난 작업이 없어 목록이 비어 있습니다 — 잠시 뒤 채워집니다." : "이 조건으로 찾은 파일이 없습니다."}</div>`}`);
+}
+if ($("foundCard")) $("foundCard").addEventListener("click", (e) => {
+  const c = e.target.closest ? e.target.closest("[data-fpath],[data-fpi],[data-foff],[data-fscan]") : null;
+  if (!c) return;
+  if (c.dataset.fscan != null) { selectScan(parseInt(c.dataset.fscan)); return; }
+  if (c.dataset.fpath != null) { _fd.path = c.dataset.fpath; _fd.off = 0; }
+  else if (c.dataset.fpi != null) { _fd.pi = (c.dataset.fpi === "") ? null : parseInt(c.dataset.fpi); _fd.off = 0; }
+  else if (c.dataset.foff != null) { _fd.off = Math.max(0, parseInt(c.dataset.foff) || 0); }
+  foundRenderHead();
+  foundLoadBody();
+});
 
 // 스캔 소요 시간 = 활성 시간(일시정지 동안 제외) — 12분 쉬었다 재개한 1초짜리 스캔이 '12분 2초'로 보이던 문제.
 // 활성 기록(active_elapsed)이 없으면(구버전 스캔) 시작~끝 벽시계 시간.
@@ -6191,9 +6481,9 @@ function setShowCat(cat) {
     });
   }
 })();
-const VIEWS = ["summary", "scanrun", "analysis", "depth", "trouble", "tune", "throughput", "trends", "report", "scans", "settings", "gentest", "extra"];
+const VIEWS = ["summary", "scanrun", "analysis", "found", "depth", "trouble", "tune", "throughput", "trends", "report", "scans", "settings", "gentest", "extra"];
 // 왼쪽 메뉴(그룹) → 하위 탭(뷰). 메뉴는 5개+설정으로 묶고, 화면(뷰)과 해시 주소(#summary 등)는 예전 그대로 둔다.
-const VIEW_GROUP = {summary: "home", scanrun: "scan", scans: "scan", throughput: "scan", analysis: "explore",
+const VIEW_GROUP = {summary: "home", scanrun: "scan", scans: "scan", throughput: "scan", analysis: "explore", found: "explore",
   report: "report", trends: "report", depth: "tools", trouble: "tools", tune: "tools", extra: "tools",
   gentest: "tools", settings: "settings"};
 const _groupLast = {};   // 메뉴별로 마지막에 본 하위 탭(다시 누르면 그 탭으로)
@@ -6209,6 +6499,10 @@ function mountScanControls(viewName) {
   const host = $("view-" + viewName);
   const card = $("scanSelectCard"), notice = $("analysisNotice");
   if (!host || !card || !notice) return;
+  // '찾은 파일'은 같은 선택기만 쓴다 — '폴더별 용량은 집계 뒤' 배너와 폴더 집계 내보내기(CSV/JSON)는 그 화면의 것이 아니다
+  const found = viewName === "found";
+  ["exportCsv", "exportJson"].forEach(id => { if ($(id)) $(id).style.display = found ? "none" : ""; });
+  if (found) { const slot = $("foundScanSlot"); if (slot) slot.appendChild(card); return; }
   const h2 = host.querySelector(":scope > h2");   // 제목 있으면(리포트) 그 아래, 없으면(분석) 맨 위
   if (h2) h2.after(notice, card);
   else host.prepend(notice, card);
@@ -6269,7 +6563,8 @@ function showView(name) {
     });
   }
   applyReadOnlyUI();
-  if (name === "analysis" || name === "report") mountScanControls(name);
+  if (name === "analysis" || name === "report" || name === "found") mountScanControls(name);
+  if (name === "found") foundLoad(true);
   if (name === "scanrun" || name === "summary") mountRunsCard(name);
   if (name === "report") loadReport(true);
   if (name === "trouble") { if (typeof tsRun === "function") tsRun(); if (typeof tsHistLoad === "function") tsHistLoad(); }

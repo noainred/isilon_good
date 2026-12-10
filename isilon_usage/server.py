@@ -50,6 +50,7 @@ from . import storage_status as storagemod
 from . import auth as authmod
 from . import excludes as exclmod
 from . import mounts as mountsmod
+from . import findfiles as findmod
 from . import pkgfiles
 from . import audit as auditmod
 from . import upgrade as upgrademod
@@ -115,6 +116,11 @@ def _slim_scan_rows(rows):
         r = dict(r)
         ms = mgrmod._json_obj(r.pop("mount_stats", None))
         r["mount_count"] = len([m_ for m_ in (ms or {}).get("mounts") or [] if isinstance(m_, dict)])
+        # 파일 찾기도 수만 남긴다(이름 목록·저장 폴더는 overall.roots 와 /api/find/summary 로)
+        fi = mgrmod.find_info(r)
+        r.pop("opt_find", None)
+        r.pop("find_stats", None)
+        r["find_total"] = fi["total"] if fi else None
         out.append(r)
     return out
 
@@ -209,7 +215,7 @@ OP_PROTECTED_POSTS = frozenset({
     "/api/settings", "/api/schedules/stagger", "/api/audit",
     "/api/scan/delete", "/api/prune", "/api/upgrade/install",
     "/api/troubleshoot/history/clear", "/api/gentest/start",
-    "/api/mounts/check",
+    "/api/mounts/check", "/api/find/probe",
 })
 
 
@@ -1937,6 +1943,38 @@ class ScanController:
             _me = mountsmod.validate(new.get("node_mounts"))
             if _me:
                 return {"ok": False, "_status": 400, "reason": _me}
+        if "find_patterns" in new or "find_mode" in new:      # 파일 찾기: 찾을 이름 검사(사유를 알린다)
+            _fp = new.get("find_patterns", self.settings.get("find_patterns"))
+            if _fp is not None and not isinstance(_fp, (list, tuple, str)):
+                return {"ok": False, "_status": 400, "reason": "찾을 이름 목록이 올바르지 않습니다"}
+            _fs, _fe = findmod.normalize_spec({"patterns": _fp or [],
+                                               "mode": new.get("find_mode", self.settings.get("find_mode"))})
+            if _fe:
+                return {"ok": False, "_status": 400, "reason": _fe}
+        # 파일 찾기 설정의 형식 — 잘못된 값을 조용히 기본값으로 바꾸지 않고 알린다(2.1.0 리뷰)
+        for _k in ("find_case", "find_auto"):
+            if _k in new and not isinstance(new.get(_k), bool):
+                return {"ok": False, "_status": 400, "reason": "%s 는 참/거짓이어야 합니다" % _k}
+        if "find_mode" in new and new.get("find_mode") not in ("exact", "contains"):
+            return {"ok": False, "_status": 400, "reason": "find_mode 는 exact 또는 contains 여야 합니다"}
+        find_dir_note = None
+        if "find_dir" in new:              # 찾은 목록 저장 폴더: 절대 경로 + 실제로 쓸 수 있는지
+            _fd = new.get("find_dir")
+            if _fd is not None and not isinstance(_fd, str):
+                return {"ok": False, "_status": 400, "reason": "find_dir 는 문자열이어야 합니다"}
+            _fd = (_fd or "").strip()
+            if _fd and _fd != (self.settings.get("find_dir") or ""):
+                _pb = findmod.probe_dir(_fd)
+                if not _pb["ok"]:
+                    return {"ok": False, "_status": 400,
+                            "reason": "찾은 목록 저장 폴더(%s): %s" % (_fd, _pb["error"])}
+            if _fd:
+                # 저장은 받되 알린다 — 그 경로를 스캔할 때는 찾기를 할 수 없다(자기 목록을 다시 세게 된다).
+                # 다른 경로를 스캔할 때는 쓸 수 있으므로 거절하지는 않는다.
+                _in = [r for r in self._known_scan_roots() if findmod.inside(_fd, r)]
+                if _in:
+                    find_dir_note = ("찾은 목록 저장 폴더가 스캔 경로(%s) 안쪽입니다 — 그 경로를 스캔할 때는 파일 찾기를 "
+                                     "하지 않습니다." % _in[0])
         # 작업 보호 비밀번호: op_lock(체크) + op_password(새 비번)
         #  - op_lock 거짓 → 보호 해제(비밀번호 제거)
         #  - op_lock 참 + 새 비번 있음 → 설정/변경(+info.MD 기록)
@@ -2024,6 +2062,8 @@ class ScanController:
         if op_changed == "" and self._op_auto:   # 보호 해제 → 비밀번호 없는 상태로 두지 않고 임시로 초기화
             self.ensure_op_password()
         out = {"ok": True, "settings": _public_settings(self.settings)}
+        if find_dir_note:
+            out["note"] = find_dir_note
         if op_changed is not None:
             # 비밀번호가 바뀌면 옛 비밀번호로 받은 세션을 모두 만료 — 바꾼 본인에게만 새 토큰을 준다.
             self._auth.revoke_all()
@@ -2240,7 +2280,7 @@ class ScanController:
 
     # ----- 오토튜닝(최적 프로세스×스레드 자동 측정 → 본 스캔 자동 시작) -----
     def autotune_start(self, *, path=None, secs=None, then_scan=True,
-                       confirm_outside=False, one_file_system=None) -> dict:
+                       confirm_outside=False, one_file_system=None, find=None) -> dict:
         """실제 엔진(pscan)을 짧게 측정해 최적 procs×threads 를 고르고, then_scan 이면
         그 설정으로 본 스캔을 자동 시작한다. 진행은 autotune_status 로 폴링한다."""
         if not path:
@@ -2252,6 +2292,17 @@ class ScanController:
                 return err
             return {"ok": False, "error": err.get("reason")}
         path = os.path.abspath(path)
+        if find is not None and find and not isinstance(find, dict):
+            return {"ok": False, "error": "파일 찾기 설정이 올바르지 않습니다"}
+        if isinstance(find, dict):          # 측정에 시간을 쓰기 전에 찾을 이름·저장 폴더부터 검사한다(본 스캔 시작 때 거절되지 않게)
+            _fsp, _fe = findmod.normalize_spec(find)
+            if _fe:
+                return {"ok": False, "error": _fe}
+            if _fsp is not None and then_scan:
+                _fb = self.find_base_dir()
+                _pb = findmod.probe_dir(_fb, [path])
+                if not _pb["ok"]:
+                    return {"ok": False, "error": "찾은 목록 저장 폴더(%s): %s" % (_fb, _pb["error"])}
         try:
             secs = float(secs) if secs else float(self.settings.get("autotune_secs", 8) or 8)
         except (TypeError, ValueError, OverflowError):
@@ -2285,6 +2336,8 @@ class ScanController:
 
         def _run():
             scan_id = None
+            start_err = None
+            start_note = None
             try:
                 from . import autotune as atmod
                 # 측정 단계는 고정 사다리(단일·8p·8p×8t·16p·16p×8t·32p)를 쓴다.
@@ -2301,13 +2354,17 @@ class ScanController:
                     if pn > 1:        # 병렬이 빠름 → pscan(빠른 용량, 1단계 드릴다운)
                         sr = self.start_scan(path, size_mode=size_mode, engine="pscan",
                                              processes=pn, threads=tn,
-                                             one_file_system=one_file_system)
-                    else:             # 단일이 빠름(빠른 저장소) → threads(상세 트리)
+                                             one_file_system=one_file_system, find=find)
+                    else:             # 단일이 빠름(빠른 저장소) → threads(상세 트리). 파일 찾기를 골랐으면 pscan 으로 돈다
                         sr = self.start_scan(path, size_mode=size_mode, engine="threads",
-                                             one_file_system=one_file_system)
-                    scan_id = sr.get("scan_id")
-                except Exception:  # noqa: BLE001
+                                             one_file_system=one_file_system, find=find)
+                    scan_id = sr.get("scan_id") if sr.get("ok") else None
+                    if not sr.get("ok"):    # 측정은 끝났는데 본 스캔이 시작되지 않았다 — 사유를 남긴다(예전엔 아무 표시 없이 끝났다)
+                        start_err = "측정은 끝났지만 스캔을 시작하지 못했습니다: %s" % (sr.get("reason") or "알 수 없는 이유")
+                    start_note = sr.get("find_note")
+                except Exception as exc:  # noqa: BLE001
                     scan_id = None
+                    start_err = "측정은 끝났지만 스캔을 시작하지 못했습니다: %s" % exc
             with self._autotune_lock:
                 if self._autotune is not None:
                     self._autotune["running"] = False
@@ -2317,8 +2374,11 @@ class ScanController:
                     self._autotune["best"] = best
                     self._autotune["note"] = r.get("note", "")
                     self._autotune["scan_id"] = scan_id
+                    self._autotune["find_note"] = start_note
                     if not r.get("ok"):
                         self._autotune["error"] = r.get("error")
+                    elif start_err:
+                        self._autotune["error"] = start_err
 
         threading.Thread(target=_run, name="autotune", daemon=True).start()
         return {"ok": True, "started": True}
@@ -2644,11 +2704,29 @@ class ScanController:
                            one_file_system=None, engine=None,
                            processes=None, threads=None, confirm_outside=False,
                            auto_restart=False, fold_depth=None, allow_empty=False, exclude=None,
-                           excluded_folder=False, mounts=None) -> dict:
+                           excluded_folder=False, mounts=None, find=None, find_soft=False) -> dict:
         path = os.path.abspath(path)
         ok, err = self.scan_path_check(path, confirm_outside)
         if not ok:
             return err
+        # 파일 찾기(2.1.0): find=None → 설정의 기본 이름(find_auto 를 켰을 때만 — 예약·포털·반복 스캔),
+        # 거짓 → 하지 않음, {"patterns", "case", "mode"} → 그 조건으로
+        find_arg = find
+        find_from_settings = False
+        if find is None:
+            if self.settings.get("find_auto") and self.settings.get("find_patterns"):
+                find = {"patterns": self.settings.get("find_patterns"),
+                        "case": self.settings.get("find_case", True), "mode": self.settings.get("find_mode")}
+                find_from_settings = True
+        elif not find:
+            find = None
+        elif not isinstance(find, dict):
+            return {"ok": False, "reason": "파일 찾기 설정이 올바르지 않습니다"}
+        find_spec, _ferr = findmod.normalize_spec(find)
+        if _ferr:
+            return {"ok": False, "reason": _ferr}
+        find_keep = find_spec               # 반복 스캔의 다음 회차에 넘길 조건(이번에 저장 폴더 문제로 건너뛰어도 유지)
+        find_note = None
         # 제외 디렉터리: 지정하지 않으면 설정(scan_exclude) — 예약·포탈·반복 스캔도 같은 규칙(단일 소스 excludes.py)
         if exclude is None:
             exclude = self.settings.get("scan_exclude") or []
@@ -2694,6 +2772,27 @@ class ScanController:
             engine = self.settings.get("default_engine") or "threads"
         if engine not in ("threads", "pscan"):
             engine = "threads"
+        find_base = None
+        if find_spec is not None and engine != "pscan":
+            # 파일 찾기는 빠른 병렬 스캔(pscan)이 훑는 김에 한다. 화면에서 직접 고른 찾기면 엔진을 바꾸고 알린다.
+            # 설정에서 온 찾기(예약·포털·반복)는 엔진을 바꾸지 않는다 — 폴더 트리 깊이가 달라져 되풀이 스캔의 비교가 깨진다.
+            if find_from_settings:
+                find_spec = None
+                find_note = "파일 찾기는 빠른 병렬 스캔에서만 합니다 — 이번 스캔은 찾기 없이 진행합니다."
+            else:
+                engine = "pscan"
+                find_note = ("파일 찾기는 빠른 병렬 스캔에서만 합니다 — 이번 스캔은 빠른 병렬 스캔으로 진행합니다"
+                             "(폴더별 용량은 1단계까지만 저장됩니다).")
+        if find_spec is not None:
+            find_base = self.find_base_dir()
+            _pb = findmod.probe_dir(find_base, [path])
+            if not _pb["ok"]:
+                _why = "찾은 목록 저장 폴더(%s): %s" % (find_base, _pb["error"])
+                if not (find_from_settings or find_soft):
+                    return {"ok": False, "reason": _why}
+                find_spec = None            # 예약·포털·반복 스캔은 용량 스캔까지 막지 않는다(찾기만 건너뛴다)
+                find_note = _why + " — 이번 스캔은 찾기 없이 진행합니다."
+                self._log("scan start: " + find_note)
         # 분산 마운트(같은 저장소를 다른 노드로 마운트한 경로 — 설정 node_mounts): None=등록된 것 전부,
         # 숫자=앞에서 그 수만큼, 목록=등록된 것 중 그 경로들, 0·빈 목록=쓰지 않음. 빠른 병렬 스캔(pscan)만 쓴다.
         use_mounts = self.pick_mounts(mounts)
@@ -2716,6 +2815,10 @@ class ScanController:
             backend=("pscan" if engine == "pscan" else backend), size_mode=size_mode,
         )
         readonly = _path_readonly(path) if self.settings.get("check_readonly", True) else None
+        find_cfg = None
+        if find_spec is not None:           # 스캔마다 따로 저장한다: <저장 폴더>/<스캔 번호>_<시작한 날>
+            find_cfg = {"spec": find_spec,
+                        "dir": os.path.join(find_base, "%04d_%s" % (scan_id, time.strftime("%Y-%m-%d")))}
         if auto_restart:                    # 완료(done) 시 같은 설정으로 자동 재시작(반복)
             with self._lock:
                 self._auto_restart[scan_id] = {
@@ -2723,10 +2826,13 @@ class ScanController:
                     "one_file_system": one_file_system, "engine": engine,
                     "processes": processes, "threads": threads, "exclude": list(exclude),
                     "mounts": list(use_mounts),
+                    # 파일 찾기: 직접 고른 조건이면 그대로, 설정에서 온 것이면 다음에도 설정을 다시 읽는다(None)
+                    "find": None if (find_arg is None) else (find_keep or False),
                 }
             self._save_auto_restart()       # 재시작·업그레이드 후에도 반복이 살아남도록 디스크에 기록
-        self._log("scan #%d start: %s (engine=%s, backend=%s, size=%s, x=%s, ro=%s, loop=%s)" % (
-            scan_id, path, engine, backend, size_mode, one_file_system, readonly, auto_restart))
+        self._log("scan #%d start: %s (engine=%s, backend=%s, size=%s, x=%s, ro=%s, loop=%s%s)" % (
+            scan_id, path, engine, backend, size_mode, one_file_system, readonly, auto_restart,
+            (", find=%d개 이름 → %s" % (len(find_spec["patterns"]), find_cfg["dir"])) if find_cfg else ""))
         # 이번 시작에 사용한 파라미터 + 적용된 변수를 기억한다(다음 시작 폼 복원·참고용).
         try:
             merged = dict(self.settings)
@@ -2750,7 +2856,8 @@ class ScanController:
         if engine == "pscan":
             self._launch_pscan(scan_id, db_path, path, size_mode,
                                processes=processes, threads=threads,
-                               one_file_system=one_file_system, exclude=exclude, mounts=use_mounts)
+                               one_file_system=one_file_system, exclude=exclude, mounts=use_mounts,
+                               find=find_cfg)
         else:
             self._launch(scan_id, db_path, path, backend, size_mode,
                          one_file_system, resume=False, fold_depth=fold_depth, exclude=exclude)
@@ -2762,7 +2869,32 @@ class ScanController:
                 # 분산 마운트: 쓰는 마운트·쓰지 않는 마운트(사유)·서로 다른 연결 수 — 화면이 시작 직후 알린다
                 "mounts": ({"use": [e["mount"] for e in mounts_info["use"]], "dropped": mounts_info["dropped"],
                             "distinct": mounts_info["distinct"]} if mounts_info else None),
-                "mounts_note": mounts_note}
+                "mounts_note": mounts_note,
+                # 파일 찾기: 이번 스캔의 조건·저장 폴더(안 하면 None)와 알림(엔진을 바꿨거나 찾기를 건너뛴 사유)
+                "find": find_cfg, "find_note": find_note}
+
+    def _known_scan_roots(self) -> list:
+        """지금까지 스캔한 경로(중복 없이, 최근 것부터 최대 200개)."""
+        out: list = []
+        try:
+            mc = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
+            try:
+                for r in mc.execute("SELECT root_path FROM scans ORDER BY id DESC LIMIT 2000"):
+                    p = dbmod.fs_text(r[0])
+                    if p and p not in out:
+                        out.append(p)
+                        if len(out) >= 200:
+                            break
+            finally:
+                mc.close()
+        except Exception:  # noqa: BLE001 — 관리 DB 가 아직 없음
+            pass
+        return out
+
+    def find_base_dir(self) -> str:
+        """찾은 파일 목록을 저장하는 폴더(설정 find_dir, 비어 있으면 <데이터 폴더>/found). 스캔마다 그 아래에 따로 둔다."""
+        d = (self.settings.get("find_dir") or "").strip()
+        return d or os.path.join(self.data_dir, "found")
 
     def pick_mounts(self, mounts) -> list:
         """이번 스캔에 쓸 분산 마운트(등록된 경로) 목록. None·빈 문자열=등록된 것 전부, 참/거짓=전부/없음,
@@ -2870,7 +3002,7 @@ class ScanController:
 
     def _launch_pscan(self, scan_id, db_path, path, size_mode,
                       processes=None, threads=None, one_file_system=False, resume=False, exclude=None,
-                      mounts=None) -> None:
+                      mounts=None, find=None) -> None:
         """멀티프로세스(pscan) 엔진으로 '빠른 용량' 스캔을 실행한다.
 
         GIL 우회로 스레드 대비 처리량이 크게 오른다(측정 4워커 5.48배). 깊은 트리는
@@ -2884,7 +3016,9 @@ class ScanController:
                 mc = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
                 mgrmod.update_scan(mc, scan_id, opt_one_fs=1 if one_file_system else 0,
                                    opt_exclude=json.dumps(list(exclude or []), ensure_ascii=False),
-                                   opt_mounts=json.dumps(list(mounts or [])))   # 재개도 같은 마운트 목록으로
+                                   opt_mounts=json.dumps(list(mounts or [])),   # 재개도 같은 마운트 목록으로
+                                   # 파일 찾기 조건·저장 폴더(재개도 같은 조건·같은 폴더로) — ASCII 로 저장(비 UTF-8 이름 대비)
+                                   opt_find=json.dumps(find) if find else None, find_stats=None)
                 mc.commit(); mc.close()
             except Exception:  # noqa: BLE001
                 pass
@@ -3012,6 +3146,14 @@ class ScanController:
                     except Exception:  # noqa: BLE001
                         pass
 
+                def _find_stats(f_, complete):
+                    """찾은 수를 기록용 JSON 으로(화면·포털이 읽는 값 — manager.find_info)."""
+                    return json.dumps({"n": list(f_.get("n") or []), "total": int(f_.get("total") or 0),
+                                       "bytes": int(f_.get("bytes") or 0), "parts": int(f_.get("parts") or 0),
+                                       "patterns": f_.get("patterns") or (find or {}).get("spec", {}).get("patterns"),
+                                       "err": f_.get("err"), "ok": f_.get("ok", True) is not False,
+                                       "lost": int(f_.get("lost") or 0), "complete": bool(complete)})
+
                 def _prog(p):
                     # parallel_scan 이 ≥1초 간격으로 호출(워커 보고를 모아서) — 작업 단위 완료 때만이
                     # 아니라 큰 디렉터리 안에서도 파일 수/바이트/현재 경로가 올라온다.
@@ -3036,6 +3178,9 @@ class ScanController:
                     cur_dir = dbmod.db_text(cur["dir"]) if cur else (wdirs[0] if wdirs else None)
                     cur_info = (json.dumps({"dir": cur_dir, "in_secs": round(float(cur.get("in_secs") or 0), 1),
                                             "stale_secs": round(float(cur.get("stale_secs") or 0), 1)}) if cur else None)
+                    _fx = {}
+                    if p.get("find"):              # 지금까지 찾은 수(끝난 단위 + 도는 단위가 알린 수)
+                        _fx["find_stats"] = _find_stats(p["find"], False)
                     if dir_secs and tpp == 1:
                         # 응답 없는 워커(마지막 소식이 제한 시간보다 오래됨 — 커널 안에서 멈춘 것) → 그 폴더를 강제로 건너뛴다.
                         # 살아 있는 워커는 폴더를 열 때와 목록을 읽는 중 0.5초마다 소식을 남기므로, 느린 것과 멈춘 것이 구분된다.
@@ -3053,7 +3198,7 @@ class ScanController:
                                            scanned_bytes=int(p.get("bytes", 0) or 0),
                                            # 활성 시간(재개 합산) — 중지·비정상 종료해도 소요 시간이 남는다
                                            active_elapsed=float(p.get("active_secs") or 0),
-                                           current_dir=cur_dir, cur_info=cur_info)
+                                           current_dir=cur_dir, cur_info=cur_info, **_fx)
                         c.commit(); c.close()
                     except Exception:  # noqa: BLE001
                         pass
@@ -3081,7 +3226,9 @@ class ScanController:
                                              skip_direct=[x.get("path") for x in prev_skipped
                                                           if x.get("direct") and x.get("forced") and x.get("path")],
                                              # 단위별 결과 저장 — 중지·재시작 뒤 끝난 단위는 건너뛴다
-                                             checkpoint={"db": db_path, "run_id": run_id})
+                                             checkpoint={"db": db_path, "run_id": run_id},
+                                             # 파일 찾기(없으면 None) — 훑는 김에 이름을 견줘 목록을 저장 폴더에 남긴다
+                                             find=find or None)
                 if not res.get("ok"):
                     raise RuntimeError(res.get("error") or "pscan 실패")
                 pscanmod.write_run_db(db_path, path, res, size_mode=size_mode,
@@ -3112,6 +3259,11 @@ class ScanController:
                 c = dbmod.connect(mdb)
                 if fs_source:
                     mgrmod.update_scan(c, scan_id, fs_source=fs_source)
+                if res.get("find"):          # 파일 찾기 최종 값(중지·워커 실패면 complete=False — 일부만 찾았다)
+                    mgrmod.update_scan(c, scan_id, find_stats=_find_stats(res["find"], res.get("complete")))
+                    self._log("pscan #%d 파일 찾기: %d개(목록 %s)%s" % (
+                        scan_id, int(res["find"].get("total") or 0), res["find"].get("dir"),
+                        (" — " + str(res["find"].get("err"))) if res["find"].get("err") else ""))
                 if fin_status == "paused":   # 중지 결과는 하한값 — 화면의 '부분 값' 배지(threads 의 멈춘 자료 집계와 같은 칸)
                     mgrmod.update_scan(c, scan_id, partial_agg_at=time.time())
                 mgrmod.update_scan(c, scan_id, status=fin_status, phase=fin_status, error=fin_err,
@@ -3213,7 +3365,7 @@ class ScanController:
                                 engine=ar_cfg["engine"], processes=ar_cfg["processes"],
                                 threads=ar_cfg["threads"], confirm_outside=True,
                                 auto_restart=True, exclude=ar_cfg.get("exclude"),
-                                mounts=ar_cfg.get("mounts"))
+                                mounts=ar_cfg.get("mounts"), find=ar_cfg.get("find"), find_soft=True)
             from . import notify as notifymod
             webhook = self.settings.get("notify_webhook", "")
             if webhook:
@@ -3397,9 +3549,14 @@ class ScanController:
                 r_mounts = []
             _reg = mountsmod.normalize(self.settings.get("node_mounts"))
             r_mounts = [m_ for m_ in r_mounts if m_ in _reg]   # 그 사이 설정에서 뺀 마운트는 쓰지 않는다
+            # 파일 찾기도 시작 때 조건·저장 폴더로 이어 간다(끝난 단위의 목록은 그대로, 남은 단위만 더한다)
+            r_find = mgrmod._json_obj(dict(row).get("opt_find"))
+            if not (r_find and isinstance(r_find.get("spec"), dict) and r_find["spec"].get("patterns")
+                    and isinstance(r_find.get("dir"), str)):
+                r_find = None
             self._launch_pscan(scan_id, row["db_path"], dbmod.fs_text(row["root_path"]), row["size_mode"],
                                one_file_system=bool(dict(row).get("opt_one_fs") or 0),
-                               resume=_ck, exclude=r_excl, mounts=r_mounts)
+                               resume=_ck, exclude=r_excl, mounts=r_mounts, find=r_find)
         else:
             # 시작 때 옵션으로 이어 간다(예전엔 one_file_system 이 항상 False → 재개분이 하위 마운트로 넘어가
             # 과대 계상, fold/max_depth 는 현재 설정값). 옛 스캔(opt_* 없음)은 기존처럼 설정값.
@@ -4429,6 +4586,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if path.startswith("/api/find/"):   # 파일 찾기 결과(읽기 전용) — 요약·폴더별 묶음·목록·내려받기
+                self._find_api(mconn, path, qs)
+                return
+
             if path == "/api/mountstats":   # 고른 스캔의 분산 마운트별 처리량(없으면 null)
                 _sid = self._query_int(qs, "scan")
                 _row = mgrmod.get_scan(mconn, _sid) if _sid is not None else None
@@ -4577,6 +4738,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         "port": getattr(self, "bound_port", None),
                         "have_psutil": monmod.have_psutil(),
                         "can_scan": self.controller is not None,
+                        # 파일 찾기: 지금 쓰는 저장 폴더와, 설정을 비웠을 때의 기본 폴더(화면 안내용)
+                        "find_base": (self.controller.find_base_dir() if self.controller is not None else None),
+                        "find_default": os.path.join(os.path.abspath(self.data_dir), "found"),
                     },
                 })
                 return
@@ -4635,6 +4799,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                          **_idle_resources()))
                     return
                 scan_meta = dict(row)
+                _fi = mgrmod.find_info(scan_meta)      # 찾기 조건·통계 원문(이름이 많으면 수십 KB)은 싣지 않는다 — 수만
+                scan_meta.pop("opt_find", None)
+                scan_meta.pop("find_stats", None)
+                scan_meta["find_total"] = _fi["total"] if _fi is not None else None
                 db_path = scan_meta["db_path"]
                 if not os.path.exists(db_path):
                     self._send_json({"ok": False, "reason": "initializing",
@@ -5115,6 +5283,107 @@ class DashboardHandler(BaseHTTPRequestHandler):
         finally:
             mconn.close()
 
+    def _find_api(self, mconn, path: str, qs: dict) -> None:
+        """파일 찾기 결과 조회. 찾은 목록은 스캔마다 저장 폴더의 조각 파일에 있다(findfiles.py) — 폴더별 묶음은
+        장부만 읽고, 줄 단위 목록은 필요한 조각만 읽는다(찾은 파일이 수억 개여도 한 번에 다 읽지 않는다)."""
+        if path == "/api/find/scans":       # 파일 찾기를 한 스캔 목록(최신순)
+            out = []
+            for r in mgrmod.list_scans(mconn):
+                r = dict(r)
+                fi = mgrmod.find_info(r)
+                if fi is None:
+                    continue
+                out.append({"scan_id": r["id"], "root_path": dbmod.fs_text(r["root_path"]),
+                            "status": r.get("status"), "started_at": r.get("started_at"),
+                            "finished_at": r.get("finished_at"), "total": fi["total"],
+                            "complete": fi["complete"], "patterns": fi["patterns"]})
+            out.sort(key=lambda x: -int(x["scan_id"]))
+            self._send_json({"ok": True, "scans": out})
+            return
+        sid = self._query_int(qs, "scan")
+        if sid is None and (qs.get("scan", [""])[0] or "").strip():
+            self._send_json({"ok": False, "reason": "scan 은 숫자여야 합니다."}, status=400)
+            return
+        row = None
+        if sid is not None:
+            row = mgrmod.get_scan(mconn, sid)
+            if row is None:
+                self._send_json({"ok": False, "reason": "그 스캔이 없습니다."}, status=404)
+                return
+        else:                               # 고르지 않았으면 파일 찾기를 한 가장 최근 스캔
+            for r in sorted(mgrmod.list_scans(mconn), key=lambda x: -int(x["id"])):
+                if mgrmod.find_info(dict(r)) is not None:
+                    row = r
+                    break
+        fi = mgrmod.find_info(dict(row)) if row is not None else None
+        if fi is None or not fi.get("dir"):
+            if path == "/api/find/export":  # 내려받기는 빈 JSON 을 CSV 로 주지 않는다
+                self._send_json({"ok": False, "reason": "이 스캔은 파일 찾기를 하지 않았습니다."}, status=404)
+                return
+            self._send_json({"ok": True, "scan_id": (int(row["id"]) if row is not None else None), "find": None})
+            return
+        row = dict(row)
+        root = dbmod.fs_text(row["root_path"])
+        fdir = fi["dir"]
+        base = {"ok": True, "scan_id": int(row["id"]), "root_path": root, "status": row.get("status")}
+        if path == "/api/find/summary":
+            base["find"] = fi
+            base["running"] = row.get("status") in ("discovering", "sizing")
+            base["started_at"] = row.get("started_at")
+            base["finished_at"] = row.get("finished_at")
+            self._send_json(base)
+            return
+        sub = (qs.get("path", [""])[0] or "").strip() or root
+        if sub != root:
+            if ".." in sub.split("/") or not sub.startswith("/"):
+                self._send_json({"ok": False, "reason": "스캔 경로 밖입니다."}, status=400)
+                return
+            sub = sub.rstrip("/") or "/"
+        if not findmod.inside(sub, root):
+            self._send_json({"ok": False, "reason": "스캔 경로 밖입니다."}, status=400)
+            return
+        pidx = self._query_int(qs, "pi")
+        if pidx is not None and not (0 <= pidx < len(fi["patterns"])):
+            pidx = None
+        if path == "/api/find/tree":
+            res = findmod.rollup(fdir, sub, pidx)
+            base.update(path=sub, direct=res["direct"], children=res["children"], rest=res["rest"],
+                        total=res["total"], partial=res["partial"],
+                        parent=(os.path.dirname(sub.rstrip("/")) if sub != root else None))
+            self._send_json(base)
+            return
+        if path == "/api/find/list":
+            off = max(0, self._query_int(qs, "offset") or 0)
+            lim = max(1, min(500, self._query_int(qs, "limit") or 100))
+            info: dict = {}
+            rows = findmod.list_found(fdir, sub, pidx, off, lim + 1, info=info)
+            # timeout: 읽기 시간 상한에 걸려 이 쪽을 다 채우지 못했다(아주 뒤쪽 — CSV 로 내려받도록 화면이 안내한다)
+            base.update(path=sub, offset=off, limit=lim, more=len(rows) > lim, rows=rows[:lim],
+                        timeout=bool(info.get("timeout")))
+            self._send_json(base)
+            return
+        if path == "/api/find/export":
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition",
+                                 'attachment; filename="found_scan%d.csv"' % int(row["id"]))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                buf, size = [], 0               # 줄마다 쓰지 않고 모아서(약 256KB) 쓴다
+                for line in findmod.iter_csv(fdir, sub, pidx):
+                    buf.append(line)
+                    size += len(line)
+                    if size >= 262144:
+                        self.wfile.write("".join(buf).encode("utf-8"))
+                        buf, size = [], 0
+                if buf:
+                    self.wfile.write("".join(buf).encode("utf-8"))
+            except OSError:
+                pass  # 내려받는 도중 연결이 끊김
+            return
+        self._send_json({"ok": False, "reason": "unknown_endpoint"}, status=404)
+
     def _export(self, row, *, fmt: str = "csv") -> None:
         """선택한 스캔의 디렉터리 집계를 CSV/JSON 으로 스트리밍 다운로드.
 
@@ -5421,8 +5690,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     # '제외해 둔 폴더만 따로 스캔' — 그 폴더 자신에 맞는 규칙은 이 스캔에서 뺀다(1.99.51)
                     excluded_folder=_truthy(body.get("excluded_folder")),
                     mounts=body.get("mounts"),           # 분산 마운트(None=설정대로, 숫자=앞에서 그 수만큼, 0=안 씀)
+                    # 파일 찾기(None=설정대로, false=안 함, {"patterns", "case", "mode"}=그 조건)
+                    find=body.get("find"),
                 )
                 self._send_json(result, status=200 if result.get("ok") else 400)
+                return
+
+            if path == "/api/find/probe":     # 찾은 목록 저장 폴더를 쓸 수 있는지 확인(설정 화면, 로그인 필요)
+                _fd = body.get("dir")
+                _fd = _fd.strip() if isinstance(_fd, str) else ""
+                _fd = _fd or self.controller.find_base_dir()
+                res = findmod.probe_dir(_fd)
+                res["dir"] = _fd
+                self._send_json(res, status=200 if res.get("ok") else 400)
                 return
 
             if path == "/api/mounts/check":   # 분산 마운트 확인 — 이 스캔 경로와 같은 폴더인지(설정 화면, 로그인 필요)
@@ -5498,6 +5778,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     confirm_outside=_truthy(body.get("confirm_outside")),
                     one_file_system=(None if body.get("one_file_system") is None
                                      else _truthy(body.get("one_file_system"))),
+                    find=body.get("find"),      # 파일 찾기(본 스캔에 그대로 넘긴다)
                 )
                 self._send_json(res, status=200 if res.get("ok") else 400)
                 return

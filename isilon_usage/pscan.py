@@ -26,6 +26,7 @@ import time
 from typing import Callable, List, Optional
 
 from . import excludes as _excl
+from . import findfiles as _find
 
 # 마운트·전송 문제로 볼 오류 번호 — 권한 없음·없는 파일처럼 '어느 마운트로 가도 같은' 오류와 구분한다. 분산 마운트로 훑던
 # 단위에서 나오면 그 단위의 값은 버리고 기본 경로로 다시 훑는다(스캔 도중 죽은 마운트의 작은 값을 받아들이지 않게 —
@@ -307,6 +308,41 @@ class _Skips:
         return True
 
 
+# ---- 파일 찾기(2.1.0) ----
+# 워커 프로세스는 한 번에 단위 하나를 훑는다 — 그 단위의 목록 쓰기(findfiles.UnitWriter)를 여기에 둔다.
+# 진행 보고가 '지금까지 찾은 수'를 함께 보내고(화면에 실시간 표시), 단위가 예외로 끝나면 비운다.
+_FIND_CUR = [None]
+
+
+def _find_open(opts, path: str):
+    """이 단위의 목록 쓰기 — 찾기를 안 하면 None(파일마다 드는 비용은 `is not None` 비교 하나)."""
+    spec = _opt(opts, "find", None)
+    part = _opt(opts, "find_part", None)
+    fw = None
+    if spec and part:
+        try:
+            fw = _find.UnitWriter(spec, part, path)
+        except Exception:  # noqa: BLE001 — 찾기 준비 실패가 용량 스캔을 막지 않는다
+            fw = None
+    _FIND_CUR[0] = fw
+    return fw
+
+
+def _find_close(fw):
+    _FIND_CUR[0] = None
+    if fw is None:
+        return None
+    try:
+        return fw.close()
+    except Exception as e:  # noqa: BLE001 — 찾기 쪽 오류가 용량 결과를 막지 않는다(센 수는 넘기고 목록은 없음으로)
+        try:
+            fw.abort()
+        except Exception:  # noqa: BLE001
+            pass
+        return {"n": list(fw.n), "b": list(fw.b), "file": None, "err": "%s: %s" % (type(e).__name__, e),
+                "part": fw.part, "lost": max(0, sum(fw.n))}
+
+
 def _maybe_report(unit: str, files: int, nbytes: int, cur_dir: str, force: bool = False) -> None:
     q = _PROG_Q
     if q is None:
@@ -315,8 +351,10 @@ def _maybe_report(unit: str, files: int, nbytes: int, cur_dir: str, force: bool 
     if not force and (now - _PROG_LAST[0]) < REPORT_SECS:
         return
     _PROG_LAST[0] = now
+    fw = _FIND_CUR[0]
     try:
-        q.put_nowait((os.getpid(), unit, int(files), int(nbytes), cur_dir, now))
+        q.put_nowait((os.getpid(), unit, int(files), int(nbytes), cur_dir, now,
+                      tuple(fw.n) if fw is not None else None))
     except Exception:  # noqa: BLE001 — 큐가 차거나 닫혔으면 이번 보고는 버린다
         pass
 
@@ -432,6 +470,13 @@ def scan_subtree(path: str, size_mode: str = "disk", per_file_work: int = 0,
     try:
         return _scan_unit(path, size_mode, per_file_work, threads, recursive, deadline, opts)
     finally:
+        fw = _FIND_CUR[0]
+        _FIND_CUR[0] = None
+        if fw is not None:                     # 예외로 끝난 단위 — 쓰던 찾기 조각을 치운다(정상 종료면 이미 비어 있다)
+            try:
+                fw.abort()
+            except Exception:  # noqa: BLE001
+                pass
         _idle_slot(opts)
 
 
@@ -482,6 +527,8 @@ def _scan_unit(path: str, size_mode: str = "disk", per_file_work: int = 0,
     except OSError:
         pass
     sk = _Skips(opts, path)
+    fw = _find_open(opts, path)                    # 파일 찾기(없으면 None)
+    fm = fw.match if fw is not None else None
     _maybe_report(path, 0, 0, path, force=True)    # 시작 보고 — 단위가 돌기 시작했음을 알린다
     stack = [path]
     while stack:
@@ -504,6 +551,8 @@ def _scan_unit(path: str, size_mode: str = "disk", per_file_work: int = 0,
         lb = lf = le = lx = 0
         lxp: list = []
         subs: list = []
+        lm: list = []                              # 이 폴더에서 찾은 파일(목록을 끝까지 읽은 뒤에 확정)
+        fblk = None
         skip_why = None
         t_dir = time.time() if sk.limit else 0.0
         hl.begin()
@@ -545,6 +594,13 @@ def _scan_unit(path: str, size_mode: str = "disk", per_file_work: int = 0,
                                 eb = hl.bytes_for(st, eb)
                             lb += eb
                             lf += 1
+                            if fm is not None:
+                                _pi = fm(e.name)
+                                if _pi >= 0:
+                                    lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi, st.st_mode))
+                                    if len(lm) >= _find.FLUSH_ITEMS:   # 한 폴더에서 아주 많이 찾으면 그때그때 적는다
+                                        fblk = fw.add(fblk, d, lm)
+                                        lm = []
                             if per_file_work:          # 파일당 처리 비용 모사(벤치 전용)
                                 for k in range(per_file_work):
                                     acc += k * k
@@ -564,9 +620,13 @@ def _scan_unit(path: str, size_mode: str = "disk", per_file_work: int = 0,
         if skip_why:
             # 목록을 읽던 폴더를 건너뛴다 — 여기서 센 값·찾은 하위 폴더·처음 본 하드링크를 모두 버린다(센 것 없음)
             hl.rollback()
+            if fw is not None:
+                fw.cancel(fblk)                    # 이 폴더에서 찾은 것도 버린다(센 것 없음과 같게)
             if sk.record(d, skip_why):
                 n_excl += 1
             continue
+        if lm:
+            fw.add(fblk, d, lm)
         total_bytes += lb
         files += lf
         errors += le
@@ -580,7 +640,7 @@ def _scan_unit(path: str, size_mode: str = "disk", per_file_work: int = 0,
     sk.idle()
     _maybe_report(path, files, total_bytes, path, force=True)
     return (path, total_bytes, files, dirs, errors, hl.open(), spilled, time.time() - t_unit, n_excl, xpaths,
-            root_err, sk.dropped)
+            root_err, sk.dropped, _find_close(fw))
 
 
 def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
@@ -614,6 +674,8 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
     tot["x"] = 0
     xpaths: list = []
     sk = _Skips(opts, path)                     # 건너뛰기(목록 갱신·기록은 락 안에서)
+    fw = _find_open(opts, path)                 # 파일 찾기(없으면 None) — 쓰기는 자체 락으로 스레드 안전
+    fm = fw.match if fw is not None else None
     _maybe_report(path, 0, 0, path, force=True)
 
     def worker():
@@ -635,6 +697,8 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
             lxp = []
             subs = []
             links = []                          # (st, eb) — 하드링크는 공유 집합이라 락 안에서 판정
+            lm = []                             # 이 폴더에서 찾은 파일
+            fblk = None
             stat_failed = False
             with lock:
                 skip_why = "manual" if (sk.live() and sk.hit(d)) else None
@@ -688,6 +752,14 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                                 else:
                                     lb += eb
                                 lf += 1
+                                if fm is not None:
+                                    _pi = fm(e.name)
+                                    if _pi >= 0:
+                                        lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi,
+                                                   st.st_mode))
+                                        if len(lm) >= _find.FLUSH_ITEMS:
+                                            fblk = fw.add(fblk, d, lm)
+                                            lm = []
                                 if (lf & 4095) == 0:
                                     with lock:   # 큰 디렉터리 안에서도 진행 보고 + 시간상자
                                         _maybe_report(path, tot["f"] + lf, tot["b"] + lb, d)
@@ -702,6 +774,11 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
                     le += 1
                 if d == path or _mount_trouble(_e):
                     tot["rerr"] = 1             # 단위 루트 목록을 못 읽었거나 마운트·전송 오류
+            if fw is not None:                  # 찾은 것 확정/버림 — 파일 쓰기라 스캔 락 밖에서
+                if skip_why:
+                    fw.cancel(fblk)
+                elif lm:
+                    fw.add(fblk, d, lm)
             with lock:                          # 카운터/큐/하드링크만 — 짧게
                 if skip_why:
                     # 목록을 읽던 폴더를 건너뛴다 — 여기서 센 값·찾은 하위 폴더를 모두 버린다(센 것 없음)
@@ -756,7 +833,7 @@ def _scan_subtree_threaded(path: str, size_mode: str, threads: int,
     sk.idle()
     _maybe_report(path, tot["f"], tot["b"], path, force=True)
     return (path, tot["b"], tot["f"], tot["d"], tot["e"], hl.open(), spilled, time.time() - t_unit, tot["x"], xpaths,
-            bool(tot["rerr"]), sk.dropped)
+            bool(tot["rerr"]), sk.dropped, _find_close(fw))
 
 
 def _remap(child: str, root: str, node_mount: str) -> str:
@@ -783,13 +860,19 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
     exc = _excl.Matcher(_opt(opts, "exclude", ()))
     stat_failed = False
     sk = _Skips(opts, path)
+    fw = _find_open(opts, path)                    # 파일 찾기(없으면 None)
+    fm = fw.match if fw is not None else None
+    lm: list = []
+    fst = [None]                                   # 이 폴더의 찾기 블록(건너뛰면 버린다)
     _maybe_report(path, 0, 0, path, force=True)
 
     def _skipped(why):
         # 직속 파일만 세는 단위를 건너뜀 — 센 값을 버린다. 하위 폴더는 따로 단위라 여기서 정하지 않는다(":direct")
         sk.record(path, why + ":direct")
         sk.idle()
-        return (path, 0, 0, 0, 0, {}, [], time.time() - t_unit, 1, [], False, sk.dropped)
+        if fw is not None:
+            fw.cancel(fst[0])                      # 찾은 것도 버린다
+        return (path, 0, 0, 0, 0, {}, [], time.time() - t_unit, 1, [], False, sk.dropped, _find_close(fw))
     if sk.live() and sk.hit(path):
         return _skipped("manual")
     sk.enter(path, True)
@@ -826,6 +909,13 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
                             eb = hl.bytes_for(st, eb)
                         total_bytes += eb
                         files += 1
+                        if fm is not None:
+                            _pi = fm(e.name)
+                            if _pi >= 0:
+                                lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi, st.st_mode))
+                                if len(lm) >= _find.FLUSH_ITEMS:
+                                    fst[0] = fw.add(fst[0], path, lm)
+                                    lm = []
                         if (files & 4095) == 0:
                             _maybe_report(path, files, total_bytes, path)
                             if _expired(deadline):
@@ -839,8 +929,10 @@ def _scan_shallow(path: str, size_mode: str, deadline: float = 0.0,
             errors += 1
         root_err = True
     sk.idle()
+    if lm:
+        fw.add(fst[0], path, lm)
     return (path, total_bytes, files, 1, errors, hl.open(), [], time.time() - t_unit, n_excl, xpaths, root_err,
-            sk.dropped)
+            sk.dropped, _find_close(fw))
 
 
 def _peek_subdirs(upath: str, ref_dev, exclude):
@@ -1155,7 +1247,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                   one_file_system: bool = False, hardlink_dedup: bool = True,
                   spill_secs: float = 2.0, exclude=None, stop_event=None,
                   checkpoint: Optional[dict] = None, skip_ctl=None, skip_dir_secs: float = 0.0,
-                  skip_direct=None) -> dict:
+                  skip_direct=None, find: Optional[dict] = None) -> dict:
     """root 를 1단계 자식 단위로 쪼개 processes 개 프로세스로 병렬 스캔한다.
 
     node_mounts: root 와 같은 디렉터리를 가리키는 다른 마운트 경로들(분산 마운트 — 같은 저장소를 다른 노드로 마운트).
@@ -1179,6 +1271,10 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
     강제로 건너뛴 경우 — 하위 폴더 단위는 그대로 훑는다. 제외 규칙으로 빼면 하위까지 빠져 값이 어긋난다).
     checkpoint={"db", "run_id"}: 단위가 끝날 때마다 결과를 저장하고, 같은 run 의 저장분이 있으면 끝난 단위를 건너뛰고
     남은 단위만 이어서 훑는다(중지·비정상 종료 뒤 재개). 도는 중이던 단위는 처음부터 다시 훑는다.
+    find={"spec": {"patterns", "case", "mode"}, "dir": 저장 폴더, "min_free": 바이트}: 훑는 김에 파일 이름을 찾아
+    그 목록을 저장 폴더에 남긴다(findfiles.py). 워커가 단위마다 조각 파일을 쓰고, 코디네이터는 단위가 끝날 때 합계만
+    받는다 — 용량 값을 합치는 바로 그 자리에서 받아들이므로, 버려지는 단위(분산 마운트 장애로 다시 훑기·중지로 끝낸
+    워커)의 찾은 목록도 함께 버려져 겹치지 않는다. 결과의 "find" 에 요약, 진행 보고의 "find" 에 지금까지 찾은 수.
     """
     root = os.path.abspath(root)
     if not os.path.isdir(root):
@@ -1284,6 +1380,15 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
     def _acc(top):
         return top_acc.setdefault(top, [0, 0, 0, 0, 0, 0.0, 0])
 
+    # ---- 파일 찾기: 저장 폴더 준비(재개면 끝난 단위의 값만 이어받는다). 오토튜닝(시간상자)에선 하지 않는다 ----
+    fcol = None
+    if find and find.get("spec") and find.get("dir") and not deadline:
+        fcol = _find.Collector(find["spec"], find["dir"], find.get("min_free"))
+        if fcol.start({u["id"] for u in resumed["units"] if u["state"] == "done"}
+                      if resumed is not None else None):
+            opts["find"] = fcol.worker_spec()
+    f_on = fcol is not None and fcol.ok
+
     units: list = []            # [(논리 경로, 1단계 폴더, 재귀 여부, 저장 id 또는 None)]
     resumed_dropped: list = []
     resumed_direct: list = []
@@ -1352,6 +1457,15 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
         child_dirs: List[str] = []
         root_dev = None
         root_hl = _HardLinks()
+        fw_root = None             # 루트 직속 파일의 찾기(코디네이터가 직접 훑으므로 여기서 견준다)
+        if f_on:
+            try:
+                fw_root = _find.UnitWriter(opts["find"], _find.ROOT_UID, root)
+            except Exception:  # noqa: BLE001
+                fw_root = None
+        fm_root = fw_root.match if fw_root is not None else None
+        root_lm: list = []
+        root_blk = None
         try:
             rst = os.stat(root)   # 루트가 심볼릭 링크면 대상 폴더 — 단위 스캔·threads 엔진과 같게(23회차 점검: 링크 자체 95B)
             total_bytes += _entry_bytes(rst, size_mode)
@@ -1379,12 +1493,29 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                                 eb = root_hl.bytes_for(st, eb)
                             total_bytes += eb
                             total_files += 1
+                            if fm_root is not None:
+                                _pi = fm_root(e.name)
+                                if _pi >= 0:
+                                    root_lm.append((e.name, st.st_size, int(st.st_mtime), st.st_uid, _pi,
+                                                    st.st_mode))
+                                    if len(root_lm) >= _find.FLUSH_ITEMS:
+                                        root_blk = fw_root.add(root_blk, root, root_lm)
+                                        root_lm = []
                             if (total_files & 4095) == 0 and _expired(deadline):
                                 break                      # 루트 직속 파일이 거대해도 시간상자 준수
                     except OSError:
                         errors += 1
         except OSError as exc_:
+            if fw_root is not None:
+                fcol.discard(_find_close(fw_root))
+            if fcol is not None:
+                fcol.finish(False)
             return {"ok": False, "error": "%s: %s" % (type(exc_).__name__, exc_)}
+        if fw_root is not None:
+            # 저장분(체크포인트)을 만들기 전에 확정한다 — 그 사이에 죽으면 저장분이 없어 처음부터 다시 훑는다(빠짐 없음)
+            if root_lm:
+                fw_root.add(root_blk, root, root_lm)
+            fcol.accept(_find.ROOT_UID, root, root, False, _find_close(fw_root))
         # 단위 간 하드링크 중복 차감: 먼저 끝난 단위(또는 루트 직속 파일)가 용량을 갖고, 나중 단위는 차감한다.
         hl_seen = set(root_hl.open().keys())
         root_x = n_excl[0]                             # 루트 바로 아래 제외 폴더 수
@@ -1570,6 +1701,8 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     _o = _opts_for(nm)
                     if _o["spill_secs"]:               # 단위가 많아질수록 다시 나누기까지 더 기다린다(단위 수 폭증 방지)
                         _o = dict(_o, spill_secs=_o["spill_secs"] * (1.0 + len(units) / 5000.0))
+                    if f_on:                           # 찾은 목록의 조각 이름 — 단위 id 로(다시 훑으면 덮어쓴다)
+                        _o = dict(_o, find_part=fcol.part_name(uid))
                     try:
                         f = ex.submit(scan_subtree, sp, size_mode, 0, tpp if rec else 1, rec, deadline, _o)
                     except (RuntimeError, OSError) as exc_:   # BrokenProcessPool(워커가 죽음)도 RuntimeError
@@ -1620,7 +1753,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                                     _sp = root.rstrip("/") + _sp[len(_nmr):]
                             _note_skip(_sp, _why)
                         continue
-                    pid, unit, f, b, cur, ts = _item
+                    pid, unit, f, b, cur, ts = _item[:6]
                     if unit not in live_sp:
                         # 이미 끝난 단위의 늦은 보고(워커의 마지막 보고가 결과보다 늦게 도착) — 받으면 끝난 단위가
                         # '도는 중'으로 남아 현재 경로·진행 파일 수가 어긋난다(분산 마운트에선 마운트 경로 그대로 보였다)
@@ -1630,7 +1763,8 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         _nmr = _nmu.rstrip("/")
                         if cur == _nmr or cur.startswith(_nmr + "/"):
                             cur = root.rstrip("/") + cur[len(_nmr):]
-                    workers_live[unit] = {"pid": pid, "files": f, "bytes": b, "dir": cur, "ts": ts}
+                    workers_live[unit] = {"pid": pid, "files": f, "bytes": b, "dir": cur, "ts": ts,
+                                          "fnd": _item[6] if len(_item) > 6 else None}
 
             def _handle(fut):
                 nonlocal total_bytes, total_files, total_dirs, errors, hl_dup_bytes, n_spilled, done_n, n_failover
@@ -1653,6 +1787,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     uxp = list(res_t[9]) if len(res_t) > 9 else []
                     root_err = bool(res_t[10]) if len(res_t) > 10 else False
                     uskip = list(res_t[11]) if len(res_t) > 11 else []
+                    fres = res_t[12] if len(res_t) > 12 else None
                 except Exception as exc_:    # noqa: BLE001 — 한 단위 실패가 전체를 막지 않되, 성공으로 위장하지 않는다
                     if stopped:
                         return                 # 중지하며 끝낸 워커 — 실패가 아니라 미완료(재개 때 다시)
@@ -1671,6 +1806,8 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     # 더하지 않으므로 중복·누락이 없다). 중지 중이면 저장분에 '미완료'로 남겨 재개 때 다시 훑고 —
                     # 예전 초안은 중지 순간 도착한 빈 값을 '완료'로 저장해 그 폴더가 재개 뒤에도 빠졌다(2.0.0 리뷰) —
                     # 아니면 기본 경로로 다시 훑는다. 마운트 탓인지는 다시 훑은 결과로 판단한다.
+                    if f_on:
+                        fcol.discard(fres)     # 버리는 값 — 찾은 목록도 함께 버린다(다시 훑을 때 새로 쓴다)
                     if stopped:
                         return
                     m["suspect"] += 1
@@ -1743,9 +1880,23 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                         xp_all.extend(uxp[:_excl.LOG_MAX - len(xp_all)])
                     if ck is not None:
                         ck.log_excluded(uxp)
+                if f_on:
+                    # '끝남' 저장보다 먼저 확정한다 — 그 사이에 죽으면 재개가 이 단위를 다시 훑고 조각을 덮어쓴다(겹침 없음)
+                    fcol.accept(uid, upath, top, rec, fres)
                 if ck is not None and uid is not None:
                     ck.done(uid, b, f, d, e, usecs, ux, new_hl, mount=(m["path"] if m is not None else None))
                 done_n += 1
+
+            def _find_live():
+                """지금까지 찾은 수 = 끝난 단위 합 + 도는 단위가 마지막으로 알린 수."""
+                n_ = list(fcol.n)
+                for w in workers_live.values():
+                    v = w.get("fnd")
+                    if v and len(v) == len(n_):
+                        for i_ in range(len(n_)):
+                            n_[i_] += v[i_]
+                return {"n": n_, "total": sum(n_), "bytes": sum(fcol.b), "parts": fcol.parts, "err": fcol.err,
+                        "lost": fcol.lost}
 
             _submit_more()
             while futs:
@@ -1802,6 +1953,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                                  "bytes": total_bytes + sum(w["bytes"] for w in live),
                                  "workers": [{"pid": w["pid"], "dir": w["dir"], "files": w["files"],
                                               "bytes": w["bytes"], "ts": w["ts"]} for w in live],
+                                 "find": _find_live() if f_on else None,
                                  "failed": len(failed_units)})
         finally:
             try:
@@ -1818,6 +1970,8 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                 except Exception:  # noqa: BLE001
                     pass
     elapsed = time.time() - t0
+    if fcol is not None:
+        fcol.finish(not failed_units and not stopped)    # 임시 파일 정리 + 요약 기록(워커가 모두 끝난 뒤)
     if ck is not None:
         try:
             ck.flush(prior_secs + elapsed, hl_dup_bytes, n_spilled, force=True)
@@ -1869,6 +2023,8 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
         # 스캔 중 건너뛴 폴더 [{"path", "reason": manual|timeout, "direct"}] — 센 것 없음(제외 수·제외 경로에도 들어 있다)
         "skipped": list(skipped_all),
         "exclude": opts["exclude"],
+        # 파일 찾기 요약(요청하지 않았으면 None) — ok=False 면 저장 폴더를 못 써 찾기 없이 용량만 쟀다(err 에 사유)
+        "find": dict(fcol.summary(), ok=fcol.ok) if fcol is not None else None,
     }
 
 
