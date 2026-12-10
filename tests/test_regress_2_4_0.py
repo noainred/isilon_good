@@ -8,7 +8,9 @@ D 중지 → 재개(넘긴 기록 저장) — 겹침·빠짐 없음(여러 번)
 E 저장분을 손으로 꾸민 재개 — 넘긴 단위만 미완료면 그 단위는 넘긴 폴더를 건너뛰고 다시 넘기지도 않는다
 F 분배 현황(dist) 스냅샷 구조
 G 서버 API(/api/scan/dist) · 화면 · 문서 · 버전
+H 분산 마운트 재시도 + 넘기기 — 다시 훑는 단위가 예전에 넘긴 폴더의 조상을 새로 넘겨도 두 번 세지 않는다(리뷰 재현)
 """
+import errno
 import json
 import os
 import queue
@@ -310,9 +312,35 @@ def check_e_crafted_resume() -> None:
             assert len(paths) == len(set(paths)), "같은 폴더가 두 단위"                                     # E2
             checked += 1
         assert checked >= 2, checked
+        # E3 (결정적) 재개 저장분: 넘긴 단위 U(H)·U 가 다시 훑으며 넘긴 D(H/c03) 는 미완료, U 가 처음에 넘긴 E(H/c03/s2)
+        #    는 끝남 — D 를 맡은 단위가 E 를 건너뛰지 않으면 E 를 두 번 센다(2.4.0 리뷰 — 고치기 전 코드는 매번 틀린다)
+        rid = _new_run(dbp, root)
+        r = pscan.parallel_scan(root, processes=4, size_mode="apparent", spill_secs=0, checkpoint={"db": dbp, "run_id": rid})
+        assert _tot(r) == _tot(plain)
+        H, D_, E_ = root + "/H", root + "/H/c03", root + "/H/c03/s2"
+        e = pscan.scan_subtree(E_, "apparent")
+        c = sqlite3.connect(dbp)
+        uid, top = c.execute("SELECT id, top FROM pscan_units WHERE run_id=? AND path=?", (rid, H)).fetchone()
+        c.execute("UPDATE pscan_units SET state='pending', bytes=0, files=0, dirs=0, errors=0 WHERE id=?", (uid,))
+        c.execute("INSERT INTO pscan_units(run_id, path, top, rec, state, parent) VALUES (?,?,?,1,'pending',?)", (rid, D_, top, uid))
+        c.execute("INSERT INTO pscan_units(run_id, path, top, rec, state, bytes, files, dirs, parent) "
+                  "VALUES (?,?,?,1,'done',?,?,?,?)", (rid, E_, top, e[1], e[2], e[3], uid))
+        c.commit()
+        c.close()
+        for sp in (0, pscan.GIVE_MIN_SECS):
+            if sp:                                       # 같은 저장분으로 한 번 더(분배 켬) — 처음 상태로 되돌려서
+                c = sqlite3.connect(dbp)
+                c.execute("UPDATE pscan_units SET state='pending', bytes=0, files=0, dirs=0, errors=0 WHERE id=? OR path=?",
+                          (uid, D_))
+                c.execute("DELETE FROM pscan_units WHERE run_id=? AND parent IS NOT NULL AND path NOT IN (?, ?)", (rid, D_, E_))
+                c.commit()
+                c.close()
+            r3 = pscan.parallel_scan(root, processes=4, size_mode="apparent", spill_secs=sp,
+                                     checkpoint={"db": dbp, "run_id": rid})
+            assert r3["resumed"] and _tot(r3) == _tot(plain), (sp, _tot(r3)[:4], _tot(plain)[:4])   # E3
     finally:
         shutil.rmtree(d, ignore_errors=True)
-    print("[E1~E2] OK  넘긴 단위만 미완료인 저장분 재개 — 합계 동일, 같은 폴더가 두 단위가 되지 않음")
+    print("[E1~E3] OK  넘긴 단위만 미완료인 저장분 재개 — 합계 동일, 같은 폴더가 두 단위가 되지 않음, 조상을 다시 넘긴 저장분도")
 
 
 # ---------------------------------------------------------------- F
@@ -417,8 +445,58 @@ def check_g_server_ui_docs() -> None:
     print("[G1~G5] OK  서버 API·화면·영문 사전·테마·문서·버전")
 
 
+# ---------------------------------------------------------------- H
+def check_h_failover_regive() -> None:
+    """마운트 하나가 깊은 곳의 s1 폴더에서 EIO 를 내면 그 단위는 기본 경로로 다시 훑는다. 첫 시도에서 넘긴 폴더 E 가
+    있는데 다시 훑는 동안 E 의 조상 D 를 새로 넘기면, D 를 맡은 단위도 E 를 건너뛰어야 한다(2.4.0 리뷰 — 고치기 전
+    6회 중 2~3회 합계가 늘었다)."""
+    d = tempfile.mkdtemp(prefix="iu240h_")
+    real = os.scandir
+    try:
+        root = os.path.join(d, "store", "proj")
+
+        def mk(p, depth, br=3):
+            os.makedirs(p, exist_ok=True)
+            for i in range(4):
+                with open(os.path.join(p, "f%d" % i), "w") as fh:
+                    fh.write("x" * (i + depth))
+            if depth:
+                for i in range(br):
+                    mk(os.path.join(p, "s%d" % i), depth - 1, br)
+        for t in range(3):
+            mk(os.path.join(root, "t%d" % t), 3)
+        mk(os.path.join(root, "big"), 6)
+        nps = []
+        for i in range(1, 4):
+            m = os.path.join(d, "n%d" % i)
+            os.symlink(os.path.join(d, "store"), m)
+            nps.append(os.path.join(m, "proj"))
+        plain = pscan.parallel_scan(root, processes=4, size_mode="apparent", spill_secs=0)
+        bad = nps[1].rstrip("/") + "/"
+
+        def sc(p="."):
+            time.sleep(0.002)
+            s_ = str(p)
+            if s_.startswith(bad) and os.path.basename(s_) == "s1" and s_.count("/") > len(bad.split("/")):
+                raise OSError(errno.EIO, "eio")
+            return real(p)
+        os.scandir = sc
+        fo = 0
+        for sp in (0.01,) * 9 + (pscan.GIVE_MIN_SECS,):      # 고치기 전 코드는 0.01초에서 회당 약 1/3 이 틀렸다
+            r = pscan.parallel_scan(root, processes=6, size_mode="apparent", node_mounts=nps, spill_secs=sp)
+            assert _tot(r) == _tot(plain), (sp, _tot(r)[:3], _tot(plain)[:3])                        # H1 합계 동일
+            fo += r["mount_failovers"]
+        assert fo > 0, fo                                                                            # H2 재시도가 실제로 일어남
+    finally:
+        os.scandir = real
+        shutil.rmtree(d, ignore_errors=True)
+    src = _read("pscan.py")
+    assert "_gave_under(upath)" in src and "bisect.insort(gave_sorted, lp)" in src                    # H3 누가 넘겼든 아래 것 전부
+    print("[H1~H3] OK  마운트 재시도 + 넘기기 — 넘긴 폴더의 조상을 다시 넘겨도 합계 동일(10회)")
+
+
 SECTIONS = [check_b_give_unit, check_c_gave_skip, check_a_totals, check_e_crafted_resume, check_d_stop_resume,
-            check_f_dist_snapshot, check_g_server_ui_docs]
+            check_h_failover_regive, check_f_dist_snapshot, check_g_server_ui_docs]
 
 
 def main() -> int:

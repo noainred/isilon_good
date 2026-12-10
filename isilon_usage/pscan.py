@@ -20,6 +20,7 @@ native 처럼 다른 파일시스템 디렉터리를 세지도 내려가지도 �
 한계: 1단계 분할이라 한 자식이 거대하면 그 프로세스가 straggler 가 된다(적응형 분할로 완화).
 """
 
+import bisect
 import os
 import threading
 import time
@@ -67,6 +68,8 @@ _PROG_LAST = [0.0]
 GIVE_MIN_SECS = 0.1         # 단위가 이만큼 돈 뒤에만 넘겨 달라고 한다(곧 끝날 단위를 쪼개지 않게 — 단위 수에 따라 늘림)
 DIST_TOPS = 12              # 진행 보고의 '하위 폴더별 분배' 표에 싣는 1단계 폴더 수(나머지는 한 줄로 묶는다)
 DIST_EVENTS = 8             # 〃 '방금 넘겨받은 일' 기록 수
+GIVE_MAX = 64               # 한 번에 넘기는 폴더 수 상한(노는 워커 수가 더 많으면 그만큼) — 넘긴 폴더는 하나하나 단위(저장 행)가 된다
+ASK_TTL = 3.0               # '넘겨 달라' 요청을 이만큼 기다려도 답이 없으면(큰 폴더 하나를 오래 읽는 중) 없던 것으로 보고 다른 워커에게
 DIST_SECS = 2.0             # 분배 현황을 새로 세는 간격(초) — 1단계 폴더가 아주 많을 수 있어 매번 세지 않는다
 
 
@@ -1450,7 +1453,22 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
     workers_live: dict = {}     # 단위 경로 → 마지막 진행 보고(파일/바이트/현재 경로/pid/시각)
     n_spilled = 0               # 작업 분배로 다른 워커에게 넘어간 폴더 수(진단용 — 예전 '롱테일 분할로 다시 나눈 폴더')
     n_moves = [0]               # 넘겨받은 횟수(노는 워커가 다른 단위의 일을 나눠 받음)
-    gave_by_path: dict = {}     # 단위(논리 경로) → 그 단위가 넘긴 폴더(다시 훑을 때 건너뛴다 — 재개 땐 저장분에서)
+    gave_set: set = set()       # 넘겨받아 따로 단위가 된 폴더(논리 경로 — 재개 땐 저장분의 parent 가 있는 단위)
+    gave_sorted: list = []      # 같은 것을 정렬해 둔다 — 어떤 경로 '아래'의 것을 이분 탐색으로 찾는다
+
+    def _gave_add(lp: str) -> None:
+        if lp not in gave_set:
+            gave_set.add(lp)
+            bisect.insort(gave_sorted, lp)
+
+    def _gave_under(p: str) -> list:
+        """p 아래(자기 제외)에서 따로 단위가 된 폴더 전부 — 누가 넘겼든. p 를 훑는 단위는 이 폴더들을 열지도 세지도
+        않는다(그 단위가 따로 센다). 넘긴 단위 자신만의 목록이면 부족하다: 다시 훑는 단위(재개·마운트 재시도)가 예전에
+        넘긴 폴더 E 의 조상 D 를 새로 넘기면, D 를 맡은 단위도 E 를 건너뛰어야 한다(2.4.0 리뷰에서 재현한 이중 집계)."""
+        pre = p.rstrip("/") + "/"
+        i = bisect.bisect_left(gave_sorted, pre)
+        j = bisect.bisect_left(gave_sorted, pre[:-1] + "0")      # '/' 다음 글자 — 접두사가 pre 인 것은 [i, j) 에 모인다
+        return gave_sorted[i:j]
     top_found: dict = {}        # 1단계 폴더 → 끝난 단위에서 찾은 파일 수(분배 표)
     hl_dup_bytes = 0
     top_acc: dict = {}          # 1단계 폴더 → [bytes, files, dirs, 실패 단위, 오류, 작업 시간(초)]
@@ -1491,9 +1509,9 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
         prior_secs = resumed["active_secs"]
         hl_seen = set(resumed["hl"])
         _id_path = {u["id"]: u["path"] for u in resumed["units"]}
-        for u in resumed["units"]:                     # 넘겨준 단위 → 넘긴 단위가 다시 훑을 때 건너뛸 폴더
+        for u in resumed["units"]:                     # 넘겨받은 단위 — 그 위를 훑는 단위는 이 폴더를 건너뛴다
             if u.get("parent") in _id_path:
-                gave_by_path.setdefault(_id_path[u["parent"]], set()).add(u["path"])
+                _gave_add(u["path"])
         for u in resumed["units"]:
             if u["state"] == "done":
                 total_bytes += u["bytes"]
@@ -1693,7 +1711,6 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
             seq_run: dict = {}          # 단위 번호 → (1단계 폴더, 논리 경로, 훑는 경로, 마운트 경로 또는 None, 저장 id)
             seq_live: set = set()       # 넣었고 아직 결과를 받지 않은 단위 번호
             sp_top: dict = {}           # 훑는 경로 → 1단계 폴더(분배 표 — 도는 단위의 진행 파일 수)
-            gave_seen: set = set()      # (단위 번호, 논리 경로) — 큐 알림과 결과로 두 번 받아도 한 번만 단위로
             ask_at: dict = {}           # 칸 → 마지막으로 넘겨 달라고 한 시각(같은 칸을 연달아 조르지 않게)
             ask_info: dict = {}         # 단위 번호 → (그때 열지 않은 폴더 수, 노는 프로세스 수)
             dist_ev: list = []          # 최근 넘겨받은 일 [{t, top, n, pend, idle}] (앞 DIST_EVENTS 개)
@@ -1800,9 +1817,9 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     seq = useq_next[0]
                     if give_ok:                        # 단위 번호 — 워커가 칸에 적고, 그 번호로 온 '넘겨 달라'만 따른다
                         _o = dict(_o, useq=seq)
-                    _gs = gave_by_path.get(upath)
-                    if _gs:                            # 예전에 넘긴 폴더(따로 단위) — 다시 훑을 때 건너뛴다
-                        _o = dict(_o, gave_skip=sorted(_gs))
+                    _gs = _gave_under(upath) if (rec and gave_sorted) else None
+                    if _gs:                            # 이 단위 아래에서 따로 단위가 된 폴더 — 열지도 세지도 않는다
+                        _o = dict(_o, gave_skip=_gs)
                     if f_on:                           # 찾은 목록의 조각 이름 — 단위 id 로(다시 훑으면 덮어쓴다)
                         _o = dict(_o, find_part=fcol.part_name(uid))
                     try:
@@ -1838,22 +1855,21 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
 
             def _take_gave(seq, dirs) -> int:
                 """워커가 넘긴 폴더를 새 단위로(같은 1단계 폴더 몫). 진행 큐 알림과 단위 결과 둘 다로 오므로 한 번만 받는다.
-                저장분에 '넘긴 단위' id 를 함께 적는다 — 넘긴 단위를 다시 훑을 때(재개) 이 폴더를 건너뛰게."""
+                저장분에 '넘긴 단위' id 를 함께 적는다 — 그 위를 다시 훑는 단위(재개·마운트 재시도)가 이 폴더를 건너뛰게."""
                 nonlocal n_spilled
                 info = seq_run.get(seq)
                 if info is None or not dirs:
                     return 0
-                top, upath, _sp, nm, uid = info
+                top, _upath, _sp, nm, uid = info
                 new = 0
                 for p_ in dirs:
                     lp = os.path.join(root, os.path.relpath(p_, nm)) if nm else p_
-                    if (seq, lp) in gave_seen:
+                    if lp in gave_set:                 # 큐 알림과 결과로 두 번 받음 — 이미 단위다(한 번만)
                         continue
-                    gave_seen.add((seq, lp))
+                    _gave_add(lp)
                     nid = ck.add(lp, top, True, parent=uid) if ck is not None else None
                     units.append((lp, top, True, nid))
                     top_pending[top] = top_pending.get(top, 0) + 1
-                    gave_by_path.setdefault(upath, set()).add(lp)
                     new += 1
                 if new:
                     n_spilled += new
@@ -1881,9 +1897,12 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     us, a = sh["useq"][i], sh["ask"][i]
                     if a:
                         if a == us and us in seq_live:
-                            outstanding += max(1, sh["need"][i])
-                            continue
-                        sh["ask"][i] = 0                   # 이미 끝난 단위에 남은 요청
+                            if now - ask_at.get(i, 0.0) < ASK_TTL:
+                                outstanding += max(1, sh["need"][i])
+                                continue
+                            # 답이 없는 요청(큰 폴더 하나를 오래 읽는 중) — 없던 것으로 보고 아래에서 다시 고른다
+                        else:
+                            sh["ask"][i] = 0               # 이미 끝난 단위에 남은 요청
                     if not us or us not in seq_live:
                         continue
                     pd = sh["pend"][i]
@@ -1896,7 +1915,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                 for pd, i, us in cands:
                     # 노는 수만큼이 아니라 할 일의 절반까지 넘긴다(얕은 것부터) — 넘겨받은 것이 금방 끝나 또 조르는 왕복을
                     # 줄인다. 남는 것은 기다리는 단위가 되어 다음에 노는 워커가 바로 가져간다.
-                    k = min(max(want, pd // 2), pd - 1)
+                    k = min(max(want, min(pd // 2, GIVE_MAX)), pd - 1)
                     sh["need"][i] = k                      # 개수 먼저, 요청은 나중에(워커가 요청을 보면 개수는 이미 적혀 있다)
                     sh["ask"][i] = us
                     ask_at[i] = now
