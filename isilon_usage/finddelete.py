@@ -593,6 +593,8 @@ class Job:
         self._t_plan = 0.0                                 # 이번 회차를 시작한 시각(_wall — 회차의 시간 상한)
         self._round0 = None                                # 이번 회차를 시작한 시각(기록용)
         self._thread = None
+        self._ending = 0                # 끝 처리(마지막 기록 · 작업 기록 · 다시 세기·알림)를 하는 중인 실행 수 — 상태는 이미 끝·멈춤으로
+        #                                 보이지만 손은 아직 가 있다(2.16.1: 그동안 자동 업그레이드를 미루고, 내릴 때 기다린다)
         self._run = None                                   # 이번 실행(시작·이어하기 한 번)의 수
         self._first = True                                 # 이번 실행이 이 작업의 첫 실행인가
         self._redo_new: list = []                          # 이번 실행에서 넘겼지만 손대지 못한 줄 구간
@@ -860,6 +862,7 @@ class Job:
                                     "secs": round(secs, 3), "why": hold or state})
                 del self.rounds[:-ROUNDS_KEEP]
             cnt = self._counts()
+            self._ending += 1                  # (잠금 안에서, 끝 상태와 함께) — 아래의 끝 처리가 다 될 때까지
         try:
             self.save()
             self.log(state, err=err, note=note, hold=hold, round=run, **cnt)
@@ -868,6 +871,7 @@ class Job:
             # 다시 센 값이 기억됐다(또는 세지 못했다) — 이 실행의 표시만 내린다. 멈춤이 보이자마자 이어 하기가 들어와
             # 다음 실행이 이미 시작됐으면 그 실행의 표시는 건드리지 않는다
             with self._lock:
+                self._ending -= 1
                 if self._tally == run:
                     self._tally = 0
 
@@ -1334,9 +1338,11 @@ class Manager:
 
     def working(self):
         """지금 손이 가 있는 작업(세는 중·확인 대기·지우는 중)이 있으면 그 작업 — 자동 업그레이드가 이 동안은 미룬다.
-        멈춤·기다림은 미루지 않는다(다시 시작해도 줄별 결과와 작업 파일이 그대로 남는다)."""
+        멈춤·기다림은 미루지 않는다(다시 시작해도 줄별 결과와 작업 파일이 그대로 남는다).
+        끝 처리 중인 것도 넣는다(2.16.1) — 상태가 끝·멈춤으로 바뀐 직후, 마지막 기록을 쓰고 다시 세는 동안이다. 그 사이에
+        다시 시작하면 디스크의 기록이 ‘지우는 중’에 멈춰 다시 켠 뒤 ‘중단’으로 읽히고, 끝남 알림도 가지 않았다."""
         j = self.current()
-        return j if (j is not None and j.state in ACTIVE) else None
+        return j if (j is not None and (j.state in ACTIVE or j._ending > 0)) else None
 
     def totals(self, found_dir: str) -> dict:
         with self._lock:
@@ -1773,20 +1779,26 @@ class Manager:
         """서버를 내릴 때 — 지우는 중이면 묶음을 끝내고 멈춘다(멈춘 작업은 다시 켠 뒤 사람이 이어 한다).
         이 뒤로는 새로 시작·이어 하기를 받지 않는다 — 내리는 사이에 주기 확인이 기다리던 작업의 회차를 시작하면
         묶음 중간에 프로세스가 끝나 '중단'으로 남는다(다시 켜도 스스로 이어 하지 못한다)."""
+        end = time.time() + max(0.0, timeout)
+        t = None
         with self._lock:
             self._closed = True
             j = self._job
-            if j is None or j.state not in ("counting", "running", "pausing"):
+            if j is None:
                 return
-            with j._lock:
-                if j.state == "running":
-                    j.state = "pausing"
-                if j._want is None:
-                    j._want, j._hold = ("paused" if j.state != "counting" else "cancelled"), "shutdown"
-                j._stop.set()
-            t = j._thread
+            if j.state in ("counting", "running", "pausing"):
+                with j._lock:
+                    if j.state == "running":
+                        j.state = "pausing"
+                    if j._want is None:
+                        j._want, j._hold = ("paused" if j.state != "counting" else "cancelled"), "shutdown"
+                    j._stop.set()
+                t = j._thread
         if t is not None:
             t.join(timeout)
+        # 상태는 이미 끝·멈춤인데 끝 처리(마지막 기록)가 남아 있으면 그것까지 기다린다(2.16.1)
+        while j._ending > 0 and time.time() < end:
+            time.sleep(0.02)
 
 
     def reopen(self) -> None:
