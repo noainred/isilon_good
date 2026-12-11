@@ -5745,8 +5745,9 @@ function _foundExpPrefixErr(p) {
 }
 // 압축해서 내려받기(2.8.0) — 고른 방식은 이 브라우저에 기억한다(다음에 열 때 같은 값). 서버가 받는 값: zip · gz · 없음
 const _FOUND_PACKS = {zip: ".zip", gz: ".gz"};
+function _foundPackOk(v) { return typeof v === "string" && Object.prototype.hasOwnProperty.call(_FOUND_PACKS, v); }
 function _foundPackSaved() {
-  try { const v = localStorage.getItem("iu_foundPack"); return _FOUND_PACKS[v] ? v : ""; } catch (e) { return ""; }
+  try { const v = localStorage.getItem("iu_foundPack"); return _foundPackOk(v) ? v : ""; } catch (e) { return ""; }
 }
 function _foundExpHref() {
   const x = _fd.exp;
@@ -5754,7 +5755,7 @@ function _foundExpHref() {
   if (x.fmt === "sh") q += "&rm=" + x.rm + "&guard=" + (x.guard ? 1 : 0);
   const p = (x.prefix || "").trim();
   if (p) q += "&prefix=" + encodeURIComponent(p);
-  if (_FOUND_PACKS[x.pack]) q += "&compress=" + x.pack;
+  if (_foundPackOk(x.pack)) q += "&compress=" + x.pack;
   return q;
 }
 function _foundExpLink() {
@@ -5807,14 +5808,14 @@ function foundExpRender() {
     <div class="sub" id="foundExpPrefixMsg" style="color:var(--danger); margin-top:4px;" role="alert"></div>
     <label style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px;">압축
       <select data-fexpk="pack" class="optsel" style="width:auto;">
-        <option value=""${!_FOUND_PACKS[x.pack] ? " selected" : ""}>압축 안 함</option>
+        <option value=""${!_foundPackOk(x.pack) ? " selected" : ""}>압축 안 함</option>
         <option value="zip"${x.pack === "zip" ? " selected" : ""}>ZIP (.zip)</option>
         <option value="gz"${x.pack === "gz" ? " selected" : ""}>gzip (.gz)</option></select>
       <span class="sub">${x.pack === "zip" ? "윈도우·맥에서 흔히 쓰는 형식입니다. 안의 파일이 1GiB(압축 전)를 넘으면 _2, _3 … 으로 나눠 담습니다."
         : x.pack === "gz" ? "리눅스에서 gunzip·zcat 으로 풉니다. 크기와 상관없이 파일 하나입니다."
         : "목록이 크면 압축해서 받으세요 — 경로가 비슷해 크기가 많이 줄어듭니다."}</span></label>
     <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;">
-      <a id="foundExpGo" style="display:inline-flex; align-items:center; min-height:36px; padding:0 16px; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600;" download>${_FOUND_PACKS[x.pack] ? "압축해서 내려받기" : "내려받기"}</a>
+      <a id="foundExpGo" style="display:inline-flex; align-items:center; min-height:36px; padding:0 16px; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600;" download>${_foundPackOk(x.pack) ? "압축해서 내려받기" : "내려받기"}</a>
       <button type="button" data-fexp="close">닫기</button>
       <span class="sub">파일을 만들면서 바로 내려받습니다(목록이 커도 메모리에 다 올리지 않습니다).</span></div>
   </div>`);

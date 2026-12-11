@@ -89,6 +89,23 @@ def check_a_pack() -> None:
     with zipfile.ZipFile(io.BytesIO(b"".join(FX.pack_zip(iter([b"", b""]), "e.csv")))) as zf:
         assert zf.namelist() == ["e.csv"] and zf.read("e.csv") == b"" and zf.testzip() is None
     assert gzip.decompress(b"".join(FX.pack_gzip(iter([]), "e.csv"))) == b""
+    # 시계가 맞지 않는 서버(1970년 · 2107년 뒤) — ZIP 은 1980~2107년만 적을 수 있다. 끊기지 않고 그 안의 날짜로 적는다
+    real = FX.time
+    for when, want in (((1970, 1, 1, 9, 0, 0, 3, 1, 0), (1980, 1, 1, 0, 0, 0)),
+                       ((2110, 5, 5, 5, 5, 5, 0, 125, 0), (2107, 12, 31, 23, 59, 58))):
+        class _Clock:
+            def __getattr__(self, k):
+                return getattr(real, k)
+
+            def localtime(self, *a, _w=when):
+                return real.struct_time(_w)
+        FX.time = _Clock()
+        try:
+            z = b"".join(FX.pack_zip(iter(src[:3]), "f.csv"))
+        finally:
+            FX.time = real
+        with zipfile.ZipFile(io.BytesIO(z)) as zf:
+            assert zf.testzip() is None and zf.infolist()[0].date_time == want and zf.read("f.csv") == b"".join(src[:3])
     # 이름
     assert FX.part_name("a.csv", 1) == "a.csv" and FX.part_name("a_rm.sh", 3) == "a_rm_3.sh" and FX.part_name("noext", 2) == "noext_2"
     # 고르기 — 이름·형식
@@ -369,7 +386,7 @@ def check_b_server() -> None:
 def check_c_ui_docs() -> None:
     html = _read("dashboard.html")
     for s in ('data-fexpk="pack"', '"&compress=" + x.pack', "iu_foundPack", "_foundPackSaved()", "압축해서 내려받기",
-              'value="zip"', 'value="gz"', "&compress=zip"):
+              'value="zip"', 'value="gz"', "&compress=zip", "_foundPackOk(x.pack)", "hasOwnProperty.call(_FOUND_PACKS"):
         assert s in html, s
     en = _read("i18n_en.js")
     for s in ("압축", "압축 안 함", "압축해서 내려받기", "압축(ZIP)"):
