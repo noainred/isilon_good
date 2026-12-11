@@ -3410,7 +3410,7 @@ async function loadAudit() {
 
 // 숫자 칸 검사 — 범위 밖·빈칸을 서버가 조용히 보정(70000→65535, 빈칸→기본값)해 '저장됨'으로 보이던 문제(2026-11 리뷰).
 // 저장하기 전에 어느 칸이 왜 안 되는지 알려 준다. (step 은 보지 않는다 — 1234ms 같은 값도 허용)
-const _SET_REQUIRED_NUM = ["setBatch", "setSample", "setTopN", "setRefresh", "setWorkers", "setRetention", "setSmtpPort"];
+const _SET_REQUIRED_NUM = ["setBatch", "setSample", "setTopN", "setRefresh", "setWorkers", "setRetention", "setSmtpPort", "setCheckReportMailMb"];
 function settingsNumberProblem() {
   for (const el of document.querySelectorAll('#settingsCard input[type="number"]')) {
     if (!el.id || el.disabled || el.offsetParent === null && !_SET_REQUIRED_NUM.includes(el.id)) continue;

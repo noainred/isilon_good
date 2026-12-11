@@ -1101,6 +1101,8 @@ def _oserr(e) -> str:
     return (e.strerror or type(e).__name__) if isinstance(e, OSError) else _short(e)
 
 
+_NO_SAVE = "기록을 적지 못함"         # 마지막 기록을 쓰지 못했을 때의 사유 머리말
+
 class Job:
     """점검 한 번 — 훑는 스레드 하나와 읽는 스레드 여럿. 멈춤·이어 하기·그만두기는 이 프로세스 안에서만 된다
     (서버가 다시 뜨면 그때까지의 수가 ‘중단됨’으로 남는다)."""
@@ -1123,6 +1125,8 @@ class Job:
         self.tools = find_tools() if tools is None else dict(tools)
         self.seed = int(time.time() * 1000) & 0x7FFFFFFF if seed is None else int(seed)
         self._on_end = on_end
+        self._ending = False            # 끝 처리(폴더 세기 · 마지막 기록 · 뒷일 알림)를 하는 중 — 멈춤·이어 하기를 받지 않는다(2.16.1)
+        self.saved = False              # 마지막 기록(result.json)을 디스크에 썼는가 — 못 썼으면(디스크가 참 등) 메모리의 값으로 답한다
         self._match = excludesmod.Matcher(self.exclude) if self.exclude else None
         self._lock = threading.Lock()
         self._wlock = threading.Lock()
@@ -1174,11 +1178,13 @@ class Job:
         return not self._done.is_set()
 
     def working(self) -> bool:
-        return self.alive() and self.state == "running"
+        """파일을 읽고 있거나 끝 처리를 하고 있다(멈춰 둔 것은 아니다). 끝 처리도 넣는다(2.16.1) — 그 사이에 자동 업그레이드가
+        끼어들면 마지막 기록과 뒷일(보고서 · 알림)을 잃는다."""
+        return self.alive() and (self.state == "running" or self._ending)
 
     def pause(self) -> bool:
         with self._lock:
-            if self.state != "running" or self._done.is_set():
+            if self.state != "running" or self._ending or self._done.is_set():
                 return False
             self.state = "paused"
             self._acc += time.monotonic() - self._since
@@ -1187,7 +1193,7 @@ class Job:
 
     def resume(self) -> bool:
         with self._lock:
-            if self.state != "paused" or self._done.is_set():
+            if self.state != "paused" or self._ending or self._done.is_set():
                 return False
             self.state = "running"
             self._since = time.monotonic()
@@ -1493,17 +1499,18 @@ class Job:
         return out
 
     def _finish(self, state) -> None:
+        """끝 처리. 차례가 중요하다(2.16.1):
+        ① 끝 상태(done·canceled·error)는 폴더를 세고 목록 파일을 닫은 **뒤에** 건다 — ‘끝났다’고 보이는데 폴더 수·마지막 기록이
+          아직 없는 틈이 없게. 그 전까지는 하던 상태로 보이고(working 은 참) 멈춤·이어 하기는 받지 않는다.
+        ② 뒷일(_on_end — 기록 정리 · 감사 기록 · 보고서 저장과 알림을 띄우기)을 부른 **뒤에** ‘끝남’(_done)을 알린다 — 그 사이에
+          ‘도는 것도 없고 뒷일도 없는’ 순간이 없게(자동 업그레이드가 그 틈에 다시 시작하면 보고서와 알림을 잃었다)."""
         with self._lock:
-            if self.state == "running":
-                self._acc += time.monotonic() - self._since
-            self.state = state
-            self.ended = time.time()
-        self.speed = 0.0
+            self._ending = True
         self.cur = ""
         try:
-            self.top = self._top_folders(state == "done")
+            top = self._top_folders(state == "done")
         except Exception:  # noqa: BLE001
-            self.top = []
+            top = []
         with self._wlock:
             if self._list_fh is not None:
                 try:
@@ -1511,16 +1518,35 @@ class Job:
                 except OSError:
                     pass
                 self._list_fh = None
+        with self._lock:
+            if self.state == "running":
+                self._acc += time.monotonic() - self._since
+            self.top = top
+            self.state = state
+            self.ended = time.time()
+        self.speed = 0.0
+        self.save_final()
+        try:
+            if self._on_end is not None:
+                try:
+                    self._on_end(self)
+                except Exception:  # noqa: BLE001 — 알림·기록 실패가 작업의 끝을 막지 않게
+                    pass
+        finally:
+            self._done.set()
+
+    def save_final(self) -> bool:
+        """마지막 기록을 쓴다 → 썼는가. 못 쓰면(디스크가 참 등) 사유를 남긴다 — 그 점검은 메모리의 값으로 답한다(Runner.raw)."""
+        if self.saved:
+            return True
+        if self.err and self.err.startswith(_NO_SAVE):
+            self.err = None                     # 다시 써 본다(오래된 기록을 정리해 자리가 났을 수 있다) — 되면 이 사유는 남기지 않는다
         try:
             self.save(final=True)
+            self.saved = True
         except OSError as e:
-            self.err = self.err or ("기록을 적지 못함 — %s" % _oserr(e))
-        self._done.set()
-        if self._on_end is not None:
-            try:
-                self._on_end(self)
-            except Exception:  # noqa: BLE001 — 알림·기록 실패가 작업의 끝을 막지 않게
-                pass
+            self.err = self.err or ("%s — %s" % (_NO_SAVE, _oserr(e)))
+        return self.saved
 
     # ── 기록 ──
     def public(self, full=True) -> dict:
@@ -1604,6 +1630,7 @@ class Runner:
         self._audit = audit or (lambda action, ok, detail="", ip="": None)
         self._on_end = on_end
         self._keep = keep
+        self._unsaved = {}              # 마지막 기록을 디스크에 쓰지 못한 점검 → 그 기록(메모리) — 다시 켜기 전까지 이것으로 답한다(2.16.1)
         self._lock = threading.Lock()
         self._job = None
         self._cache = {}
@@ -1690,6 +1717,10 @@ class Runner:
 
     def _ended(self, job) -> None:
         self._prune()
+        if not job.saved and not job.save_final():      # 정리로 자리가 났으면 지금 쓴다 — 그래도 안 되면 메모리의 값으로 답한다
+            self._unsaved[job.id] = job.public()
+            for old in sorted(self._unsaved)[:-8]:
+                del self._unsaved[old]
         self._audit("content_check_end", job.state == "done",
                     "%s state=%s checked=%d suspect=%d" % (job.root, job.state, job.n[C_CHK],
                                                            sum(job.n[_VCOL[v]] for v in SUSPECT)), job.ip)
@@ -1726,6 +1757,8 @@ class Runner:
         j = self._job
         if j is not None and j.id == rid and j.alive():
             return j.public()
+        if rid in self._unsaved:                # 디스크의 기록은 ‘도는 중’에 멈춰 있다 — 끝난 값은 여기에만 있다
+            return self._unsaved[rid]
         return self._load(rid)
 
     def _prev(self, res):
@@ -1768,7 +1801,7 @@ class Runner:
         if j is not None and j.alive():
             return {"active": True, "job": j.public(full=False)}
         ids = self._ids()
-        last = self._load(ids[0]) if ids else None
+        last = self.raw(ids[0]) if ids else None
         if last is not None:
             last = dict((k, v) for k, v in last.items() if k not in ("ext", "hours", "folders", "folders_raw"))
             last["suspect"] = suspects_of(last)
@@ -1795,7 +1828,7 @@ class Runner:
     def summary(self) -> dict:
         """포탈에 보낼 것 — 마지막으로 다 끝난 점검의 수만(경로·파일 이름은 보내지 않는다)."""
         for rid in self._ids():
-            r = self._load(rid)
+            r = self.raw(rid)
             if r and r.get("state") == "done":
                 n = r.get("n") or {}
                 return {"at": r.get("ended"), "depth": r.get("depth"), "sample": r.get("sample"),
@@ -1815,6 +1848,7 @@ class Runner:
             return {"ok": False, "_status": 404, "reason": "그 기록이 없습니다."}
         shutil.rmtree(p, ignore_errors=True)
         self._cache.pop(rid, None)
+        self._unsaved.pop(rid, None)
         self._audit("content_check_delete", True, rid, ip)
         return {"ok": True}
 

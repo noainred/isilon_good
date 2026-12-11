@@ -1098,6 +1098,7 @@ FIND_DELETE_KEYS = ("state", "scan_id", "count", "done", "deleted", "deleted_byt
                     "unsafe", "pending", "rate", "eta", "started_at", "finished_at",
                     "hold", "next_at", "round")      # 회차로 나눠 지우기(2.11.0): 서 있는 까닭 · 이어 할 시각 · 회차
 FINDDEL_TICK_SECS = 15.0     # 기다리는 지우기 작업이 이어 할 때가 됐는지 보는 간격(초)
+CHECK_FIN_MAX = 1800.0       # 끝난 내용 점검의 뒷일(보고서 저장 · 알림) 하나가 자동 업그레이드를 미루게 두는 가장 긴 시간(초)
 
 
 def find_delete_overall(overall: dict, finddel) -> None:
@@ -1400,7 +1401,9 @@ class ScanController:
         self.finddry = finddrymod.Runner(audit=self._finddel_audit)   # 지우기 모의 실행(지우지 않음 — 2.6.0)
         self.findsave = findsavemod.Saver(audit=self._finddel_audit)   # 찾은 목록을 서버의 디스크에 저장(2.9.0)
         # 내용 점검(2.14.0) — 확장자와 실제 내용이 같은지. 한 번에 하나, 기록은 <data>/checks/ 에 파일로 남는다
-        self._check_finishing = 0               # 끝난 점검의 뒷일(보고서 저장 · 알림)을 하는 중인 수 — 그동안 자동 업그레이드를 미룬다(2.16.0)
+        # 끝난 점검의 뒷일(보고서 저장 · 알림)을 하는 중인 것들: 표 → (점검 번호, 시작한 때) — 그동안 자동 업그레이드를 미루고(2.16.0),
+        # 화면에는 그 점검만 ‘저장하는 중’으로 보인다(2.16.1 — 예전에는 수만 세어, 다른 점검의 기록까지 그렇게 보였다)
+        self._check_fin = {}
         self._check_fin_lock = threading.Lock()
         self.contentcheck = checkmod.Runner(os.path.join(self.data_dir, "checks"), audit=self._finddel_audit,
                                             on_end=self._check_ended)
@@ -1755,7 +1758,7 @@ class ScanController:
             return True, "찾은 파일을 지우는 중이라 자동 업그레이드를 보류합니다 — 지우기가 끝나거나 서면 진행합니다."
         if self.contentcheck.working():      # 내용 점검(2.14.0) — 멈춰 둔 것은 미루지 않는다(그때까지의 수는 남는다)
             return True, "내용 점검이 도는 중이라 자동 업그레이드를 보류합니다 — 점검이 끝나거나 멈추면 진행합니다."
-        if self._check_finishing > 0:        # 끝난 점검의 보고서를 저장하는 중(몇 초) — 쓰다 만 파일을 남기지 않게(2.16.0)
+        if self._check_fin_busy():           # 끝난 점검의 보고서를 저장하는 중(몇 초) — 쓰다 만 파일을 남기지 않게(2.16.0)
             return True, "끝난 내용 점검의 보고서를 저장하는 중이라 자동 업그레이드를 보류합니다 — 곧 진행합니다."
         return False, None
 
@@ -1801,13 +1804,18 @@ class ScanController:
                     if _nb is None:
                         _nb = self._upg_net_bad = {}
                     _nk = upgrademod.net_fail_key(info)
+                    # 바쁜지는 버전을 확인한 뒤에 다시 본다(2.16.1) — 맨 위에서 한 번만 보면, 확인하고 내려받는 사이(느린 선로에서는
+                    # 몇 분)에 시작된 지우기·점검·스캔을 설치 뒤의 다시 시작이 끊었다. 내려받은 뒤 · 설치 직전에도 한 번 더 본다
                     if (info.get("available") and not busy and bool(self.settings.get("upgrade_auto"))
-                            and not upgrademod.net_fail_should_skip(_nb, _nk)):
+                            and not upgrademod.net_fail_should_skip(_nb, _nk) and not self._upgrade_busy()[0]):
                         self._upg_log("새 버전 %s 발견 — 자동 설치" % info.get("latest"))
                         res = upgrademod.upgrade_from_remote(
                             self.settings.get("upgrade_url") or "", code_dir, __version__, dest,
-                            token=self.settings.get("upgrade_token") or None)
-                        if res.get("ok"):
+                            token=self.settings.get("upgrade_token") or None,
+                            before_install=lambda: not self._upgrade_busy()[0])
+                        if res.get("deferred"):
+                            self._upg_log("내려받는 사이에 작업이 시작되어 설치를 미룹니다 — 작업이 끝나면 다시 합니다")
+                        elif res.get("ok"):
                             self._upg_log("자동 업그레이드 %s → %s 완료, 재시작" % (
                                 res.get("from"), res["version"]))
                             auditmod.record(self.data_dir, action="self_upgrade_net", ok=True,
@@ -2044,7 +2052,7 @@ class ScanController:
             if _fe:
                 return {"ok": False, "_status": 400, "reason": _fe}
         # 파일 찾기 설정의 형식 — 잘못된 값을 조용히 기본값으로 바꾸지 않고 알린다(2.1.0 리뷰)
-        for _k in ("find_case", "find_auto", "find_delete", "find_count_only"):
+        for _k in ("find_case", "find_auto", "find_delete", "find_count_only", "check_report_save", "check_report_mail"):
             if _k in new and not isinstance(new.get(_k), bool):
                 return {"ok": False, "_status": 400, "reason": "%s 는 참/거짓이어야 합니다" % _k}
         if "find_mode" in new and new.get("find_mode") not in ("exact", "contains"):
@@ -3426,21 +3434,38 @@ class ScanController:
         보고서를 만드는 데 몇 초 걸릴 수 있어 따로 돈다(점검의 끝을 붙잡지 않는다)."""
         if res.get("state") not in ("done", "error"):
             return
+        tok = object()
         with self._check_fin_lock:
-            self._check_finishing += 1
+            self._check_fin[tok] = (res.get("id"), time.monotonic())
         try:
-            threading.Thread(target=self._check_finish_run, args=(res,), name="check-finish", daemon=True).start()
-        except BaseException:               # 스레드를 못 띄웠다 — 센 것을 되돌린다(업그레이드를 붙잡아 두지 않게)
+            threading.Thread(target=self._check_finish_run, args=(res, tok), name="check-finish", daemon=True).start()
+        except BaseException:               # 스레드를 못 띄웠다 — 적은 것을 되돌린다(업그레이드를 붙잡아 두지 않게)
             with self._check_fin_lock:
-                self._check_finishing -= 1
+                self._check_fin.pop(tok, None)
             raise
 
-    def _check_finish_run(self, res: dict) -> None:
+    def _check_finish_run(self, res: dict, tok) -> None:
         try:
             self._check_finish(res)
         finally:
             with self._check_fin_lock:
-                self._check_finishing -= 1
+                self._check_fin.pop(tok, None)
+
+    @property
+    def _check_finishing(self) -> int:
+        with self._check_fin_lock:
+            return len(self._check_fin)
+
+    def _check_fin_busy(self) -> bool:
+        """뒷일이 도는 중인가(자동 업그레이드를 미룰지 볼 때). 너무 오래된 것은 세지 않는다 — 응답 없는 저장소나 메일 서버에 붙잡힌
+        뒷일 하나가 업그레이드를 끝없이 막지 않게(CHECK_FIN_MAX)."""
+        now = time.monotonic()
+        with self._check_fin_lock:
+            return any(now - t0 < CHECK_FIN_MAX for _, t0 in self._check_fin.values())
+
+    def _check_fin_has(self, rid) -> bool:
+        with self._check_fin_lock:
+            return any(r == rid for r, _ in self._check_fin.values())
 
     def _check_finish(self, res: dict) -> None:
         """끝난 뒤의 일(2.16.0): ① 다 끝난 점검이면 엑셀 보고서를 서버에 저장(설정 check_report_save) ② 알림 — 메일에 그 보고서를
@@ -3543,6 +3568,8 @@ class ScanController:
                 body += "사유     : %s\n" % res["err"]
             # 엑셀 보고서(2.16.0) — 다 끝난 점검이면 붙이고(설정 · 크기 상한), 서버에 저장했으면 그 자리를 적는다
             attach = None
+            att = ""
+            size = None
             if saved:
                 body += "\n엑셀 보고서(서버에 저장): %s\n" % saved
             elif isinstance(report, dict) and report.get("err"):
@@ -3553,16 +3580,23 @@ class ScanController:
                 if data is not None:
                     attach = [(xlsxmod.file_name(res["id"]), data, "application",
                                "vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
-                    body += "엑셀 보고서를 붙였습니다(%s · %s).\n" % (xlsxmod.file_name(res["id"]), _human_bytes(size))
+                    att = "엑셀 보고서를 붙였습니다(%s · %s).\n" % (xlsxmod.file_name(res["id"]), _human_bytes(size))
                 elif size is not None:
-                    body += ("엑셀 보고서가 %s 라 붙이지 않았습니다(상한 %d MB) — %s화면의 ‘엑셀 보고서 내려받기’로 받으세요.\n"
-                             % (_human_bytes(size), cap >> 20, "위 경로의 파일이나 " if saved else ""))
+                    att = ("엑셀 보고서가 %s 라 붙이지 않았습니다(상한 %d MB) — %s화면의 ‘엑셀 보고서 내려받기’로 받으세요.\n"
+                           % (_human_bytes(size), cap >> 20, "위 경로의 파일이나 " if saved else ""))
                 else:
-                    body += "엑셀 보고서를 붙이지 못했습니다 — 화면의 ‘엑셀 보고서 내려받기’로 받으세요.\n"
-            body += ("\n의심은 ‘확장자가 말하는 형식과 내용이 다르다’는 뜻이며 감염의 확정이 아닙니다. 화면의 ‘내용 점검’에서 파일을 "
-                     "확인하세요 — 그 화면의 ‘엑셀 보고서 내려받기’로 확장자별 수·의심 파일 목록·폴더별 묶음을 한 파일로 받습니다.\n")
-            notifymod.send_email(self.settings, "[isilon_usage] %s: %s — 의심 %s개" % (label, res.get("root"), fmt(sus)),
-                                 body, attachments=attach)
+                    att = "엑셀 보고서를 붙이지 못했습니다 — 화면의 ‘엑셀 보고서 내려받기’로 받으세요.\n"
+            foot = ("\n의심은 ‘확장자가 말하는 형식과 내용이 다르다’는 뜻이며 감염의 확정이 아닙니다. 화면의 ‘내용 점검’에서 파일을 "
+                    "확인하세요 — 그 화면의 ‘엑셀 보고서 내려받기’로 확장자별 수·의심 파일 목록·폴더별 묶음을 한 파일로 받습니다.\n")
+            subject = "[isilon_usage] %s: %s — 의심 %s개" % (label, res.get("root"), fmt(sus))
+            sent = notifymod.send_email(self.settings, subject, body + att + foot, attachments=attach)
+            if not sent and attach:
+                # 붙임이 든 메일을 보내지 못했다 — 메일 서버가 크기로 거절하는 일이 흔하다(메일에 실으면 파일보다 1/3쯤 커진다).
+                # 알림 자체를 잃지 않게 붙임 없이 한 번 더 보낸다(2.16.1 — 예전에는 그 메일이 통째로 가지 않았다)
+                att = ("엑셀 보고서(%s)를 붙인 메일을 보내지 못해 붙이지 않고 다시 보냅니다(메일 서버가 큰 붙임을 받지 않는 것일 수 "
+                       "있습니다 — 설정의 상한을 낮추세요). %s화면의 ‘엑셀 보고서 내려받기’로 받으세요.\n"
+                       % (_human_bytes(size), "위 경로의 파일이나 " if saved else ""))
+                notifymod.send_email(self.settings, subject, body + att + foot)
         except Exception:  # noqa: BLE001 — 알림 실패가 다른 일을 막지 않게
             pass
 
@@ -6370,11 +6404,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if res is None:
                 self._send_json({"ok": False, "reason": "그 기록이 없습니다."}, status=404)
                 return
-            # 끝난 직후: 보고서를 서버에 저장하는 중일 수 있다(몇 초) — 화면이 잠시 뒤 다시 묻는다. 뒷일이 도는 동안, 그리고
-            # 뒷일이 막 시작되기 전의 틈(끝난 지 10초 안)만 그렇게 본다(서버가 그 사이 다시 떴으면 기다리게 하지 않는다)
+            # 끝난 직후: 보고서를 서버에 저장하는 중일 수 있다(몇 초) — 화면이 잠시 뒤 다시 묻는다. **그 점검의** 뒷일이 도는 동안만
+            # 그렇게 본다(2.16.1 — 점검은 뒷일을 적어 둔 뒤에야 ‘끝남’으로 보이므로 틈이 없다. 시간으로 어림하지 않는다)
             res.update(ok=True, report_pending=bool(
                 res.get("state") == "done" and res.get("report") is None and ctl.settings.get("check_report_save", True)
-                and (ctl._check_finishing > 0 or time.time() - float(res.get("ended") or 0) < 10)))
+                and ctl._check_fin_has(rid)))
             self._send_json(res)
             return
         if cc.raw(rid) is None:

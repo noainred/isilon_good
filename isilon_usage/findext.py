@@ -507,16 +507,22 @@ def rollup(found_dir: str, path: str, pidx=None, sort: str = "n", budget: float 
             return _side_scan(found_dir, want_s, fn), tmp, bad[0]
 
         got, tmp, unread = side_pass()
+        bd = None
         if len(got) < len(want_s) and build:
             bd = build_start(found_dir)
             if bd.thread is not None and not bd.done:
                 bd.thread.join(WAIT_SECS)           # 작은 목록은 이 안에 끝난다 — 첫 요청에 바로 답한다
-                got, tmp, unread = side_pass()
+        if bd is None:
+            bd = build_of(found_dir)
+        # ‘끝났는가’를 먼저 보고, 그 뒤에 곁 파일을 훑는다(2.16.1). 거꾸로 하면 — 훑은 직후에 세는 작업이 끝났을 때 —
+        # ‘세는 중’도 아니고 수도 없는 답이 나갔다(끝났다고 본 뒤의 훑기는 다 센 것을 본다 · 아직이라고 봤으면 ‘세는 중’으로 답한다)
+        fin = bd is None or bd.done
+        if len(got) < len(want_s) and bd is not None:
+            got, tmp, unread = side_pass()
         for x, a in tmp.items():
             add(x, a[0], a[1])
         waiting = len(got) < len(want_s)            # 아직 세지 못한 단위가 있다 — 이 답은 기억해 두지 않는다
-        bd = build_of(found_dir)
-        if bd is not None and not bd.done:
+        if not fin:
             building = bd.public()
         elif bd is not None and bd.err:
             error = bd.err

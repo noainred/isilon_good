@@ -128,7 +128,8 @@ def check_a_unit() -> None:
         raw = b"".join(chunks)
         out = d + "/out/0007_2026-12-11"                    # 아직 없는 폴더 — 저장이 만든다
         r = sv.start(scan_id=7, found_dir="/f/7", what="list", plan=_plan(chunks), out_dir=out, scope="/mnt/x", ip="10.0.0.9")
-        assert r["ok"] and r["save"]["state"] == "running" and r["save"]["id"].startswith("save-7-"), r
+        # (작은 목록은 답을 만들기 전에 이미 끝나 있을 수 있다 — 프로세서가 꽉 찬 서버에서 그랬다. 2.16.1 부하 시험)
+        assert r["ok"] and r["save"]["state"] in ("running", "done") and r["save"]["id"].startswith("save-7-"), r
         s = _wait(sv, "/f/7")
         assert s["state"] == "done" and s["bytes"] == len(raw) and s["err"] is None and s["gone"] is False, s
         assert s["dir"] == out and os.path.dirname(s["file"]) == out and s["what"] == "list" and s["fmt"] == "csv", s
@@ -437,7 +438,8 @@ def check_b_server() -> None:
                     if pack:
                         body["compress"] = pack
                     st, j = post("/api/find/export/save", body, tok)
-                    assert st == 200 and j["ok"] and j["save"]["state"] == "running", (fmt, opts, pack, st, j)
+                    # (작은 목록은 답을 만들기 전에 이미 끝나 있을 수 있다 — 느린 서버에서 그랬다. 2.16.1 부하 시험)
+                    assert st == 200 and j["ok"] and j["save"]["state"] in ("running", "done"), (fmt, opts, pack, st, j)
                     v = wait_save(sid)
                     assert v["state"] == "done" and v["fmt"] == fmt and v["pack"] == pack and v["what"] == "list", v
                     assert v["id"] == j["save"]["id"] and v["gone"] is False and v["dir"] == exp, v

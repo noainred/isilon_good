@@ -490,28 +490,21 @@ def check_d_server() -> None:
         assert not os.path.exists(os.path.join(folder, "content_check_%s.xlsx" % rid6))
         assert [f for f in os.listdir(ctl.contentcheck.base) if not CC.ID_RE.match(f)] == []
 
-        # ⑥ 끝난 직후 ‘저장하는 중’: 다 끝났고 · 아직 곁 기록이 없고 · 설정이 켜져 있고 · 뒷일이 도는 중(또는 막 끝난 틈)일 때만
+        # ⑥ 끝난 직후 ‘저장하는 중’: 다 끝났고 · 아직 곁 기록이 없고 · 설정이 켜져 있고 · **그 점검의** 뒷일이 도는 중일 때만
+        #    (2.16.1 에서 바뀜: 끝난 지 몇 초 안이라고 어림하지 않는다 — 점검은 뒷일을 적어 둔 뒤에야 ‘끝남’으로 보인다)
         os.remove(os.path.join(ctl.contentcheck.base, rid3, "report.json"))
-        rj = os.path.join(ctl.contentcheck.base, rid3, "result.json")
-
-        def ended(ago):
-            with open(rj, encoding="utf-8") as fh:
-                r = json.load(fh)
-            r["ended"] = time.time() - ago
-            with open(rj, "w", encoding="utf-8") as fh:
-                json.dump(r, fh)
-            return get("/api/check/result?id=" + rid3)[1]
-        res = ended(0)                                                       # 막 끝났다(뒷일이 시작되기 전의 틈)
-        assert res["report"] is None and res["report_pending"] is True
-        ctl.settings["check_report_save"] = False
-        assert get("/api/check/result?id=" + rid3)[1]["report_pending"] is False
-        ctl.settings["check_report_save"] = True
-        assert ended(60)["report_pending"] is False                          # 뒷일도 없고 끝난 지도 오래 — 기다리게 하지 않는다
-        ctl._check_finishing = 1                                             # 뒷일이 도는 중(큰 보고서)
+        st, res = get("/api/check/result?id=" + rid3)
+        assert res["report"] is None and res["report_pending"] is False      # 뒷일이 없다 — 기다리게 하지 않는다
+        ftok = object()
+        ctl._check_fin[ftok] = (rid3, time.monotonic())                      # 이 점검의 뒷일이 도는 중(큰 보고서)
         try:
-            assert ended(60)["report_pending"] is True
+            assert get("/api/check/result?id=" + rid3)[1]["report_pending"] is True
+            assert get("/api/check/result?id=" + rid2)[1]["report_pending"] is False     # 다른 점검의 기록은 아니다
+            ctl.settings["check_report_save"] = False
+            assert get("/api/check/result?id=" + rid3)[1]["report_pending"] is False
+            ctl.settings["check_report_save"] = True
         finally:
-            ctl._check_finishing = 0
+            ctl._check_fin.pop(ftok, None)
 
         # ⑦ 그만둔 점검 · 오류로 끝난 점검: 저장하지 않는다(오류는 알리기만)
         time.sleep(1.1)
