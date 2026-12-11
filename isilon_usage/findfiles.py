@@ -1063,10 +1063,15 @@ def _part_dirs(path: str, deadline=None):
                     raise _Budget()
 
 
-def _part_items(path: str, unit: str, whole: bool, sub: str, pidx, skip: list, deadline=None):
+def _part_items(path: str, unit: str, whole: bool, sub: str, pidx, skip: list, deadline=None, done=None):
     """조각 파일에서 sub 아래(whole 이면 전부)의 항목을 차례로 → (폴더 경로, 줄 번호, 항목).
     머리줄의 합을 보고 묶음을 통째로 넘긴다(다른 폴더 · 그 이름이 없는 묶음 · 건너뛸 수 skip[0] 안쪽) —
-    그런 묶음의 항목 줄은 풀지 않는다."""
+    그런 묶음의 항목 줄은 풀지 않는다.
+    done(2.11.0 — 줄 번호 자리의 바이트가 0 이 아니면 '끝난 줄'): 그런 줄은 풀지 않고 항목 자리에 None 을 낸다
+    (순서·줄 번호는 같다). 찾는 이름 하나로 좁힐 때(pidx)는 줄을 풀어야 그 이름인지 알므로 쓰지 않는다."""
+    if pidx is not None:
+        done = None
+    nd = len(done) if done is not None else 0
     i = 0
     on = False
     d = unit
@@ -1091,12 +1096,18 @@ def _part_items(path: str, unit: str, whole: bool, sub: str, pidx, skip: list, d
                     raise _Budget()
                 continue
             if on:
-                rec = _item(raw)
-                if rec is not None and (pidx is None or rec[4] == pidx):
+                if i < nd and done[i]:
                     if skip[0] > 0:
                         skip[0] -= 1
                     else:
-                        yield d, i, rec
+                        yield d, i, None
+                else:
+                    rec = _item(raw)
+                    if rec is not None and (pidx is None or rec[4] == pidx):
+                        if skip[0] > 0:
+                            skip[0] -= 1
+                        else:
+                            yield d, i, rec
             i += 1
 
 

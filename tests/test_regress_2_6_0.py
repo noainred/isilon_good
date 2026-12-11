@@ -551,7 +551,7 @@ def check_h_ui_docs() -> None:
         assert '"%s"' % s in en, s
     src = _read("server.py")
     assert '"/api/find/delete/dry"' in src and "finddry.stop_all" in src and "find_delete_why(row, fi, dry=True)" in src
-    assert src.count("with self._dry_gate:") == 2, "모의 실행 시작과 지우기 시작·이어하기가 같은 잠금을 잡는다"
+    assert src.count("with self._dry_gate:") == 3, "모의 실행 시작과 지우기 시작·이어하기·스스로 이어 하기(2.11.0)가 같은 잠금을 잡는다"
     v = tuple(int(x) for x in __version__.split(".")[:2])
     assert v >= (2, 6) and SCHEMA_VERSION == 17, (__version__, SCHEMA_VERSION)                   # 스키마는 그대로
     ch = _read("CHANGELOG.md", REPO)

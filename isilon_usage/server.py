@@ -222,6 +222,7 @@ OP_PROTECTED_POSTS = frozenset({
     "/api/mounts/check", "/api/find/probe",
     # 찾은 파일 지우기(2.2.0) — 준비·시작·이어하기·그만두기는 로그인한 사람만. 멈춤(pause)은 누구나(멈추는 쪽은 막지 않는다)
     "/api/find/delete/prepare", "/api/find/delete/start", "/api/find/delete/resume", "/api/find/delete/cancel",
+    "/api/find/delete/plan",             # 회차 계획 바꾸기(2.11.0) — 언제·얼마나 지울지를 정한다
     # 모의 실행(2.6.0) — 지우지는 않지만 스캔 대상을 다시 읽는다. 시작은 로그인한 사람만, 그만두기는 누구나
     "/api/find/delete/dry",
     # 찾은 목록을 서버의 디스크에 저장(2.9.0) — 서버에 파일을 쓴다. 시작은 로그인한 사람만, 그만두기는 누구나
@@ -1084,7 +1085,9 @@ def overall_live(mconn, data_dir: str, finddel=None) -> dict:
 
 
 FIND_DELETE_KEYS = ("state", "scan_id", "count", "done", "deleted", "deleted_bytes", "gone", "changed", "failed",
-                    "unsafe", "pending", "rate", "eta", "started_at", "finished_at")
+                    "unsafe", "pending", "rate", "eta", "started_at", "finished_at",
+                    "hold", "next_at", "round")      # 회차로 나눠 지우기(2.11.0): 서 있는 까닭 · 이어 할 시각 · 회차
+FINDDEL_TICK_SECS = 15.0     # 기다리는 지우기 작업이 이어 할 때가 됐는지 보는 간격(초)
 
 
 def find_delete_overall(overall: dict, finddel) -> None:
@@ -1101,7 +1104,7 @@ def find_delete_overall(overall: dict, finddel) -> None:
             fi["deleted"] = (int(finddel.totals(fi["dir"]).get("deleted") or 0)
                              if (fi.get("dir") and r.get("status") == "done") else 0)
         j = finddel.current()
-        if j is not None and (j.state in finddelmod.ACTIVE or j.state == "paused"):
+        if j is not None and (j.state in finddelmod.ACTIVE or j.state in finddelmod.HELD):
             p = j.public()
             d = {k: p.get(k) for k in FIND_DELETE_KEYS}
             d["root_path"] = p.get("root")
@@ -1382,7 +1385,8 @@ class ScanController:
         setmod.clean_stale_tmp(self.data_dir)   # 저장 도중 강제 종료로 남은 settings.json.*.tmp
         self._lock = threading.Lock()
         # 찾은 파일 지우기(2.2.0) — 엣지 하나에 한 번에 하나. 서버가 다시 시작해도 스스로 이어서 지우지 않는다
-        self.finddel = finddelmod.Manager(audit=self._finddel_audit)
+        # (승인할 때 ‘다시 시작해도 이어 하기’를 켠 작업만 예외 — _finddel_restore, 2.11.0)
+        self.finddel = finddelmod.Manager(audit=self._finddel_audit, ended=self._finddel_ended)
         self.finddry = finddrymod.Runner(audit=self._finddel_audit)   # 지우기 모의 실행(지우지 않음 — 2.6.0)
         self.findsave = findsavemod.Saver(audit=self._finddel_audit)   # 찾은 목록을 서버의 디스크에 저장(2.9.0)
         self._dry_gate = threading.Lock()   # 모의 실행 시작 ↔ 지우기 시작·이어하기가 엇갈리지 않게
@@ -1430,6 +1434,9 @@ class ScanController:
         self._reconcile_orphans()           # 이전 프로세스가 남긴 고아 스캔 정리
         self._load_auto_restart()           # 저장된 반복(자동 재시작) 설정 복원 — 재개될 스캔이 끝나면 이어서 반복
         self._resume_after_upgrade()        # 업그레이드 재시작 직전 돌던 스캔을 자동 재개
+        # 회차로 나눠 지우기(2.11.0) — 기다리는 작업을 때가 되면 이어 돌린다(시작할 때 한 번, 다시 올릴 작업이 있는지도 본다)
+        self._finddel_thread = threading.Thread(target=self._finddel_loop, name="find-del-clock", daemon=True)
+        self._finddel_thread.start()
 
     def _storage_cfg_key(self) -> str:
         s = self.settings
@@ -1587,10 +1594,13 @@ class ScanController:
         try:
             self.findsave.stop_all(5.0)     # 서버에 저장하던 파일은 끝까지 쓰지 못했다 — 임시 파일을 지우고 멈춘다
             self.finddry.stop_all(5.0)
-            self.finddel.shutdown()         # 파일을 지우는 중이면 깨끗이 멈춘다 — 스캔과 달리 스스로 이어 하지 않는다
+            self.finddel.shutdown()         # 파일을 지우는 중이면 깨끗이 멈춘다 — 승인 때 켠 작업만 다시 켠 뒤 이어 한다
         except Exception:   # noqa: BLE001
             pass
-        upgrademod.restart_process()
+        try:
+            upgrademod.restart_process()
+        finally:
+            self.finddel.reopen()           # 다시 시작하지 못하고 돌아왔다 — 지우기를 다시 받는다(내린 채로 남지 않게)
 
     def _resume_after_upgrade(self) -> None:
         """재시작 직전에 표시해 둔(마커) 스캔을 자동 재개한다(시작 시 1회). 마커는 시도 후 삭제.
@@ -1717,6 +1727,17 @@ class ScanController:
         self._sync_op_from_disk()          # 서버 명령으로 초기화됐으면 옛 세션을 먼저 폐기
         return self._auth.token_valid(token)
 
+    def _upgrade_busy(self):
+        """자동 업그레이드를 미룰 일이 도는가 → (미루는가, 스캔이 아닌 까닭일 때의 안내 또는 None).
+        스캔과 같은 정책으로, 찾은 파일을 세는 중·확인을 기다리는 중·지우는 중에도 미룬다(2.11.0 — 예전에는 지우는 중에도
+        업그레이드가 재시작해 작업이 멈췄다). 멈춤·기다림은 미루지 않는다: 줄별 결과와 작업 파일이 그대로 남는다."""
+        with self._lock:
+            if bool(self._scans) or bool(self._partial_running_nolock()):
+                return True, None
+        if self.finddel.working() is not None:
+            return True, "찾은 파일을 지우는 중이라 자동 업그레이드를 보류합니다 — 지우기가 끝나거나 서면 진행합니다."
+        return False, None
+
     def _upgrade_watch_loop(self) -> None:
         """새 버전을 자동 적용한다 — ① 로컬 감시 폴더 ② 인터넷(GitHub) 소스.
 
@@ -1730,8 +1751,7 @@ class ScanController:
             secs = 60
             try:
                 secs = int(self.settings.get("upgrade_check_secs", 60) or 60)
-                with self._lock:
-                    busy = bool(self._scans) or bool(self._partial_running_nolock())   # 스캔 중이면 업그레이드 보류
+                busy = self._upgrade_busy()[0]       # 스캔 중 · 찾은 파일을 지우는 중이면 업그레이드 보류
                 # ① 로컬 감시 폴더
                 wd = (self.settings.get("upgrade_watch_dir") or "").strip()
                 if wd and not busy:
@@ -1810,7 +1830,7 @@ class ScanController:
     def upgrade_status(self) -> dict:
         with self._lock:
             st = dict(self._upg_state)
-            busy = bool(self._scans) or bool(self._partial_running_nolock())   # 스캔 중이면 자동 업그레이드는 보류됨
+        busy, busy_why = self._upgrade_busy()   # 스캔 중 · 찾은 파일을 지우는 중이면 자동 업그레이드는 보류됨
         st["current"] = __version__
         st["source_mode"] = self.settings.get("upgrade_source", "off")
         st["auto"] = bool(self.settings.get("upgrade_auto"))
@@ -1824,7 +1844,7 @@ class ScanController:
         st["auto_blocked"], st["auto_reason"] = upgrademod.auto_status_reason(
             source_mode=st["source_mode"], auto=st["auto"],
             available=bool(st.get("available")), busy=busy,
-            installing=bool(st.get("installing")), watch_dir=st["watch_dir"])
+            installing=bool(st.get("installing")), watch_dir=st["watch_dir"], busy_why=busy_why)
         # source·download_url·오류·로그에 설정 URL 의 비밀값(쿼리 토큰·사용자 정보)이 그대로 있었다(28회차 점검)
         # 주소 모양이 아닌 오류·로그 문구 속 비밀(user:pw@host 조각·토큰)까지 저장된 값으로 찾아 가린다(32회차 점검)
         return netutil.redact_values(netutil.redact_urls({"ok": True, **st}),
@@ -2135,9 +2155,9 @@ class ScanController:
         if op_changed == "" and self._op_auto:   # 보호 해제 → 비밀번호 없는 상태로 두지 않고 임시로 초기화
             self.ensure_op_password()
         if not self.settings.get("find_delete"):     # 지우기를 끄면 지우는 중인 작업도 멈춘다(이어 하려면 다시 켜야 한다)
-            _dj = self.finddel.current()
-            if _dj is not None and _dj.state == "running":
-                self.finddel.pause(_dj.id)
+            _dj = self.finddel.current()             # 기다리는 작업도 멈춤으로 — 다시 켜도 스스로 이어 하지 않는다
+            if _dj is not None and _dj.state in ("running", "pausing", "waiting"):   # 서는 중(→기다림)이던 것도
+                self.finddel.pause(_dj.id, hold="off")
         out = {"ok": True, "settings": _public_settings(self.settings)}
         if find_dir_note:
             out["note"] = find_dir_note
@@ -3092,6 +3112,111 @@ class ScanController:
     def _finddel_audit(self, action: str, ok: bool, detail: str = "", ip: str = "") -> None:
         auditmod.record(self.data_dir, action=action, ok=ok, ip=ip, detail=detail)
 
+    def _finddel_ended(self, job: dict, state: str, hold) -> None:
+        """지우기의 한 회차가 끝났다 — 사람이 알아야 할 끝만 알린다(2.11.0): 다 끝남 · 오류 · 스스로 멈춤.
+        사람이 멈춘 것·그만둔 것·다음 시간대를 기다리는 것은 알리지 않는다(여러 날에 걸친 작업이 밤마다 메일을 보내지 않게).
+        알림 정책은 스캔과 같은 설정을 쓴다(웹훅 주소 · ‘작업 완료시’ · ‘장애 발생시’). 보내는 일은 따로 — 지우기를 붙잡지 않는다."""
+        kind = "done" if state == "done" else ("stopped" if (state == "error" or hold in ("trip", "error")) else None)
+        if kind is None:
+            return
+        threading.Thread(target=self._finddel_notify, args=(dict(job), state, hold, kind), name="find-del-notify",
+                         daemon=True).start()
+
+    def _finddel_notify(self, job: dict, state: str, hold, kind: str) -> None:
+        try:
+            from . import notify as notifymod
+            why = job.get("err") or job.get("note") or ""
+            nums = {k: int(job.get(k) or 0) for k in ("count", "done", "deleted", "deleted_bytes", "gone", "changed",
+                                                      "failed", "unsafe", "pending")}
+            host = socket.gethostname()
+            webhook = self.settings.get("notify_webhook", "")
+            if webhook:
+                notifymod.send(webhook, dict(nums, event="find_delete_finished", scan_id=job.get("scan_id"),
+                                             root_path=job.get("root"), status=state, hold=hold or "",
+                                             rounds=int(job.get("round") or 0), hostname=host, error=str(why)[:500],
+                                             deleted_human=_human_bytes(nums["deleted_bytes"])))
+            gate = ("notify_on_done", True) if kind == "done" else ("notify_on_error", True)
+            if not (self.settings.get(gate[0], gate[1]) and self.settings.get("notify_email")
+                    and self.settings.get("smtp_host")):
+                return
+            label = "찾은 파일 지우기 완료" if kind == "done" else "찾은 파일 지우기 멈춤(확인 필요)"
+            body = ("%s\n\n스캔 #%s\n경로     : %s\n호스트   : %s\n상태     : %s\n"
+                    "지울 파일: %s\n지움     : %s (%s)\n이미 없음: %s\n달라져서 건너뜀: %s\n지우지 못함: %s\n"
+                    "경로가 바뀌어 건너뜀: %s\n회차     : %s\n"
+                    % (label, job.get("scan_id"), job.get("root"), host, state,
+                       "{:,}".format(nums["count"]), "{:,}".format(nums["deleted"]), _human_bytes(nums["deleted_bytes"]),
+                       "{:,}".format(nums["gone"]), "{:,}".format(nums["changed"]), "{:,}".format(nums["failed"]),
+                       "{:,}".format(nums["unsafe"]), int(job.get("round") or 0)))
+            if why:
+                body += "사유     : %s\n" % why
+            notifymod.send_email(self.settings, "[isilon_usage] %s: %s — %s개 지움" % (
+                label, job.get("root"), "{:,}".format(nums["deleted"])), body)
+        except Exception:  # noqa: BLE001 — 알림 실패가 다른 일을 막지 않게
+            pass
+
+    def _finddel_tick(self) -> None:
+        """기다리는 지우기 작업이 이어 할 때가 됐으면 다음 회차를 시작한다. 사람이 ‘이어서 지우기’를 누를 때와 같은 조건을
+        본다(설정이 켜져 있는가 · 끝난 스캔인가 · 목록이 있는가 …) — 조건이 안 되면 기다린 채로 사유를 화면에 보인다."""
+        j = self.finddel.due()
+        if j is None:
+            return
+        row, fi, err = self._find_delete_target({"scan_id": j.scan_id})
+        why = (err.get("reason") if err else None) or self.find_delete_why(row, fi)
+        if not why and (fi or {}).get("dir") != j.found_dir:
+            why = "이 스캔의 목록 폴더가 바뀌었습니다."
+        if why:
+            self.finddel.blocked(j.id, why)
+            return
+        with self._dry_gate:                 # 사람이 이어 할 때와 같게 — 도는 모의 실행을 멈추고 시작한다
+            self.finddry.stop_all(10.0)
+            self.finddel.wake(j.id)
+
+    def _finddel_restore(self) -> None:
+        """서버를 다시 켠 뒤 한 번 — 승인할 때 ‘다시 시작해도 이어 하기’를 켠 지우기 작업을 '기다림'으로 다시 올린다.
+        여기서 지우기를 시작하지는 않는다(_finddel_tick 이 때와 조건을 본다). 한 번에 하나라, 여럿이면 가장 나중에 선 것만."""
+        mconn = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
+        try:
+            rows = mgrmod.list_scans(mconn, limit=1000)
+        finally:
+            mconn.close()
+        cands = []
+        for row in rows:
+            fi = mgrmod.find_info(row)
+            if not fi or not fi.get("dir") or row.get("status") != "done":
+                continue
+            try:                             # 스캔 하나의 작업 파일이 깨져 있어도 나머지는 본다
+                at = finddelmod.adoptable(fi["dir"], int(row["id"]))
+            except Exception as e:  # noqa: BLE001
+                self._log("[find-delete] 스캔 #%s 의 작업 기록을 읽지 못함: %s: %s" % (row.get("id"), type(e).__name__, e))
+                continue
+            if at is not None:
+                cands.append((at, int(row["id"]), row, fi))
+        for _at, sid, row, fi in sorted(cands, key=lambda c: (c[0], c[1]), reverse=True):
+            why = self.find_delete_why(row, fi)
+            if why:
+                self._log("[find-delete] 스캔 #%d 의 지우기 작업을 다시 올리지 않음: %s" % (sid, why))
+                continue
+            try:
+                res = self.finddel.adopt(scan_id=sid, root=dbmod.fs_text(row["root_path"]), found_dir=fi["dir"])
+            except Exception as e:  # noqa: BLE001
+                self._log("[find-delete] 스캔 #%d 의 지우기 작업을 다시 올리지 못함: %s: %s" % (sid, type(e).__name__, e))
+                continue
+            if res.get("ok"):
+                self._log("[find-delete] 스캔 #%d 의 지우기 작업을 다시 올림(허용 시간대에 이어 함)" % sid)
+                return
+            self._log("[find-delete] 스캔 #%d 의 지우기 작업을 다시 올리지 못함: %s" % (sid, res.get("reason")))
+
+    def _finddel_loop(self) -> None:
+        try:
+            self._finddel_restore()
+        except Exception as e:  # noqa: BLE001
+            self._log("[find-delete] 다시 올릴 작업을 확인하지 못함: %s: %s" % (type(e).__name__, e))
+        while not self._rate_stop.wait(FINDDEL_TICK_SECS):
+            try:
+                self._finddel_tick()
+            except Exception as e:  # noqa: BLE001 — 한 번의 오류가 이 스레드를 끝내지 않게
+                self._log("[find-delete] 기다리는 작업 확인 오류: %s: %s" % (type(e).__name__, e))
+
     def find_delete_why(self, row, fi, dry: bool = False) -> Optional[str]:
         """이 스캔의 찾은 목록으로 지울 수 없는 사유(지울 수 있으면 None). 화면 표시와 요청 검사가 같은 규칙을 쓴다.
         dry: 모의 실행(지우지 않음)의 사유 — 지우기가 꺼져 있어도 할 수 있고, 나머지 조건은 지우기와 같다."""
@@ -3244,7 +3369,9 @@ class ScanController:
                                     workers=workers, ip=ip)
 
     def find_delete_op(self, op: str, body: dict, ip: str = "") -> dict:
-        """시작(start: 입력한 수가 맞아야) · 멈춤(pause) · 이어하기(resume) · 그만두기(cancel)."""
+        """시작(start: 입력한 수가 맞아야) · 멈춤(pause) · 이어하기(resume) · 그만두기(cancel) · 계획 바꾸기(plan).
+        start·resume 의 plan(없어도 된다): 회차 계획 {"win": "22:00-06:00", "per", "secs", "rate", "auto"} —
+        start 에 없으면 계획 없이(한 번에), resume 에 없으면 있던 계획 그대로."""
         job = body.get("job") if isinstance(body, dict) else None
         if not isinstance(job, str) or not job:
             return {"ok": False, "_status": 400, "reason": "job(작업 번호)이 없습니다."}
@@ -3259,15 +3386,23 @@ class ScanController:
         why = self.find_delete_why(row, fi)
         if why:
             return {"ok": False, "_status": 403, "reason": why}
+        plan = None
+        if body.get("plan") is not None or op == "plan":
+            plan, perr = finddelmod.normalize_plan(body.get("plan")) if body.get("plan") is not None else (None, "plan 이 없습니다.")
+            if perr:
+                return {"ok": False, "_status": 400, "reason": perr}
+        if op == "plan":
+            return self.finddel.set_plan(job, plan, ip=ip, scan_id=int(row["id"]), found_dir=fdir)
         if op in ("start", "resume"):
             # 실제로 지우기 전에 도는 모의 실행을 멈춘다(같은 저장소를 함께 두드리지 않게). 멈추기~'지우는 중'이 되기까지를
             # 한 덩어리로 — 그 사이에 새 모의 실행이 끼어들지 못한다(모의 실행 시작도 같은 잠금을 잡는다).
             with self._dry_gate:
                 self.finddry.stop_all(10.0)
                 if op == "start":
-                    return self.finddel.start(job, body.get("count"), ip=ip, scan_id=int(row["id"]), found_dir=fdir)
+                    return self.finddel.start(job, body.get("count"), ip=ip, scan_id=int(row["id"]), found_dir=fdir,
+                                              plan=plan)
                 return self.finddel.resume(job, found_dir=fdir, ip=ip, scan_id=int(row["id"]),
-                                           root=dbmod.fs_text(row["root_path"]))
+                                           root=dbmod.fs_text(row["root_path"]), plan=plan)
         return {"ok": False, "_status": 404, "reason": "unknown_endpoint"}
 
     def pick_mounts(self, mounts) -> list:
@@ -5847,7 +5982,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             job=st["job"], totals=st["totals"], other=st["other"])
                 base.update(ctl.find_delete_dry_status(row, fi))
             base.update(trial=finddelmod.TRIAL, max_items=finddelmod.MAX_ITEMS, max_workers=finddelmod.MAX_WORKERS,
-                        default_workers=finddelmod.DEFAULT_WORKERS, confirm_ttl=int(finddelmod.CONFIRM_TTL))
+                        default_workers=finddelmod.DEFAULT_WORKERS, confirm_ttl=int(finddelmod.CONFIRM_TTL),
+                        now=round(finddelmod._wall(), 3),   # 서버 시각(허용 시간대를 보는 그 시계 — 화면이 함께 보인다)
+                        tz_off=int(time.localtime().tm_gmtoff or 0),   # 서버 시각이 UTC 보다 몇 초 앞서는가
+                        plan_max={"per": finddelmod.PLAN_PER_MAX, "secs": [finddelmod.PLAN_SECS_MIN,
+                                                                           finddelmod.PLAN_SECS_MAX],
+                                  "rate": finddelmod.PLAN_RATE_MAX})
             self._send_json(base)
             return
         if path == "/api/find/export/save/status":   # 서버에 저장(2.9.0) — 지금 것 또는 마지막 결과 · 놓이는 폴더 · 빈 곳
@@ -6270,7 +6410,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 _ip = self.client_address[0] if self.client_address else ""
                 if _op == "prepare":
                     res = self.controller.find_delete_prepare(body, _ip)
-                elif _op in ("start", "pause", "resume", "cancel"):
+                elif _op in ("start", "pause", "resume", "cancel", "plan"):
                     res = self.controller.find_delete_op(_op, body, _ip)
                 elif _op == "dry":               # 모의 실행(지우지 않음) 시작
                     res = self.controller.find_delete_dry(body, _ip)

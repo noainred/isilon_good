@@ -448,7 +448,8 @@ def _sanitize_overall(ov) -> dict:
 
 FIND_PAT_MAX = 64            # 찾는 이름 수(엣지 normalize_spec 상한과 같게 넉넉히)
 FIND_PAT_LEN = 256           # 이름 하나의 길이
-FIND_DEL_STATES = ("counting", "ready", "running", "pausing", "paused")
+FIND_DEL_STATES = ("counting", "ready", "running", "pausing", "paused", "waiting")   # waiting: 회차 사이의 기다림(2.11.0)
+FIND_DEL_HOLDS = ("user", "off", "trip", "error", "shutdown", "restart", "window", "round")   # 서 있는 까닭
 
 
 def _count(v):
@@ -516,11 +517,12 @@ def _sanitize_find_delete(d):
         return None
     out = {"state": d["state"], "root_path": _short(d.get("root_path"), 4096)}
     for k in ("scan_id", "count", "done", "deleted", "deleted_bytes", "gone", "changed", "failed", "unsafe", "pending",
-              "eta"):
+              "eta", "round"):
         out[k] = _count(d.get(k))
-    for k in ("rate", "started_at", "finished_at"):
+    for k in ("rate", "started_at", "finished_at", "next_at"):
         v = _num(d.get(k))
         out[k] = v if (v is not None and v >= 0) else None
+    out["hold"] = d.get("hold") if d.get("hold") in FIND_DEL_HOLDS else None     # 회차로 나눠 지우기(2.11.0)
     return out
 
 

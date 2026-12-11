@@ -301,6 +301,36 @@
     "항목 수는 넉넉히 잡은 값입니다.": "The item count is an upper estimate.",
     "끝난 줄을 뺀 항목 수": "Items left after finished lines",
     "파일마다 줄 수": "Lines per file", "나눈 파일 수": "Files",
+    // --- 회차로 나눠 지우기(2.11.0) — 고정 라벨(숫자·시각이 섞인 줄은 한글 그대로 둔다) ---
+    "나눠 지우기": "Delete in rounds", "허용 시간대": "Allowed hours", "한 회차에": "Per round up to",
+    "개까지": "files", "시간까지": "hours", "1초에": "Per second up to", "제한 없음": "no limit",
+    "서버가 다시 시작해도(자동 업그레이드 포함) 스스로 이어 하기": "Continue by itself after a server restart (including auto-upgrade)",
+    "계획 바꾸기": "Change plan", "계획 저장": "Save plan", "지금 이어서 지우기": "Continue now",
+    "기다리는 중": "Waiting", "시작(서버 시각)": "Started (server time)", "걸린 시간": "Took", "처리": "Handled",
+    "끝난 까닭": "Why it ended", "회차 한도": "Round limit", "시간대 끝": "Hours ended", "사람이 멈춤": "Paused by a person",
+    "설정에서 끔": "Turned off in settings", "스스로 멈춤": "Stopped itself", "서버를 내림": "Server shut down",
+    "서버가 다시 시작됨": "Server restarted", "그만둠": "Cancelled",
+    "— 많은 파일은 시간대·회차로 나눠 지울 수 있습니다(선택). 승인은 지금 한 번만 합니다":
+      "— large lists can be deleted in rounds within allowed hours (optional). You approve only once, now",
+    "— 도는 중에도 바꿀 수 있습니다. 저장하면 곧바로 따릅니다": "— can be changed while running; applies as soon as saved",
+    "— 이어 할 때의 계획입니다(바꿔도 되고 그대로 둬도 됩니다)": "— the plan used when continuing (change it or leave it)",
+    "이번 회차의 한도를 채웠습니다 — 다음 허용 시간대에 이어 합니다.": "This round reached its limit — continues in the next allowed hours.",
+    "허용 시간대가 끝났습니다 — 다음 시간대에 이어 합니다.": "The allowed hours ended — continues in the next ones.",
+    "승인했습니다. 지금은 허용 시간대 밖이라 아직 아무것도 지우지 않았습니다 — 시간대가 되면 스스로 시작합니다.":
+      "Approved. It is outside the allowed hours, so nothing has been deleted yet — it starts by itself when they begin.",
+    "이번 회차의 한도를 채워 멈췄습니다 — ‘이어서 지우기’를 누르면 다음 회차를 시작합니다.":
+      "Paused at this round's limit — press ‘Resume deleting’ to start the next round.",
+    "설정에서 찾은 파일 지우기를 꺼서 멈췄습니다.": "Paused because deleting found files was turned off in settings.",
+    "서버를 내릴 때 멈췄습니다.": "Paused when the server was shut down.",
+    "비워 둔 조건은 없는 것입니다. 허용 시간대는": "Conditions left empty do not apply. Allowed hours follow",
+    "이 서버의 시각": "this server's clock",
+    "으로 봅니다 — 22:00~06:00 처럼 자정을 넘겨도 됩니다. 시간대가 끝나면 스스로 서고 다음 시간대에 이어 합니다. 한 회차의 한도를 채우면 다음 시간대까지 기다립니다(시간대가 없으면 멈추고, ‘이어서 지우기’를 눌러 다음 회차를 시작합니다). 사람이 멈춘 작업과 스스로 멈춘 작업(지우지 못한 파일이 많음)은 스스로 이어 하지 않습니다. ‘다시 시작해도 이어 하기’를 켜지 않으면 서버가 다시 시작된 뒤 ‘이어서 지우기’를 눌러야 합니다.":
+      " — a range such as 22:00~06:00 may cross midnight. When the hours end it stops by itself and continues in the next ones. When a round reaches its limit it waits for the next allowed hours (with no hours set it pauses, and ‘Resume deleting’ starts the next round). Jobs paused by a person, and jobs that stopped themselves (too many files could not be deleted), never continue by themselves. Unless ‘continue after a restart’ is on, press ‘Resume deleting’ after the server restarts.",
+    "허용 시간대 안에서만 지금 이어 할 수 있습니다": "Can continue now only inside the allowed hours",
+    "스스로 이어 하지 않게 멈춥니다(이어 하려면 ‘이어서 지우기’)": "Pause so it will not continue by itself (use ‘Resume deleting’ to continue)",
+    "지우기 기다림(다음 시간대)": "Deletion waiting (next allowed hours)", "회차 한도를 채움": "Round limit reached",
+    "스스로 멈춤 — 확인 필요": "Stopped itself — needs a look", "오류로 멈춤 — 확인 필요": "Stopped on error — needs a look",
+    "서버를 내릴 때 멈춤": "Paused at server shutdown",
     // --- 포탈 파일 찾기 종합(2.3.0) ---
     "파일 찾기 종합": "File Find Overview", "법인": "Entity", "훑은 파일 합계": "Files scanned (total)",
     "찾은 파일 합계": "Files found (total)", "지운 파일 합계": "Files deleted (total)", "법인별 상태": "Status by entity",
