@@ -12,6 +12,7 @@
 """
 
 import datetime
+import errno
 import os
 import re
 import socket
@@ -24,6 +25,7 @@ from . import __version__
 from . import contentcheck as cc
 from . import findext
 from . import findfiles as ff
+from . import findsave
 
 MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 FONT = "맑은 고딕"
@@ -33,6 +35,9 @@ FOLDER_ROWS = 5000                  # 폴더별 시트에 적는 폴더 수(의�
 REASON_ROWS = 2000                  # 까닭별 시트의 줄 수
 CHART_EXTS = 12                     # 요약의 ‘의심이 많은 확장자’ 그림에 넣는 확장자 수
 CHART_DAYS = 31                     # ‘날짜별’ 그림에 넣는 날 수 — 의심이 가장 많은 날의 앞뒤로 달력의 날을 빠짐없이(빈 날은 0)
+SAVE_SUB = "content_check"          # 내보내기 폴더 아래, 저절로 저장하는 보고서를 두는 폴더
+SAVE_KEEP = 60                      # 그 폴더에 남겨 두는 보고서 수(오래된 것부터 지운다 — 이 프로그램이 만든 이름의 파일만)
+_SAVED_RE = re.compile(r"\Acontent_check_[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\.xlsx\Z")
 BUILD_WAIT = 120.0                  # 보고서를 한 번에 하나만 만든다 — 앞의 것이 끝나기를 기다리는 시간(초)
 _DIRECT, _OTHER = "\0direct", "\0other"     # 상위 폴더별 묶음의 열쇠(실제 폴더 이름과 겹치지 않게 — 이름에는 NUL 이 올 수 없다)
 _TOP_NAMES = {_DIRECT: "(바로 아래 파일)", _OTHER: "(다른 곳)"}
@@ -1034,6 +1039,72 @@ def _report(book, runner, rid, res, host) -> dict:
 
 def file_name(rid) -> str:
     return "content_check_%s.xlsx" % rid
+
+
+def save_report(runner, rid, base, host=None, keep=SAVE_KEEP, min_free=0) -> dict:
+    """끝난 점검의 보고서를 서버의 폴더에 저장한다(2.16.0) → {"path", "bytes"}. base: 내보내기 폴더 — 그 아래 content_check/ 에 둔다.
+    ‘찾은 목록을 서버에 저장’과 같은 방식: 임시 이름(.part)으로 쓰고 디스크에 내린 뒤 제 이름으로 바꾼다(제 이름의 파일은 늘
+    끝까지 쓴 파일이다) · 빈 곳이 하한 아래면 쓰지 않는다. 오래된 보고서는 keep 개만 남긴다."""
+    raw = runner.raw(rid)                       # 먼저 안다 — 틀린 번호·없는 기록·도는 점검이면 폴더도 임시 파일도 만들지 않는다
+    if raw is None:
+        raise KeyError(rid)
+    if raw.get("state") not in ENDED:
+        raise ValueError("점검이 끝난 뒤에 내보낼 수 있습니다.")
+    folder = os.path.join(base, SAVE_SUB)
+    os.makedirs(folder, exist_ok=True)
+    why = findsave.low_space_why(findsave.free_bytes(folder), min_free)
+    if why:
+        raise OSError(errno.ENOSPC, why)
+    path = os.path.join(folder, file_name(rid))
+    part = path + findsave.PART_EXT
+    if os.path.lexists(part):                   # 쓰다가 죽은 흔적(같은 점검의 것) — 치우고 새로 쓴다(링크면 링크만 지운다)
+        os.remove(part)
+    # 새 파일로만 연다(이미 있는 것 · 심볼릭 링크를 따라가 다른 파일을 덮어쓰지 않는다 — ‘서버에 저장’과 같다)
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o666)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            build(runner, rid, fh, host=host)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(part, path)
+    finally:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+    size = os.path.getsize(path)
+    _tidy_saved(folder, keep, os.path.basename(path))
+    return {"path": path, "bytes": size}
+
+
+def _tidy_saved(folder, keep, mine="") -> None:
+    """저장 폴더 정리 — 이 프로그램이 만든 이름의 보고서만 새것부터 keep 개 남긴다(이름에 만든 때가 들어 있어 이름 순이 시간 순이다).
+    방금 쓴 것(mine)은 지우지 않는다(시계가 뒤로 갔거나 다른 서버의 파일이 섞여 이름이 더 ‘새것’인 파일이 많아도).
+    쓰다 만 임시 파일(.part)은 하루가 지난 것만 지운다. 보통 파일만 지운다 — 다른 이름의 파일 · 폴더 · 심볼릭 링크는 건드리지 않고,
+    하나를 못 지워도 나머지는 계속한다."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+
+    def plain(f):
+        p = os.path.join(folder, f)
+        return os.path.isfile(p) and not os.path.islink(p)
+    old = sorted((f for f in names if _SAVED_RE.match(f) and f != mine and plain(f)), reverse=True)
+    old = old[max(0, int(keep) - (1 if mine else 0)):]
+    now = time.time()
+    for f in names:
+        if f.endswith(findsave.PART_EXT) and _SAVED_RE.match(f[:-len(findsave.PART_EXT)]) and plain(f):
+            try:
+                if now - os.lstat(os.path.join(folder, f)).st_mtime > 86400:
+                    old.append(f)
+            except OSError:
+                pass
+    for f in old:
+        try:
+            os.remove(os.path.join(folder, f))
+        except OSError:
+            pass
 
 
 def open_report(runner, rid, tmp_dir=None, host=None):

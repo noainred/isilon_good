@@ -518,6 +518,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <button type="button" class="primary" id="ckStart" style="min-height:44px;">점검 시작</button>
         <span class="sub">로그인한 사람만 시작할 수 있습니다. 도는 동안 멈춤·이어 하기가 됩니다.</span>
       </div>
+      <div class="sub" id="ckReportNote"></div>
       <div class="sub err" id="ckFormMsg" role="alert"></div>
     </div>
   </details>
@@ -1023,6 +1024,13 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
           <label style="display:inline-flex; align-items:center; gap:5px;"><input type="checkbox" id="setNotifyStalled" /> 작업 중단 후
             <input type="number" id="setNotifyStallMin" min="1" max="1440" class="setinput" style="width:62px;" value="10" /> 분간 재시작 없을 때</label>
         </div>
+        <div class="sub" style="margin-top:12px; margin-bottom:4px;">내용 점검이 다 끝나면 — 엑셀 보고서(2.16)</div>
+        <div style="display:flex; gap:18px; flex-wrap:wrap; align-items:center;">
+          <label style="display:inline-flex; align-items:center; gap:5px;"><input type="checkbox" id="setCheckReportSave" /> 엑셀 보고서를 서버에 저장</label>
+          <label style="display:inline-flex; align-items:center; gap:5px;"><input type="checkbox" id="setCheckReportMail" /> 끝남 메일에 붙임 — 크기
+            <input type="number" id="setCheckReportMailMb" min="1" max="25" class="setinput" style="width:62px;" value="10" /> MB 까지</label>
+        </div>
+        <div class="sub" style="margin-top:4px;">저장하는 곳은 내보내기 폴더 아래의 content_check 폴더입니다(최근 60개만 남깁니다). 메일에 붙이는 보고서에는 의심 파일의 경로와 이름이 들어 있습니다.</div>
       </div>
 
       <div data-scat="scan"><label style="display:block; margin-top:12px;">웹에서 스캔 허용 경로(mount_bases) — 한 줄에 하나, 비우면 전체 허용
@@ -2658,6 +2666,9 @@ async function loadSettings() {
     $("setNotifyError").checked = s.notify_on_error !== false;
     $("setNotifyStopped").checked = !!s.notify_on_stopped;
     $("setNotifyStalled").checked = !!s.notify_on_stalled;
+    $("setCheckReportSave").checked = s.check_report_save !== false;
+    $("setCheckReportMail").checked = s.check_report_mail !== false;
+    $("setCheckReportMailMb").value = s.check_report_mail_mb || 10;
     $("setNotifyStallMin").value = s.notify_stall_minutes || 10;
     // 질의응답(로컬 LLM) — 선택. 끄면 규칙 기반만.
     if ($("setAskLlm")) $("setAskLlm").checked = !!s.ask_llm_enabled;
@@ -2716,7 +2727,8 @@ async function loadSettings() {
      "schPath","schUnit","schEvery","schAt","schMonth","schDay","schBackend","schPathAdd","schAdd",
      "setLogPath","setEmail","setSmtpHost","setSmtpPort","setSmtpTls",
      "setSmtpUser","setSmtpPass","setSmtpFrom",
-     "setNotifyDone","setNotifyError","setNotifyStopped","setNotifyStalled","setNotifyStallMin"].forEach(id => { $(id).disabled = !j.editable; });
+     "setNotifyDone","setNotifyError","setNotifyStopped","setNotifyStalled","setNotifyStallMin",
+     "setCheckReportSave","setCheckReportMail","setCheckReportMailMb"].forEach(id => { $(id).disabled = !j.editable; });
 ["setFindNames","setFindCase","setFindMode","setFindAuto","setFindCountOnly","setFindDir","setFindDirCheck","setFindExportDir","setFindExportDirCheck","setFindDelete"].forEach(id => { if ($(id)) $(id).disabled = !j.editable; });
     // 서버 정보(읽기 전용)
     const sv = j.server || {};
@@ -3474,6 +3486,9 @@ function _collectSettingsPayload() {
     notify_on_error: $("setNotifyError").checked,
     notify_on_stopped: $("setNotifyStopped").checked,
     notify_on_stalled: $("setNotifyStalled").checked,
+    check_report_save: $("setCheckReportSave").checked,
+    check_report_mail: $("setCheckReportMail").checked,
+    check_report_mail_mb: parseInt($("setCheckReportMailMb").value) || 10,
     notify_stall_minutes: parseInt($("setNotifyStallMin").value) || 10,
     ask_llm_enabled: $("setAskLlm") ? $("setAskLlm").checked : false,
     ask_llm_endpoint: $("setAskLlmEp") ? $("setAskLlmEp").value.trim() : "",
@@ -8154,6 +8169,14 @@ function _ckFormInit() {
     + (miss.length ? miss.join(" · ") + " 는 명령이 없어 표지와 구조만 봅니다." : "")
     + (o.exclude_rules ? " 스캔 제외 규칙 " + fmtNum(o.exclude_rules) + "개를 따릅니다." : "")
     + (o.one_fs ? " 다른 파일 시스템으로는 넘어가지 않습니다(설정)." : "");
+  const rp = o.report, rn = $("ckReportNote");
+  if (rn && rp) {
+    const parts = [];
+    if (rp.save) parts.push("엑셀 보고서를 서버에 저장합니다");
+    if (rp.mail) parts.push("끝남 메일에 붙입니다(" + rp.mail_mb + "MB 까지)");
+    rn.textContent = parts.length ? "점검이 다 끝나면 " + parts.join(" · ") + ". 설정 → 알림에서 바꿉니다." : "";
+    rn.title = rp.save ? "저장하는 곳: " + rp.dir : "";
+  }
   _ckFormSync();
 }
 function _ckFormSync() {
@@ -8223,7 +8246,8 @@ function _ckResRender() {
     <div style="margin-top:12px; display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center;">${live
       ? '<span class="sub">점검이 끝나면 엑셀 보고서로 내려받을 수 있습니다.</span>'
       : `<a id="ckXlsx" data-ckxlsx="1" href="/api/check/export?id=${encodeURIComponent(r.id)}&fmt=xlsx" style="display:inline-flex; align-items:center; min-height:40px; padding:0 16px; border-radius:10px; background:var(--accent); color:#fff; font-weight:600; font-size:13.5px; text-decoration:none;">엑셀 보고서 내려받기(.xlsx)</a>
-         <span class="sub">요약 · 확장자별 · 의심 파일 · 폴더별 · 까닭별 · 수정 시각 · 점검 기록을 시트로 나눠 담습니다.</span>`}</div>`;
+         <span class="sub">요약 · 확장자별 · 의심 파일 · 폴더별 · 까닭별 · 수정 시각 · 점검 기록을 시트로 나눠 담습니다.</span>`}</div>${_ckReportHtml(r)}`;
+  if (r.report_pending) _ckReportWait(r.id);
   const dtxt = d.first ? "이 폴더의 첫 점검" : (d.delta == null ? "" : "지난번보다 " + (d.delta > 0 ? "+" : "") + fmtNum(d.delta) + (d.same ? "" : " (방식이 다름)"));
   $("ckTiles").innerHTML =
     _ckTile("점검함", fmtNum(n.checked), "본 파일 " + fmtNum(n.seen) + "개 가운데" + (n.empty ? " · 빈 파일 " + fmtNum(n.empty) : ""))
@@ -8340,6 +8364,34 @@ async function _ckRulesLoad() {
       <td style="white-space:nowrap;">${r.real ? '<span class="badge done">실물 확인</span>' : '<span class="badge">형식 문서</span>'}</td></tr>`).join("")
     + `<tr><td>판단하지 않음(원래 암호문·압축)</td><td class="mono" translate="no" style="overflow-wrap:anywhere;">${escHtml((j.nojudge || []).join(" "))}</td><td></td></tr>`;
 }
+// 끝난 점검의 엑셀 보고서를 서버에 저절로 저장한 자리(2.16.0 — 설정 ‘내용 점검이 끝나면’). 저장은 끝난 뒤 몇 초 걸릴 수 있어,
+// 아직이면 잠시 뒤 결과를 다시 묻는다(몇 번만).
+function _ckReportHtml(r) {
+  const rp = r.report;
+  if (rp && rp.path) return `<div class="sub" style="margin-top:8px; display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center;">
+      <span>서버에 저장됨:</span> <span class="mono" translate="no" style="overflow-wrap:anywhere; user-select:all; color:var(--text);">${escHtml(rp.path)}</span>
+      <span>(${fmtBytes(rp.bytes || 0)})</span>
+      <button type="button" id="ckReportCopy" data-ckcopy="${escHtml(rp.path)}" style="min-height:30px; padding:0 10px;">경로 복사</button>
+      <span id="ckReportCopyMsg" role="status"></span></div>`;
+  if (rp && rp.err) return `<div class="sub err" style="margin-top:8px;">엑셀 보고서를 서버에 저장하지 못했습니다 — ${escHtml(rp.err)}</div>`;
+  // (다시 묻기를 다 썼는데도 소식이 없으면 ‘저장하는 중’을 붙잡아 두지 않는다 — 서버가 그 사이 다시 떴을 수 있다)
+  const spent = _ck.repWait && _ck.repWait.rid === r.id && _ck.repWait.n >= 20;
+  if (r.report_pending && !spent) return '<div class="sub" style="margin-top:8px;">엑셀 보고서를 서버에 저장하는 중입니다…</div>';
+  return "";
+}
+function _ckReportWait(rid) {
+  if (_ck.repWait && _ck.repWait.rid === rid) { if (_ck.repWait.n >= 20 || _ck.repWait.timer) return; }
+  else _ck.repWait = {rid: rid, n: 0, timer: null};
+  const w = _ck.repWait;
+  w.timer = setTimeout(async () => {
+    w.timer = null; w.n++;
+    const vis = $("view-check") && $("view-check").style.display !== "none";
+    if (!vis || _ck.rid !== rid) return;
+    if (_ck.res && _ck.res.id === rid && _ck.res.report) return;          // 그 사이 다른 갱신이 소식을 가져왔다 — 다시 그리지 않는다
+    const res = await _ckGet("/api/check/result?id=" + encodeURIComponent(rid));
+    if (_ck.rid === rid && res && res.ok) { _ck.res = res; _ckResRender(); }
+  }, 3000);
+}
 // 엑셀 보고서(2.15.0) — 큰 점검은 만드는 데 몇 초 걸린다. 그동안 단추에 알리고, 실패하면(기록이 지워짐 · 다른 보고서를 만드는 중)
 // 화면을 떠나지 않고 까닭을 보인다. 받은 파일의 이름은 서버가 정한 것을 쓴다.
 async function checkXlsx(a) {
@@ -8391,10 +8443,15 @@ function checkLeave() { if (_ck.timer) { clearInterval(_ck.timer); _ck.timer = n
 document.addEventListener("click", async (e) => {
   const view = $("view-check");
   if (!view || !e.target.closest || !view.contains(e.target)) return;
-  const t = e.target.closest("[data-ckxlsx],[data-ckdepth],[data-ckamount],[data-ckkind],[data-ckop],[data-ckext],[data-ckunder],[data-ckv],[data-ckclear],[data-ckshow],[data-ckdel],#ckStart,#ckPrev,#ckNext,#ckExtMore");
+  const t = e.target.closest("[data-ckcopy],[data-ckxlsx],[data-ckdepth],[data-ckamount],[data-ckkind],[data-ckop],[data-ckext],[data-ckunder],[data-ckv],[data-ckclear],[data-ckshow],[data-ckdel],#ckStart,#ckPrev,#ckNext,#ckExtMore");
   if (!t) return;
   const ds = t.dataset;
-  if (ds.ckxlsx) { e.preventDefault(); await checkXlsx(t); }       // (기다리기 전에 막는다 — 링크로 떠나지 않게)
+  if (ds.ckcopy) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(ds.ckcopy); ok = true; } catch (err) { ok = false; }   // http 로 연 화면에서는 브라우저가 막는다
+    const m = $("ckReportCopyMsg"); if (m) m.textContent = ok ? "복사했습니다." : "복사하지 못했습니다 — 위 경로를 눌러 골라 복사하세요.";
+  }
+  else if (ds.ckxlsx) { e.preventDefault(); await checkXlsx(t); }       // (기다리기 전에 막는다 — 링크로 떠나지 않게)
   else if (ds.ckdepth) { _ck.depth = ds.ckdepth; _ckFormSync(); }
   else if (ds.ckamount) { _ck.amount = ds.ckamount; _ckFormSync(); }
   else if (ds.ckkind) { if (_ck.kinds.has(ds.ckkind)) _ck.kinds.delete(ds.ckkind); else _ck.kinds.add(ds.ckkind);
