@@ -443,6 +443,8 @@ def _sanitize_overall(ov) -> dict:
     out["roots"] = roots
     if "find_delete" in out:
         out["find_delete"] = _sanitize_find_delete(out["find_delete"])
+    if "content_check" in out:
+        out["content_check"] = _sanitize_check(out["content_check"])
     return out
 
 
@@ -513,6 +515,23 @@ def _sanitize_find(fi):
             "deleted": _count(fi.get("deleted")),           # 구버전 엣지(2.2 이하)는 없음 → None('모름')
             "err": _short(fi.get("err"), 300), "ok": fi.get("ok", True) is not False,
             "complete": fi.get("complete") is True}
+
+
+CHECK_DEPTHS = ("quick", "spread", "deep")
+
+
+def _sanitize_check(d):
+    """엣지가 보낸 내용 점검 요약(contentcheck.Runner.summary — 마지막으로 끝난 점검의 수) → 포탈이 믿고 쓸 모양.
+    아니면 None. 경로·파일 이름은 엣지가 보내지 않는다 — 포탈에는 수만 모은다(2.14.0)."""
+    if not isinstance(d, dict):
+        return None
+    out = {"running": d.get("running") is True, "at": _ts(d.get("at")),
+           "depth": d.get("depth") if d.get("depth") in CHECK_DEPTHS else None, "sample": _count(d.get("sample")) or 0}
+    for k in ("checked", "suspect", "enc", "mis", "dmg", "lock"):
+        out[k] = _count(d.get(k))
+    if out["at"] is None and not out["running"]:
+        return None
+    return out
 
 
 def _sanitize_find_delete(d):
@@ -3464,6 +3483,8 @@ class PortalController:
             "deleted_unknown": sum(1 for r in rows if r.get("roots") and r.get("deleted") is None),
             "stale_nodes": sum(1 for r in rows if r.get("stale") and r.get("roots")),
             "duplicates": dups,
+            "check_nodes": sum(1 for r in rows if (r.get("check") or {}).get("at")),
+            "check_suspect": sum((r.get("check") or {}).get("suspect") or 0 for r in rows),
         }
         plist = sorted(pats.values(), key=lambda x: (-x["total"], x["pattern"]))
         for x in plist:
@@ -3553,6 +3574,8 @@ class PortalController:
             "incomplete": sum(1 for r in roots if r["status"] in ("paused", "error") or
                               (r["status"] == "done" and not r["complete"])),
             "find_delete": fd,
+            # 내용 점검(2.14.0) — 엣지가 마지막으로 끝낸 점검의 수(연결이 끊겼으면 마지막으로 받은 값). 구버전 엣지는 None
+            "check": ov.get("content_check") if isinstance(ov.get("content_check"), dict) else None,
         }
 
     FIND_STATE_KO = {"deleting": "지우기", "finding": "찾는 중", "stopped": "멈춤·오류", "done": "끝남",
