@@ -555,6 +555,17 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     </div>
     <div class="sub" id="foNote" style="margin-top:8px;"></div>
   </div>
+  <div class="card" style="margin-bottom:14px;">
+    <h2>내용 점검 <span class="sub" style="font-weight:400;">— 법인마다 마지막으로 끝난 점검의 수(확장자가 말하는 형식과 실제 내용이 같은지)</span></h2>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>법인</th><th>지역</th><th>마지막 점검</th><th>방식</th><th class="num">점검함</th><th class="num">의심</th>
+          <th class="num">암호화 의심</th><th class="num">내용 불일치</th><th class="num">손상</th><th class="num">암호 걸림</th></tr></thead>
+        <tbody id="foChecks"><tr><td colspan="10" class="sub">불러오는 중…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="sub" style="margin-top:8px;">의심 = 암호화 의심 + 내용 불일치 + 손상. 파일 목록과 경로는 엣지의 ‘내용 점검’ 화면에서 봅니다(포탈에는 수만 모읍니다).</div>
+  </div>
   <div class="card">
     <h2>찾는 이름별 합계 <span class="sub" style="font-weight:400;">— 전체 법인</span></h2>
     <div style="overflow-x:auto;">
@@ -2034,8 +2045,25 @@ function _foRefocus(k){
   const el=[...document.querySelectorAll("#view-finds [data-"+k[0]+"]")].find(x=>x.dataset[k[0]]===k[1]);
   if(el) el.focus();
 }
+const CK_DEPTH={quick:"빠르게", spread:"앞·가운데·끝", deep:"압축은 끝까지"};
+function renderChecks(j){            // 내용 점검(2.14.0) — 엣지가 보낸 마지막 점검의 수만 보인다
+  const tb=$("foChecks"); if(!tb) return;
+  const rows=(j.nodes||[]).filter(r=>r.check && (r.check.at || r.check.running))
+    .sort((a,b)=>((b.check.suspect||0)-(a.check.suspect||0)) || String(a.id).localeCompare(String(b.id)));
+  const num=(v,red)=>`<td class="num"${v&&red?' style="color:var(--danger); font-weight:600;"':""}>${v==null?"—":fmtNum(v)}</td>`;
+  tb.innerHTML=rows.length?rows.map(r=>{
+    const c=r.check, h=_edgeHref(r), href=h==="#"?"#":h+"#check";
+    const when=c.at?fmtClock(c.at):"—";
+    return `<tr><td style="white-space:nowrap;" translate="no"><a class="link" href="${escAttr(href)}" target="_blank" rel="noopener" title="엣지의 ‘내용 점검’ 화면 열기">${_he(r.id)}</a></td>
+      <td>${_he(r.region||"")}</td>
+      <td style="white-space:nowrap;">${when}${c.running?' <span class="badge sizing">점검 중</span>':""}${r.stale?' <span class="sub">(연결 끊김 — 마지막 값)</span>':""}</td>
+      <td style="white-space:nowrap;">${c.at?(_he(CK_DEPTH[c.depth]||"")+" · "+(c.sample?("확장자마다 "+fmtNum(c.sample)+"개"):"전부")):"—"}</td>
+      ${num(c.checked)}${num(c.suspect,true)}${num(c.enc,true)}${num(c.mis)}${num(c.dmg,true)}${num(c.lock)}</tr>`; }).join("")
+    : '<tr><td colspan="10" class="sub">아직 내용 점검을 한 법인이 없습니다. 엣지의 ‘내용 점검’ 화면에서 폴더를 골라 시작합니다(2.14.0 이상).</td></tr>';
+}
 function renderFinds(){
   const j=_fo; if(!j) return;
+  renderChecks(j);
   const fk=_foFocusKey();
   const t=j.totals||{}, st=t.states||{};
   $("foKNodes").textContent=fmtNum(t.nodes||0)+"곳";

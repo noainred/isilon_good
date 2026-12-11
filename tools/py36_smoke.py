@@ -412,6 +412,64 @@ def check_rmlist():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def check_contentcheck():
+    """내용 점검(2.14.0) — 글 판정 · 압축을 끝까지 풀어 보기 · 암호 · 작업 한 번(확장자별 수·목록·CSV)."""
+    import bz2
+    import lzma
+    import tarfile
+    from isilon_usage import contentcheck as cc
+    body = b"".join(b"line %05d value=%d\n" % (i, i * 7) for i in range(3000))
+    rnd = os.urandom(20000)
+    gz, b2, xz = gzip.compress(body), bz2.compress(body), lzma.compress(body)
+    zb = io.BytesIO()
+    with zipfile.ZipFile(zb, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("a.txt", body)
+    zp = zb.getvalue()
+    tb = io.BytesIO()
+    with tarfile.open(fileobj=tb, mode="w") as t:
+        ti = tarfile.TarInfo("a.txt")
+        ti.size = len(body)
+        t.addfile(ti, io.BytesIO(body))
+    tr = tb.getvalue()
+    lz = bytearray(zp)
+    lz[6] |= 1
+    lz[lz.find(b"PK\x01\x02") + 8] |= 1
+    files = {"ok__a.txt": "한글 글월입니다.\n".encode("utf-8") * 200, "ok__b.log": "완성형 글\n".encode("cp949") * 300,
+             "ok__c.csv": b"\xff\xfe" + "이름,값\r\n".encode("utf-16-le") * 300, "ok__a.gz": gz, "ok__a.bz2": b2, "ok__a.xz": xz,
+             "ok__a.zip": zp, "ok__a.tar": tr, "dmg__t.gz": gz[:len(gz) // 2], "dmg__t.bz2": b2[:len(b2) // 2],
+             "dmg__t.xz": xz[:-40], "dmg__t.zip": zp[:-60], "dmg__t.tar": tr[:2000], "lock__p.zip": bytes(lz),
+             "enc__r.txt": rnd, "enc__r.gz": rnd, "mis__g.txt": gz, "dmg__n.log": body[:3000] + b"\0" * 5000,
+             "scr__x.lck3": rnd, "enc__report.xlsx.lck3": rnd, "empty__z.gz": b""}
+    d = tempfile.mkdtemp(prefix="iu36cc_")
+    try:
+        root = d + "/tree"
+        os.makedirs(root + "/sub")
+        want = {}
+        for i, (nm, data) in enumerate(sorted(files.items())):
+            with open("%s/%s%s" % (root, "sub/" if i % 2 else "", nm), "wb") as fh:
+                fh.write(data)
+            v = nm.split("__")[0]
+            want[v] = want.get(v, 0) + 1
+            got = cc.judge(lambda off, n, b=data: b[off:off + n], len(data), ff.ext_of(nm), nm, cc.DEEP, cc.DEFAULT_CAP,
+                           fobj=lambda b=data: io.BytesIO(b), tools={})
+            assert got[0] == v, (nm, got)
+        os.symlink("/etc/passwd", root + "/link.txt")
+        r = cc.Runner(d + "/runs")
+        res = r.start(root=root, depth=cc.DEEP, workers=3, tools={})
+        assert res.get("ok"), res
+        assert r.active().join(60)
+        out = r.result(res["id"])
+        n = out["n"]
+        assert out["state"] == "done" and n["seen"] == n["checked"] == len(files), n
+        assert dict((v, n[v]) for v in cc.VERDICTS if n[v]) == want, (n, want)
+        assert out["suspect"] == want["enc"] + want["mis"] + want["dmg"] == r.files(res["id"], "suspect")["total"]
+        csv = "".join(r.iter_csv(res["id"], "lock"))
+        assert csv.startswith("\ufeff") and "lock__p.zip" in csv and csv.count("\r\n") == 2
+        assert r.summary()["suspect"] == out["suspect"] and r.runs()[0]["diff"] == {"first": True}
+    finally:
+        shutil.rmtree(d)
+
+
 def main():
     src = [b"".join(b"/mnt/nas01/p/file%07d.log,123\r\n" % (i * 10 + k) for k in range(10)) for i in range(400)]
     raw = b"".join(src)
@@ -472,6 +530,7 @@ def main():
     check_rounds()
     check_exclude_ext()
     check_rmlist()
+    check_contentcheck()
 
     # 받은 ZIP 을 파일로 남긴다(인자로 경로를 주면) — 밖의 압축 도구로 열어 보는 데 쓴다
     if len(sys.argv) > 1:
