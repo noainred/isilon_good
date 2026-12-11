@@ -323,7 +323,7 @@ def scope_items(found_dir: str, path: str, pidx, picks, fast: bool = False):
                     yield f, i, d, None, 0, 0, 0, "f", st[i]
                 else:
                     yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[5], (st[i] if i < len(st) else 0)
-        except (OSError, EOFError):
+        except ff.READ_ERRORS:              # 없음·끊김·잘림·압축이 깨짐 — 그 조각은 건너뛴다
             continue
 
 
@@ -1803,5 +1803,5 @@ def iter_result_csv(found_dir: str):
                 yield ",".join((ff.csv_cell(ff._join(ff._join(e["p"], rel), nm)), str(size), when, str(uid),
                                 ff.csv_cell(ff.pattern_label(pats[pi]) if 0 <= pi < len(pats) else ""),
                                 CODE_KO.get(code, str(code)))) + "\r\n"
-        except (OSError, EOFError):
+        except ff.READ_ERRORS:              # 없음·끊김·잘림·압축이 깨짐 — 그 조각은 건너뛴다
             continue

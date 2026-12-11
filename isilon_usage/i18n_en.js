@@ -301,6 +301,25 @@
     "항목 수는 넉넉히 잡은 값입니다.": "The item count is an upper estimate.",
     "끝난 줄을 뺀 항목 수": "Items left after finished lines",
     "파일마다 줄 수": "Lines per file", "나눈 파일 수": "Files",
+    // --- 제외할 이름 · 확장자별 보기(2.12.0) — 고정 라벨(숫자가 섞인 줄은 한글 그대로 둔다) ---
+    "제외할 이름": "Names to exclude",
+    "위 조건에 맞아도 찾지 않을 파일 이름 — 한 줄에 하나(비우면 제외하지 않습니다)":
+      "File names to leave out even if they match — one per line (empty = exclude nothing)",
+    "제외할 이름만 적혀 있습니다 — 찾을 이름이나 기간을 함께 적어야 찾습니다.":
+      "Only names to exclude are given — add names to find or a period.",
+    "(조건에 맞아도 이 이름이면 찾지 않았습니다 · 대소문자 구분 없이)": "(not found even if they matched · case-insensitive)",
+    "확장자": "Extension", "종류": "Kind", "비율(수)": "Share (count)", "비율(크기)": "Share (size)",
+    "정렬": "Sort", "수가 많은 순": "Most files first", "크기가 큰 순": "Largest first",
+    "‘제외할 이름’에 넣기": "Add to ‘Names to exclude’", "‘찾을 이름’에 넣기": "Add to ‘Names to find’",
+    "새 스캔·진행으로": "Go to New scan",
+    "문서": "Documents", "로그·텍스트": "Logs & text", "이미지": "Images", "동영상": "Video", "소리": "Audio",
+    "압축·묶음": "Archives", "데이터·DB": "Data & DB", "소스·설정": "Source & config", "실행·라이브러리": "Executables & libs",
+    "임시·백업·덤프": "Temp, backup & dumps", "가상 디스크·이미지": "Disk images", "메일": "Mail", "설계·CAD": "CAD",
+    "확장자 없음": "No extension", "숫자뿐인 꼬리": "Digits only", "그 밖": "Other",
+    "(확장자 없음)": "(no extension)", "(그 밖의 확장자)": "(other extensions)",
+    "(숫자뿐인 꼬리 — .1 · .001 · .20261201)": "(digits only — .1 · .001 · .20261201)",
+    "스캔이 도는 중입니다 — 끝난 작업까지만 셉니다.": "The scan is still running — only finished work is counted.",
+    "불러오는 중…": "Loading…",
     // --- 회차로 나눠 지우기(2.11.0) — 고정 라벨(숫자·시각이 섞인 줄은 한글 그대로 둔다) ---
     "나눠 지우기": "Delete in rounds", "허용 시간대": "Allowed hours", "한 회차에": "Per round up to",
     "개까지": "files", "시간까지": "hours", "1초에": "Per second up to", "제한 없음": "no limit",

@@ -352,6 +352,8 @@ def delete_scan(data_dir: str, scan_id: int) -> dict:
         if _fo and isinstance(_fo.get("dir"), str):
             try:
                 from . import findfiles as _ff
+                from . import findext as _fx
+                _fx.stop_dir(_fo["dir"])                # 확장자를 세던 작업을 먼저 멈춘다(지우는 사이에 곁 파일이 새로 생기지 않게)
                 _ff.remove_run_dir(_fo["dir"])
             except Exception:  # noqa: BLE001 — 목록을 못 지워도 스캔 기록 삭제는 진행
                 pass
@@ -514,7 +516,7 @@ def find_info(s) -> Optional[dict]:
     {"patterns", "case", "mode", "dir", "n"(이름별 찾은 수), "total", "bytes", "parts", "err", "ok", "complete",
      "lost"(찾았지만 저장 오류로 목록에 남기지 못한 수),
      "period"(기간 조건 {"basis", "start", "end"} 또는 None — 2.5.0), "period_only"(이름 없이 기간만으로 찾았는가),
-     "count_only"(목록 없이 수·용량만 센 스캔인가 — 2.7.0)}"""
+     "count_only"(목록 없이 수·용량만 센 스캔인가 — 2.7.0), "exclude"(제외할 이름 목록 — 2.12.0, 없으면 빈 목록)}"""
     from . import findfiles as _ff
     opt = _json_obj(s.get("opt_find"))
     spec = (opt or {}).get("spec")
@@ -527,6 +529,7 @@ def find_info(s) -> Optional[dict]:
     n = st.get("n")
     if not (isinstance(n, list) and len(n) == len(pats) and all(isinstance(x, int) for x in n)):
         n = [0] * len(pats)
+    excl = _ff.exclude_of(st) if isinstance(st.get("exclude"), list) else _ff.exclude_of(spec)   # 재개는 처음 조건의 것
 
     def _i(v):
         try:
@@ -540,6 +543,7 @@ def find_info(s) -> Optional[dict]:
             "lost": max(0, _i(st.get("lost"))),
             "period": _ff._period_of(spec), "period_only": _ff.period_only(spec),
             "count_only": _ff.count_only(spec),     # 목록 없이 수·용량만 센 스캔(2.7.0)
+            "exclude": excl,                        # 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다
             "err": st.get("err") if isinstance(st.get("err"), str) else None,
             "ok": st.get("ok", True) is not False, "complete": bool(st.get("complete"))}
 

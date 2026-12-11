@@ -8,6 +8,8 @@
 줄 수로 나눠 담기(2.10.0) — 경계 표시(빈 바이트의 하위 클래스)와 번호 붙인 이름으로 ZIP 하나에 담는 길도 여기서 돌린다.
 회차로 나눠 지우기(2.11.0) — 서버 시각으로 시간대를 계산하는 길(time.localtime·mktime)과, 찾기→준비→회차 한도에서
 멈춤→이어서 끝까지를 작은 트리에서 실제로 지워 본다.
+제외할 이름 · 확장자별 합(2.12.0) — 제외가 든 조건으로 실제로 찾고, 스캔이 적은 확장자별 합과 예전 목록을 뒤에서 세는 길
+(스레드·곁 파일)이 직접 센 값과 같은지 본다.
 
 직접 실행: python3 tools/py36_smoke.py
 """
@@ -27,6 +29,7 @@ from isilon_usage import findexport as fx  # noqa: E402
 from isilon_usage import findsave as fs  # noqa: E402
 from isilon_usage import finddelete as fd  # noqa: E402
 from isilon_usage import findfiles as ff  # noqa: E402
+from isilon_usage import findext as fe  # noqa: E402
 from isilon_usage import pscan  # noqa: E402
 
 
@@ -225,6 +228,72 @@ def check_rounds():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def check_exclude_ext():
+    """제외할 이름 · 확장자별 합(2.12.0) — 실제로 찾아서: 제외가 지켜지고, 확장자별 합(새 목록·예전 목록)이 직접 센 값과 같다."""
+    import json
+    d = tempfile.mkdtemp(prefix="iu36ext_")
+    try:
+        root, fdir = d + "/tree", d + "/found"
+        names = ["a.log", "b.LOG", "c.dat", "d.tar.gz", "e.001", "noext", ".hidden", "f.JPG", "g.jpg", "Thumbs.db"]
+        want, n = {}, 0
+        for g in range(3):
+            for sub in ("x", "y/z"):
+                dd = "%s/g%d/%s" % (root, g, sub)
+                os.makedirs(dd)
+                for k, nm in enumerate(names):
+                    with open(dd + "/" + nm, "wb") as fh:
+                        fh.write(b"x" * (k + 1))
+                    if nm.lower().endswith(".log") or nm.lower() == "thumbs.db":
+                        continue
+                    a = want.setdefault(ff.ext_of(nm), [0, 0])
+                    a[0] += 1
+                    a[1] += k + 1
+                    n += 1
+        assert sorted(want) == ["", "#", "dat", "gz", "jpg"], sorted(want)
+        sp, err = ff.normalize_spec({"period": {"basis": "m", "start": 1}, "exclude": "*.log\nTHUMBS.DB"})
+        assert err is None and sp["exclude"] == ["*.log", "THUMBS.DB"], (sp, err)
+        assert ff.normalize_spec({"patterns": [], "exclude": ["*.log"]})[0] is None
+        res = pscan.parallel_scan(root, processes=2, size_mode="apparent", find={"spec": sp, "dir": fdir})
+        assert res["find"]["total"] == n and res["find"]["exclude"] == sp["exclude"], res["find"]
+        r = fe.rollup(fdir, root)
+        assert dict((x["ext"], [x["n"], x["b"]]) for x in r["rows"]) == want and r["total"][0] == n, r
+        assert r["old"] is False and not os.path.exists(os.path.join(fdir, fe.SIDE))
+        assert [x["kind"] for x in r["rows"] if x["ext"] == "jpg"] == ["image"]
+        # 예전 목록(확장자별 합이 적혀 있지 않음) — 뒤에서 세어 곁 파일에 남긴다
+        lines = [json.loads(x) for x in open(os.path.join(fdir, ff.MANIFEST), encoding="ascii")]
+        with open(os.path.join(fdir, ff.MANIFEST), "w", encoding="ascii") as fh:
+            for e in lines:
+                e.pop("y", None)
+                fh.write(json.dumps(e) + "\n")
+        for nm in os.listdir(fdir):
+            if nm.endswith(ff.PART_EXT):
+                out = []
+                with gzip.open(os.path.join(fdir, nm), "rb") as g:
+                    for raw in g.read().split(b"\n"):
+                        if raw[:1] == b"{":
+                            h = json.loads(raw.decode("ascii"))
+                            h.pop("y", None)
+                            raw = json.dumps(h).encode("ascii")
+                        out.append(raw)
+                with gzip.open(os.path.join(fdir, nm), "wb") as g:
+                    g.write(b"\n".join(out))
+        fe._CACHE.clear()
+        end = time.time() + 30
+        while True:
+            r = fe.rollup(fdir, root)
+            if r["building"] is None or time.time() > end:
+                break
+            time.sleep(0.05)
+        assert dict((x["ext"], [x["n"], x["b"]]) for x in r["rows"]) == want and r["old"] is True, r
+        assert os.path.isfile(os.path.join(fdir, fe.SIDE))
+        sub = root + "/g1/y"
+        r = fe.rollup(fdir, sub)
+        assert r["total"][0] == len(names) - 3 and r["counted"] == r["total"], r
+    finally:
+        fe.stop_all(2.0)
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     src = [b"".join(b"/mnt/nas01/p/file%07d.log,123\r\n" % (i * 10 + k) for k in range(10)) for i in range(400)]
     raw = b"".join(src)
@@ -283,12 +352,13 @@ def main():
     check_save(src, raw)
     check_split()
     check_rounds()
+    check_exclude_ext()
 
     # 받은 ZIP 을 파일로 남긴다(인자로 경로를 주면) — 밖의 압축 도구로 열어 보는 데 쓴다
     if len(sys.argv) > 1:
         with open(sys.argv[1], "wb") as fh:
             fh.write(b"".join(fx.pack_zip(iter(src), "found_scan1.csv", head=head, part_bytes=30000)))
-    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 · 회차로 나눠 지우기 확인" % (
+    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 · 회차로 나눠 지우기 · 제외할 이름·확장자별 합 확인" % (
         sys.version.split()[0], len(raw), len(z), len(g)))
     return 0
 

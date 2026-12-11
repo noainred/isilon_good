@@ -53,7 +53,7 @@ jobs:
 
       # setup-python 은 3.6 을 제공하지 않아 공식 이미지로 돌린다. 테스트 파일은 3.7+ 문법을 써서
       # 제품 코드(isilon_usage/)의 컴파일·import·CLI 를 검증하고, 파이썬 판마다 동작이 다를 수 있는 것
-      # (압축해서 내려받기의 zipfile/gzip 쓰기 · 서버에 저장의 파일 쓰기 · 회차로 나눠 지우기)은 tools/py36_smoke.py 로 3.6 에서 실제로 돌려 본다.
+      # (압축해서 내려받기의 zipfile/gzip 쓰기 · 서버에 저장의 파일 쓰기 · 회차로 나눠 지우기 · 제외할 이름·확장자별 합)은 tools/py36_smoke.py 로 3.6 에서 실제로 돌려 본다.
       - name: 컴파일 + import + CLI + 압축 포장·서버 저장·나눠 담기·회차 지우기 확인 (python:3.6-slim)
         run: |
           docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD":/src:ro -w /src python:3.6-slim sh -c '

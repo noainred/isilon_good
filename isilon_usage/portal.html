@@ -2012,12 +2012,14 @@ function _foRootRows(r){
     const cond=(ponly?"":((x.case?"":"대소문자 무시 · ")+(x.mode==="contains"?"이름에 들어 있음":"이름 전체가 같음")))
       +(x.period?((ponly?"":" · ")+"기간: "+_foPeriod(x.period)+" (이 브라우저의 시각)"):"")
       +(x.count_only?" · 목록 없이 수·용량만(파일 목록·지우기 없음)":"");   // 2.7.0
+    // 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다(엣지의 ‘찾은 파일’과 같은 값)
+    const excl=(x.exclude||[]).length?`<div class="sub" style="margin-top:4px;">제외한 이름 ${fmtNum(x.exclude.length)}개 — ${x.exclude.slice(0,8).map(p=>`<span class="mono" translate="no">${_he(p)}</span>`).join(" · ")}${x.exclude.length>8?" …":""}</div>`:"";
     return `<div style="padding:8px 0; border-top:1px solid var(--line);">
       <div style="display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline;">
         <span class="mono" style="overflow-wrap:anywhere; font-weight:600;" translate="no">${_he(x.root_path||"")}</span>
         <span class="sub">스캔 #${_he(x.scan_id)} · ${st} · 훑은 파일 ${fmtNum(x.files)} · 찾은 ${fmtNum(x.found)}개(${fmtBytes(x.found_bytes)})${x.deleted!=null?(" · 지움 "+fmtNum(x.deleted)):""}${x.rate?(" · 초당 "+fmtNum(Math.round(x.rate))):""}</span></div>
       <div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px;">${names}</div>
-      <div class="sub" style="margin-top:2px;">${cond}${x.err?(' · <span style="color:var(--danger)">'+_he(x.err)+'</span>'):""}${x.lost?(' · 목록에 못 남긴 수 '+fmtNum(x.lost)):""}</div></div>`;
+      <div class="sub" style="margin-top:2px;">${cond}${x.err?(' · <span style="color:var(--danger)">'+_he(x.err)+'</span>'):""}${x.lost?(' · 목록에 못 남긴 수 '+fmtNum(x.lost)):""}</div>${excl}</div>`;
   }).join("");
 }
 // 5초마다 다시 그려도 키보드 포커스가 사라지지 않게 — 거르기 칩·펼치기 버튼이면 같은 것에 되돌린다
