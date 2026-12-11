@@ -128,6 +128,7 @@ def check_a_spec() -> None:
 class _St:
     def __init__(self, m, c):
         self.st_mtime, self.st_ctime = m, c
+        self.st_mtime_ns, self.st_ctime_ns = int(round(m * 1e9)), int(round(c * 1e9))   # 2.6.0: 정수 나노초로 견준다
 
 
 def check_b_filter() -> None:
@@ -141,9 +142,9 @@ def check_b_filter() -> None:
     assert f("p", _St(0, 0)) == -1 and f("p", _St(201, 0)) is None
     f = FF.time_filter({"basis": "c", "start": 100, "end": 200})
     assert f("p", _St(0, 150.7)) == 150 and f("p", _St(150, 99)) is None                        # B3 변경 시각 — 함께 적는다
-    old = FF._ftimes.btime
+    old = FF._ftimes.btime_ns
     try:
-        FF._ftimes.btime = lambda p: {"in": 150.5, "out": 500.0}.get(p)
+        FF._ftimes.btime_ns = lambda p: {"in": 150500000000, "out": 500000000000}.get(p)
         f = FF.time_filter({"basis": "b", "start": 100, "end": 200})
         assert f("in", _St(0, 0)) == 150 and f("out", _St(150, 150)) is None                    # B4 생성 시각만 본다
         assert f("unknown", _St(150, 150)) is None                                              # B5 모르면 맞지 않는 것으로
@@ -152,7 +153,7 @@ def check_b_filter() -> None:
         assert f("out", _St(0, 0)) is None
         assert f("unknown", _St(150, 0)) == 0 and f("unknown", _St(0, 0)) is None               # B7 생성 시각을 모르면 수정 시각만(0 = 모름)
     finally:
-        FF._ftimes.btime = old
+        FF._ftimes.btime_ns = old
     # B8 목록 줄: 둘째 시각이 없으면 예전과 같은 6칸, 있으면 7칸(읽을 때 None · 0 · 값 구분)
     assert FF.extra_time(["n", 1, 2, 3, 0, "f"]) is None and FF.extra_time(["n", 1, 2, 3, 0, "f", 0]) == 0
     assert FF.extra_time(["n", 1, 2, 3, 0, "f", 77]) == 77 and FF.extra_time(["n", 1, 2, 3, 0, "f", "x"]) is None

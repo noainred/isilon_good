@@ -38,7 +38,7 @@ def vstr(t) -> str:
 
 
 def auto_status_reason(*, source_mode, auto, available, busy=False,
-                       installing=False, watch_dir=""):
+                       installing=False, watch_dir="", busy_why=None):
     """자동 업그레이드가 지금 '자동 설치까지' 가는지, 안 가면 왜 안 가는지 한 줄로 설명한다.
 
     엣지·포탈이 같은 판단을 쓰도록 단일 소스로 둔다(화면마다 복제 금지). 반환:
@@ -54,7 +54,8 @@ def auto_status_reason(*, source_mode, auto, available, busy=False,
         return True, ("자동 업그레이드 소스가 꺼져 있습니다(인터넷=off · 감시폴더 없음). "
                       "수동 확인/설치만 됩니다 — 소스를 'github'로 켜세요.")
     if busy:
-        return True, "스캔 중이라 자동 업그레이드를 보류합니다 — 스캔이 끝나면 진행합니다."
+        # busy_why: 스캔이 아닌 까닭으로 미룰 때의 안내(예: 찾은 파일을 지우는 중 — 2.11.0)
+        return True, busy_why or "스캔 중이라 자동 업그레이드를 보류합니다 — 스캔이 끝나면 진행합니다."
     if net_on and not auto:
         if watch_on:
             return False, "감시폴더 자동 적용은 켜져 있습니다(인터넷 자동설치는 꺼짐 — 새 버전 알림만)."
