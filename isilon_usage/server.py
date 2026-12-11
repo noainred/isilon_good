@@ -53,6 +53,7 @@ from . import mounts as mountsmod
 from . import finddelete as finddelmod
 from . import finddry as finddrymod
 from . import findexport as findexpmod
+from . import findsave as findsavemod
 from . import findfiles as findmod
 from . import pkgfiles
 from . import audit as auditmod
@@ -223,6 +224,8 @@ OP_PROTECTED_POSTS = frozenset({
     "/api/find/delete/prepare", "/api/find/delete/start", "/api/find/delete/resume", "/api/find/delete/cancel",
     # 모의 실행(2.6.0) — 지우지는 않지만 스캔 대상을 다시 읽는다. 시작은 로그인한 사람만, 그만두기는 누구나
     "/api/find/delete/dry",
+    # 찾은 목록을 서버의 디스크에 저장(2.9.0) — 서버에 파일을 쓴다. 시작은 로그인한 사람만, 그만두기는 누구나
+    "/api/find/export/save",
 })
 
 
@@ -1381,6 +1384,7 @@ class ScanController:
         # 찾은 파일 지우기(2.2.0) — 엣지 하나에 한 번에 하나. 서버가 다시 시작해도 스스로 이어서 지우지 않는다
         self.finddel = finddelmod.Manager(audit=self._finddel_audit)
         self.finddry = finddrymod.Runner(audit=self._finddel_audit)   # 지우기 모의 실행(지우지 않음 — 2.6.0)
+        self.findsave = findsavemod.Saver(audit=self._finddel_audit)   # 찾은 목록을 서버의 디스크에 저장(2.9.0)
         self._dry_gate = threading.Lock()   # 모의 실행 시작 ↔ 지우기 시작·이어하기가 엇갈리지 않게
         # '중복 검사 → 등록 → 실행' 임계 구역(start_scan·resume_scan). 동시 요청(더블클릭·포탈 중복 등록 노드·
         # 예약 동시 발화)이 같은 루트를 두 번 등록하지 못하게 한다. _lock 과 별개(내부에서 _lock 을 잡음).
@@ -1581,6 +1585,7 @@ class ScanController:
         except Exception:   # noqa: BLE001 — 표시 실패해도 업그레이드 재시작은 그대로 진행
             pass
         try:
+            self.findsave.stop_all(5.0)     # 서버에 저장하던 파일은 끝까지 쓰지 못했다 — 임시 파일을 지우고 멈춘다
             self.finddry.stop_all(5.0)
             self.finddel.shutdown()         # 파일을 지우는 중이면 깨끗이 멈춘다 — 스캔과 달리 스스로 이어 하지 않는다
         except Exception:   # noqa: BLE001
@@ -2021,6 +2026,28 @@ class ScanController:
                 if _in:
                     find_dir_note = ("찾은 목록 저장 폴더가 스캔 경로(%s) 안쪽입니다 — 그 경로를 스캔할 때는 파일 찾기를 "
                                      "하지 않습니다." % _in[0])
+        if "find_export_dir" in new:       # 내보내기 폴더(찾은 목록을 서버에 저장 — 2.9.0): 절대 경로 + 실제로 쓸 수 있는지
+            _ed = new.get("find_export_dir")
+            if _ed is not None and not isinstance(_ed, str):
+                return {"ok": False, "_status": 400, "reason": "find_export_dir 는 문자열이어야 합니다"}
+            _ed = (_ed or "").strip()
+            if _ed and _ed != (self.settings.get("find_export_dir") or ""):
+                _pb = findmod.probe_dir(_ed)
+                if not _pb["ok"]:
+                    return {"ok": False, "_status": 400, "reason": "내보내기 폴더(%s): %s" % (_ed, _pb["error"])}
+            if _ed:
+                # 찾은 목록 저장 폴더 안쪽은 안 된다(프로그램이 관리하는 폴더에 내보낸 파일이 섞인다) — 이번에 같이 바꾸는 값으로 본다
+                _fb = new.get("find_dir") if isinstance(new.get("find_dir"), str) else self.settings.get("find_dir")
+                _fb = (_fb or "").strip() or os.path.join(self.data_dir, "found")
+                if findmod.inside(_ed, _fb) or findmod.inside(os.path.realpath(_ed), os.path.realpath(_fb)):
+                    return {"ok": False, "_status": 400,
+                            "reason": "내보내기 폴더(%s)는 찾은 목록 저장 폴더(%s) 안쪽에 둘 수 없습니다." % (_ed, _fb)}
+                # 스캔 경로 안쪽(예: NAS 위)도 받는다 — 다른 사람이 읽게 거기 두려는 경우가 있다. 다만 알린다
+                _in = [r for r in self._known_scan_roots() if findmod.inside(_ed, r)]
+                if _in:
+                    _en = ("내보내기 폴더가 스캔 경로(%s) 안쪽입니다 — 저장한 파일이 그 경로의 용량·파일 수에 들어가고, "
+                           "찾는 이름과 같으면 다음 스캔의 찾은 목록에도 들어갑니다." % _in[0])
+                    find_dir_note = (find_dir_note + " " + _en) if find_dir_note else _en
         # 작업 보호 비밀번호: op_lock(체크) + op_password(새 비번)
         #  - op_lock 거짓 → 보호 해제(비밀번호 제거)
         #  - op_lock 참 + 새 비번 있음 → 설정/변경(+info.MD 기록)
@@ -2975,6 +3002,87 @@ class ScanController:
         """찾은 파일 목록을 저장하는 폴더(설정 find_dir, 비어 있으면 <데이터 폴더>/found). 스캔마다 그 아래에 따로 둔다."""
         d = (self.settings.get("find_dir") or "").strip()
         return d or os.path.join(self.data_dir, "found")
+
+    # ----- 찾은 목록을 서버의 디스크에 저장(2.9.0) -----
+    def find_export_dir(self) -> str:
+        """찾은 목록을 서버에 저장할 때의 폴더(설정 find_export_dir, 비어 있으면 <데이터 폴더>/export).
+        스캔마다 그 아래에 따로 둔다(findsave.sub_dir)."""
+        d = (self.settings.get("find_export_dir") or "").strip()
+        return d or os.path.join(self.data_dir, "export")
+
+    def find_export_save(self, body: dict, ip: str = "") -> dict:
+        """찾은 목록(what="list", 기본) 또는 지운 기록(what="deleted")을 이 서버의 내보내기 폴더에 파일로 쓴다.
+        인자·거절 사유·내용은 내려받기와 같다(findexport.plan): path · pi · fmt · todo · files · prefix · rm · guard · compress."""
+        row, fi, err = self._find_delete_target(body)
+        if err:
+            return err
+        if fi is None or not fi.get("dir"):
+            return {"ok": False, "_status": 404, "reason": "이 스캔은 파일 찾기를 하지 않았습니다."}
+        what = body.get("what", "list")
+        if what not in findsavemod.WHATS:
+            return {"ok": False, "_status": 400, "reason": "what 은 list 또는 deleted 여야 합니다."}
+        sid, root, fdir = int(row["id"]), dbmod.fs_text(row["root_path"]), fi["dir"]
+
+        def arg(name):                      # 본문의 값 → 글자(내려받기의 주소 인자와 같은 꼴로 — 준비 함수가 같은 검사를 한다)
+            v = body.get(name)
+            if isinstance(v, bool):
+                return "1" if v else "0"
+            if isinstance(v, int):
+                return str(v)
+            return v if isinstance(v, str) else ""
+        # 본문 값의 꼴 — 글자여야 할 값·참/거짓이어야 할 값이 다른 꼴(목록·소수 등)이면 조용히 기본값으로 바꾸지 않고 알린다
+        for _k in (("compress",) if what == "deleted" else ("fmt", "prefix", "rm", "compress")):
+            if body.get(_k) is not None and not isinstance(body.get(_k), str):
+                return {"ok": False, "_status": 400, "reason": "%s 는 글자여야 합니다." % _k}
+        for _k in (() if what == "deleted" else ("todo", "files", "guard")):
+            if body.get(_k) is not None and not isinstance(body.get(_k), (bool, int, str)):
+                return {"ok": False, "_status": 400, "reason": "%s 는 참/거짓이어야 합니다." % _k}
+        if what == "deleted":
+            plan, perr = findexpmod.plan_deleted(sid, fdir, arg)
+            scope = "지운 기록"
+        else:
+            sub, pi, _picks, err = self._find_scope({"path": body.get("path"), "pi": body.get("pi")}, root, fi)
+            if err:
+                return err
+            plan, perr = findexpmod.plan(sid, root, fdir, fi, sub, pi, arg)
+            pats = fi.get("patterns") or []
+            scope = sub + ((" · 이름 " + findmod.pattern_label(pats[pi])) if pi is not None else "")
+        if perr:
+            return {"ok": False, "_status": perr[0], "reason": perr[1]}
+        base = self.find_export_dir()
+        why = self.find_export_why(base)
+        if why:
+            return {"ok": False, "_status": why[0], "reason": why[1]}
+        out_dir = findsavemod.sub_dir(base, fdir, sid)
+        pb = findmod.probe_dir(out_dir)     # 만들 수 있고 쓸 수 있는 폴더인가(없으면 만든다)
+        if not pb["ok"]:
+            return {"ok": False, "_status": 400, "reason": "내보내기 폴더(%s): %s" % (out_dir, pb["error"])}
+        return self.findsave.start(scan_id=sid, found_dir=fdir, what=what, plan=plan, out_dir=out_dir, scope=scope, ip=ip,
+                                   min_free=findmod.MIN_FREE_BYTES)
+
+    def find_export_why(self, base: str):
+        """지금의 내보내기 폴더(base)에 저장할 수 없는 사유 → (HTTP 상태, 글) 또는 None. 화면의 표시와 시작 검사가 같이 쓴다.
+          · 찾은 목록 저장 폴더 안쪽이면 안 된다 — 프로그램이 관리하는 목록 폴더에 내보낸 파일이 섞인다
+          · 디스크의 빈 곳이 하한(찾은 목록 저장과 같은 값) 아래면 안 된다 — 끝까지 채우면 스캔 기록도 못 쓴다"""
+        fbase = self.find_base_dir()
+        if findmod.inside(base, fbase) or findmod.inside(os.path.realpath(base), os.path.realpath(fbase)):
+            return 400, ("내보내기 폴더(%s)가 찾은 목록 저장 폴더(%s) 안쪽입니다 — 설정에서 내보내기 폴더를 다른 곳으로 "
+                         "정하세요." % (findmod.safe_text(base), findmod.safe_text(fbase)))
+        low = findsavemod.low_space_why(findsavemod.free_bytes(base), findmod.MIN_FREE_BYTES)
+        if low:
+            return 507, low
+        return None
+
+    def find_export_save_status(self, row, fi) -> dict:
+        """상태 응답에 붙일 '서버에 저장' 값 — 지금 것 또는 마지막 결과(save), 다른 스캔에서 도는 것(save_other),
+        이 스캔의 파일이 놓이는 폴더(save_dir)와 그 디스크의 빈 곳(save_free — 알 수 없으면 None),
+        지금 저장할 수 있는지(save_can)와 못 하는 사유(save_why)."""
+        fdir = fi["dir"]
+        base = self.find_export_dir()
+        why = self.find_export_why(base)
+        return {"save": self.findsave.status(fdir), "save_other": self.findsave.other(fdir),
+                "save_dir": findmod.safe_text(findsavemod.sub_dir(base, fdir, int(row["id"]))),
+                "save_free": findsavemod.free_bytes(base), "save_can": why is None, "save_why": why[1] if why else None}
 
     # ----- 찾은 파일 지우기(2.2.0) -----
     def _finddel_audit(self, action: str, ok: bool, detail: str = "", ip: str = "") -> None:
@@ -4557,6 +4665,7 @@ class ScanController:
             rec["user_stop"] = True         # 종료 중 — 진행 중이던 강제 건너뛰기가 스캔을 다시 띄우지 않는다
             rec["stop"].set()
         try:
+            self.findsave.stop_all(5.0)     # 서버에 저장하던 파일은 임시 파일을 지우고 멈춘다(다시 켠 뒤 사람이 다시 한다)
             self.finddry.stop_all(5.0)
             self.finddel.shutdown()         # 파일을 지우는 중이면 묶음을 끝내고 멈춘다(다시 켠 뒤 사람이 이어 한다)
         except Exception:  # noqa: BLE001
@@ -5117,6 +5226,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         # 파일 찾기: 지금 쓰는 저장 폴더와, 설정을 비웠을 때의 기본 폴더(화면 안내용)
                         "find_base": (self.controller.find_base_dir() if self.controller is not None else None),
                         "find_default": os.path.join(os.path.abspath(self.data_dir), "found"),
+                        # 찾은 목록을 서버에 저장(2.9.0): 지금 쓰는 내보내기 폴더와, 설정을 비웠을 때의 기본 폴더
+                        "find_export_base": (self.controller.find_export_dir() if self.controller is not None else None),
+                        "find_export_default": os.path.join(os.path.abspath(self.data_dir), "export"),
                         # 스캔이 끝나면 메일이 가는가(2.7.0) — 새 스캔 폼이 받는 사람 또는 가지 않는 사유를 보인다
                         "notify_done": (self.controller.notify_done_status() if self.controller is not None else None),
                     },
@@ -5734,13 +5846,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         default_workers=finddelmod.DEFAULT_WORKERS, confirm_ttl=int(finddelmod.CONFIRM_TTL))
             self._send_json(base)
             return
+        if path == "/api/find/export/save/status":   # 서버에 저장(2.9.0) — 지금 것 또는 마지막 결과 · 놓이는 폴더 · 빈 곳
+            ctl = self.controller
+            if ctl is None:
+                base.update(save=None, save_other=None, save_dir=None, save_free=None, save_can=False,
+                            save_why="이 서버는 웹 작업이 꺼져 있습니다.")
+            else:
+                base.update(ctl.find_export_save_status(row, fi))
+            self._send_json(base)
+            return
+
+        def _arg(name):                         # 내보내기 인자(글자) — 준비 함수(findexport.plan)가 읽는다
+            return qs.get(name, [""])[0] or ""
         if path == "/api/find/delete/export":   # 지운 기록(줄별 결과가 있는 항목) 내려받기 — compress=zip|gz 로 압축(2.8.0)
-            how, perr = self._pack_arg(qs)
+            plan, perr = findexpmod.plan_deleted(int(row["id"]), fdir, _arg)
             if perr:
-                self._send_json({"ok": False, "reason": perr}, status=400)
+                self._send_json({"ok": False, "reason": perr[1]}, status=perr[0])
                 return
-            self._send_csv_stream("deleted_scan%d.csv" % int(row["id"]), finddelmod.iter_result_csv(fdir),
-                                  pack=how, head=finddelmod.RESULT_CSV_HEAD.encode("utf-8"))
+            self._send_plan(plan)
             return
         if path == "/api/find/summary":
             base["find"] = fi
@@ -5784,67 +5907,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/find/export":
             # 여러 형식(2.2.0): fmt=csv(표, 기본) · paths(경로 줄마다 하나) · paths0(NUL 구분, xargs -0 용) · sh(rm 스크립트)
-            # todo=1: 지우기 결과가 끝난 줄(지움·이미 없음·달라짐·경로 바뀜) 빼기 · files=1: 링크·특수 파일 빼기
-            # (csv 는 예전과 같게 둘 다 기본 끔, 나머지는 기본 켬) · prefix: 경로 앞부분(스캔 경로)을 바꿔 쓰기
-            # rm=f|rf · guard=1: 일반 파일일 때만 지우는 검사(기본 켬)
-            # compress=zip|gz: 만들면서 바로 압축해 보낸다(2.8.0 — 비우면 예전처럼 그대로). 이름 끝에 .zip / .gz 가 붙는다
-            fmt = (qs.get("fmt", ["csv"])[0] or "csv").strip()
-            if fmt not in findexpmod.FORMATS:
-                self._send_json({"ok": False, "reason": "fmt 는 %s 중 하나여야 합니다." % ", ".join(findexpmod.FORMATS)},
-                                status=400)
-                return
-
-            def flag(name, default):
-                v = (qs.get(name, [""])[0] or "").strip().lower()
-                return default if v == "" else v in ("1", "true", "on", "yes")
-            todo, files_only = flag("todo", fmt != "csv"), flag("files", fmt != "csv")
-            prefix, perr = findexpmod.check_prefix(qs.get("prefix", [""])[0])
-            rm = (qs.get("rm", ["f"])[0] or "f").strip()
-            if perr or rm not in findexpmod.RM:
-                self._send_json({"ok": False, "reason": perr or "rm 은 f 또는 rf 여야 합니다."}, status=400)
-                return
-            how, perr = self._pack_arg(qs)
+            # compress=zip|gz: 만들면서 바로 압축해 보낸다(2.8.0). 인자 검사·거절 사유·이름·내용은 findexport.plan 한 곳에서
+            # 정한다 — 서버에 저장(2.9.0, POST /api/find/export/save)이 같은 준비를 쓴다
+            plan, perr = findexpmod.plan(int(row["id"]), root, fdir, fi, sub, pidx, _arg)
             if perr:
-                self._send_json({"ok": False, "reason": perr}, status=400)
+                self._send_json({"ok": False, "reason": perr[1]}, status=perr[0])
                 return
-            if fi.get("count_only"):          # 목록이 없다 — 머리말만 든 빈 파일을 내려보내지 않고 사유를 알린다
-                self._send_json({"ok": False, "reason": findmod.COUNT_ONLY_WHY}, status=409)
-                return
-            if fmt == "sh" and sub == root and fi.get("period_only"):
-                self._send_json({"ok": False, "reason": findmod.BULK_ROOT_WHY}, status=403)
-                return
-            name = "found_scan%d%s" % (int(row["id"]), findexpmod.SUFFIX[fmt])
-            title = ""
-            if fmt != "csv":                  # 스크립트의 머리말에 적는 글 — 표에는 쓰지 않는다
-                pats = fi.get("patterns") or []
-                title = "스캔 #%d %s%s%s" % (
-                    int(row["id"]), root,
-                    (" · 이름 " + findmod.pattern_label(pats[pidx])) if pidx is not None and pidx < len(pats) else "",
-                    (" · " + findmod.period_text(fi["period"])) if fi.get("period") else "")
-            head = findexpmod.part_head(fmt, fdir, title) if how == "zip" else b""   # ZIP 안에서 이어 담는 파일의 첫머리
-            if fmt == "csv":
-                self._send_csv_stream(name, findexpmod.iter_csv(fdir, root, sub, pidx, todo=todo, files_only=files_only,
-                                                                prefix=prefix), pack=how, head=head)
-            else:
-                self._send_bytes_stream(name, findexpmod.CTYPE[fmt], findexpmod.iter_bytes(
-                    fdir, root, sub, pidx, fmt=fmt, todo=todo, files_only=files_only, prefix=prefix, rm=rm,
-                    guard=flag("guard", True), title=title), pack=how, head=head)
+            self._send_plan(plan)
             return
         self._send_json({"ok": False, "reason": "unknown_endpoint"}, status=404)
 
-    @staticmethod
-    def _pack_arg(qs):
-        """내려받기의 compress 인자 → ("zip" / "gz" / None, 오류 글 또는 None). 비우면 압축하지 않는다."""
-        v = (qs.get("compress", [""])[0] or "").strip().lower()
-        if v in ("", "0", "none"):
-            return None, None
-        if v not in findexpmod.PACKS:
-            return None, findexpmod.PACK_WHY
-        return v, None
-
-    def _send_csv_stream(self, filename: str, lines, pack=None, head: bytes = b"") -> None:
-        """CSV 줄(문자열)을 차례로 내려보낸다 — 줄마다 쓰지 않고 모아서(약 256KB) 쓴다."""
-        self._send_bytes_stream(filename, "text/csv; charset=utf-8", findexpmod.csv_chunks(lines), pack=pack, head=head)
+    def _send_plan(self, plan: dict) -> None:
+        """내보내기 계획(findexport.plan)대로 파일을 내려보낸다 — 줄마다 쓰지 않고 모아서(약 256KB)."""
+        self._send_bytes_stream(plan["name"], plan["ctype"], plan["open"](), pack=plan["pack"], head=plan["head"])
 
     def _send_bytes_stream(self, filename: str, ctype: str, chunks, pack=None, head: bytes = b"") -> None:
         """바이트 조각을 차례로 내려보낸다(파일 내려받기). 이름은 서버가 만든 ASCII 이름만 쓴다.
@@ -6196,10 +6271,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(res, status=_st or (200 if res.get("ok") else 400))
                 return
 
-            if path == "/api/find/probe":     # 찾은 목록 저장 폴더를 쓸 수 있는지 확인(설정 화면, 로그인 필요)
+            if path in ("/api/find/export/save", "/api/find/export/save/cancel"):   # 찾은 목록을 서버의 디스크에 저장(2.9.0)
+                _ip = self.client_address[0] if self.client_address else ""
+                if path.endswith("/cancel"):     # 그만두기(누구나 — 멈추는 쪽은 막지 않는다)
+                    res = self.controller.findsave.cancel(body.get("job") if isinstance(body.get("job"), str) else None,
+                                                          ip=_ip)
+                else:
+                    res = self.controller.find_export_save(body, _ip)
+                _st = res.pop("_status", None)
+                self._send_json(res, status=_st or (200 if res.get("ok") else 400))
+                return
+
+            if path == "/api/find/probe":     # 저장 폴더를 쓸 수 있는지 확인(설정 화면, 로그인 필요)
+                # kind="export": 내보내기 폴더(2.9.0) · 그 밖: 찾은 목록 저장 폴더. dir 을 비우면 지금 쓰는 폴더
                 _fd = body.get("dir")
                 _fd = _fd.strip() if isinstance(_fd, str) else ""
-                _fd = _fd or self.controller.find_base_dir()
+                _fd = _fd or (self.controller.find_export_dir() if body.get("kind") == "export"
+                              else self.controller.find_base_dir())
                 res = findmod.probe_dir(_fd)
                 res["dir"] = _fd
                 self._send_json(res, status=200 if res.get("ok") else 400)

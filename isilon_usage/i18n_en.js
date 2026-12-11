@@ -260,6 +260,29 @@
       "The common format on Windows and macOS. If the file inside exceeds 1 GiB (uncompressed), it continues in _2, _3 …",
     "리눅스에서 gunzip·zcat 으로 풉니다. 크기와 상관없이 파일 하나입니다.":
       "Unpack with gunzip / zcat on Linux. Always a single file, whatever the size.",
+    // --- 서버에 저장(2.9.0) — 찾은 목록을 내려받지 않고 이 서버의 폴더에 파일로 쓴다 ---
+    "서버에 저장": "Save on server", "저장 위치": "Saved to", "빈 곳": "free", "경로 복사": "Copy path",
+    "찾은 목록": "Found list", "지운 기록": "Deletion record",
+    "같은 내용을 내려받지 않고 이 서버의 폴더에 파일로 씁니다(로그인 필요).":
+      "Writes the same content to a file in a folder on this server instead of downloading it (login required).",
+    "폴더는 설정 → 스캔의 ‘파일 찾기’에서 바꿉니다.": "Change the folder under Settings → Scan → ‘File find’.",
+    "서버에 저장하는 중": "Saving on server", "서버에 저장했습니다": "Saved on server",
+    "저장을 그만뒀습니다": "Save cancelled", "— 쓰던 파일은 지웠습니다.": "— the partial file was removed.",
+    "서버에 저장하지 못했습니다": "Could not save on server",
+    "서버에 저장을 시작하지 못했습니다": "Could not start saving on server",
+    "이 파일은 지금 그 자리에 없습니다 — 저장한 뒤 옮겼거나 지웠습니다.":
+      "This file is no longer there — it was moved or deleted after saving.",
+    "다른 스캔의 목록을 서버에 저장하는 중입니다": "Another scan's list is being saved on the server",
+    "끝난 뒤에 이 목록을 저장할 수 있습니다.": "This list can be saved when that finishes.",
+    "서버에 저장하는 중입니다 — 끝난 뒤 다시 할 수 있습니다.": "Saving on the server — available again when it finishes.",
+    "다른 스캔의 목록을 저장하는 중입니다 — 끝난 뒤 다시 할 수 있습니다.":
+      "Another scan's list is being saved — available again when it finishes.",
+    "지운 기록(CSV)을 내려받지 않고 이 서버의 내보내기 폴더에 저장(압축은 목록 내려받기에서 고른 방식)":
+      "Save the deletion record (CSV) to this server's export folder instead of downloading (compression as chosen in the list download)",
+    "복사했습니다.": "Copied.",
+    "복사하지 못했습니다 — 위 경로를 눌러 골라 복사하세요.": "Could not copy — click the path above to select it, then copy.",
+    "내보내기 폴더(찾은 목록을 서버에 저장) — 비우면": "Export folder (found lists saved on the server) — if empty,",
+    "찾은 목록을 저장할 폴더 — 비우면": "Folder for found lists — if empty,",
     "목록이 크면 압축해서 받으세요 — 경로가 비슷해 크기가 많이 줄어듭니다.":
       "Compress large lists — paths are similar, so the size shrinks a lot.",
     // --- 포탈 파일 찾기 종합(2.3.0) ---

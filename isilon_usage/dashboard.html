@@ -469,6 +469,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <div class="card" id="foundCard">
     <div id="foundHead" role="status"></div>
     <div id="foundExp"></div>
+    <div id="foundSave" role="status"></div>
     <div id="foundDel" style="margin-top:14px;" role="status"></div>
     <div id="foundBody" style="margin-top:14px;"></div>
   </div>
@@ -930,6 +931,12 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
           <button type="button" id="setFindDirCheck">쓸 수 있는지 확인</button>
         </div>
         <div id="setFindDirOut" class="sub" role="status" style="margin-top:6px;"></div>
+        <label for="setFindExportDir" style="display:block; margin-top:8px;">내보내기 폴더(찾은 목록을 서버에 저장) — 비우면 <span class="mono" id="setFindExportDirDefault"></span></label>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <input id="setFindExportDir" class="setinput mono" style="flex:1 1 320px; min-width:0;" placeholder="/data/isilon_usage/export" />
+          <button type="button" id="setFindExportDirCheck">쓸 수 있는지 확인</button>
+        </div>
+        <div id="setFindExportDirOut" class="sub" role="status" style="margin-top:6px;"></div>
         <span class="sub">기본 이름은 새 스캔 화면의 ‘파일 이름 찾기’에 미리 채워지고, 그 화면에서 이번 스캔만 바꿀 수 있습니다.
           특수문자는 글자 그대로, <b>*</b>·<b>?</b> 만 와일드카드입니다. 찾은 파일은 목록만 저장합니다 — 스캔마다 저장 폴더 아래에 따로 두고,
           스캔 기록을 지우면 그 목록도 함께 지웁니다. 저장 폴더는 스캔하는 경로 밖에 두세요.</span>
@@ -2471,6 +2478,8 @@ async function loadSettings() {
     if ($("setFindDelete")) { $("setFindDelete").checked = !!s.find_delete; $("setFindDelete")._was = !!s.find_delete; }
     if ($("setFindDir")) $("setFindDir").value = s.find_dir || "";
     if ($("setFindDirDefault")) $("setFindDirDefault").textContent = (j.server && j.server.find_default) || "";
+    if ($("setFindExportDir")) $("setFindExportDir").value = s.find_export_dir || "";
+    if ($("setFindExportDirDefault")) $("setFindExportDirDefault").textContent = (j.server && j.server.find_export_default) || "";
     if ($("findDirNote")) $("findDirNote").textContent = (j.server && j.server.find_base) || "";
     _notifyDone = (j.server && j.server.notify_done) || null;
     findMailNote();
@@ -2559,7 +2568,7 @@ async function loadSettings() {
      "setLogPath","setEmail","setSmtpHost","setSmtpPort","setSmtpTls",
      "setSmtpUser","setSmtpPass","setSmtpFrom",
      "setNotifyDone","setNotifyError","setNotifyStopped","setNotifyStalled","setNotifyStallMin"].forEach(id => { $(id).disabled = !j.editable; });
-["setFindNames","setFindCase","setFindMode","setFindAuto","setFindCountOnly","setFindDir","setFindDirCheck","setFindDelete"].forEach(id => { if ($(id)) $(id).disabled = !j.editable; });
+["setFindNames","setFindCase","setFindMode","setFindAuto","setFindCountOnly","setFindDir","setFindDirCheck","setFindExportDir","setFindExportDirCheck","setFindDelete"].forEach(id => { if ($(id)) $(id).disabled = !j.editable; });
     // 서버 정보(읽기 전용)
     const sv = j.server || {};
     $("serverInfo").innerHTML =
@@ -3302,6 +3311,7 @@ function _collectSettingsPayload() {
     find_count_only: $("setFindCountOnly") ? $("setFindCountOnly").checked : undefined,
     find_delete: $("setFindDelete") ? $("setFindDelete").checked : undefined,
     find_dir: $("setFindDir") ? $("setFindDir").value.trim() : undefined,
+    find_export_dir: $("setFindExportDir") ? $("setFindExportDir").value.trim() : undefined,
     schedules: schedules,
     storage_arrays: storageArrays,
     log_path: $("setLogPath").value.trim(),
@@ -3766,16 +3776,22 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest ? e.target.closest("[data-foundscan]") : null;
   if (t) { e.preventDefault(); selectScan(parseInt(t.dataset.foundscan)); showView("found"); }
 });
-if ($("setFindDirCheck")) $("setFindDirCheck").addEventListener("click", async () => {
-  const out = $("setFindDirOut"), dir = $("setFindDir").value.trim();
-  out.textContent = "확인 중…";
-  try {
-    const j = await (await fetch("/api/find/probe", {method: "POST", headers: {"Content-Type": "application/json"},
-                                 body: JSON.stringify({dir})})).json();
-    if (j.ok) out.innerHTML = `<span style="color:var(--ok)">✓</span> <span class="mono">${escHtml(j.dir || dir)}</span> — 쓸 수 있습니다(여유 ${fmtBytes(j.free_bytes || 0)}).` + (dir ? " 저장하려면 아래 '설정 저장'을 누르세요." : "");
-    else out.innerHTML = '<span class="err">' + escHtml(j.error || j.reason || "확인 실패") + '</span>';
-  } catch (e) { out.innerHTML = '<span class="err">' + escHtml(String(e)) + '</span>'; }
-});
+// 저장 폴더 확인 — 찾은 목록 저장 폴더와 내보내기 폴더(2.9.0)가 같은 검사를 쓴다(kind 만 다르다)
+function _findDirCheck(btn, input, outId, kind) {
+  if (!$(btn)) return;
+  $(btn).addEventListener("click", async () => {
+    const out = $(outId), dir = $(input).value.trim();
+    out.textContent = "확인 중…";
+    try {
+      const j = await (await fetch("/api/find/probe", {method: "POST", headers: {"Content-Type": "application/json"},
+                                   body: JSON.stringify(kind ? {dir, kind} : {dir})})).json();
+      if (j.ok) out.innerHTML = `<span style="color:var(--ok)">✓</span> <span class="mono">${escHtml(j.dir || dir)}</span> — 쓸 수 있습니다(여유 ${fmtBytes(j.free_bytes || 0)}).` + (dir ? " 저장하려면 아래 '설정 저장'을 누르세요." : "");
+      else out.innerHTML = '<span class="err">' + escHtml(j.error || j.reason || "확인 실패") + '</span>';
+    } catch (e) { out.innerHTML = '<span class="err">' + escHtml(String(e)) + '</span>'; }
+  });
+}
+_findDirCheck("setFindDirCheck", "setFindDir", "setFindDirOut", "");
+_findDirCheck("setFindExportDirCheck", "setFindExportDir", "setFindExportDirOut", "export");
 
 // 새 스캔 화면의 제외 디렉터리(설정 기본값으로 채워지고 이번 스캔만 바꿀 수 있다)
 function excludeRules() {
@@ -5518,7 +5534,8 @@ function renderOverview(j) {
 // ── 찾은 파일 화면(2.1.0) — 고른 스캔(공유 선택기)의 찾기 결과: 요약 → 폴더별 묶음(내려가기) → 줄 단위 목록(쪽 넘김) ──
 // 폴더별 묶음은 서버가 장부만 읽어 만들고, 목록은 100줄씩 가져온다(찾은 파일이 아주 많아도 한 번에 다 받지 않는다).
 const _fd = {scan: null, path: null, pi: null, off: 0, sum: null, total: -1, seq: 0, bseq: 0,
-             del: null, dseq: 0, dtimer: null, sel: new Map(), form: null, rows: [], acting: false, exp: null};
+             del: null, dseq: 0, dtimer: null, sel: new Map(), form: null, rows: [], acting: false, exp: null,
+             save: null, sseq: 0, stimer: null, saving: false, saveMsg: ""};
 function _foundVisible() { const v = $("view-found"); return !!v && v.style.display !== "none"; }
 function _setHtml(el, html) { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } }   // 같으면 다시 그리지 않는다(누르는 중 사라짐 방지)
 function foundTick() {
@@ -5530,7 +5547,7 @@ async function foundLoad(force) {
   if (!_foundVisible()) return;
   const sid = selectedScan, seq = ++_fd.seq;
   if (sid == null) {
-    _fd.scan = null; _fd.sum = null; _fd.del = null;
+    _fd.scan = null; _fd.sum = null; _fd.del = null; _foundSaveReset();
     _setHtml($("foundHead"), '<div class="sub">아직 스캔이 없습니다. <button type="button" class="linkbtn" data-goview="scanrun">새 스캔 시작</button></div>');
     _setHtml($("foundDel"), "");
     _setHtml($("foundBody"), "");
@@ -5544,6 +5561,7 @@ async function foundLoad(force) {
     _fd.scan = sid; _fd.sum = null; _fd.total = -1; _fd.del = null;
     _fd.bseq++;                    // 앞서 보던 스캔의 늦은 목록 응답은 버린다
     _fd.dseq++;
+    _foundSaveReset();
     _setHtml($("foundDel"), "");
     let list = [];
     try { list = ((await (await fetch("/api/find/scans")).json()).scans) || []; } catch (e) { list = []; }
@@ -5563,11 +5581,12 @@ async function foundLoad(force) {
   const changed = force || _fd.scan !== sid || !_fd.sum;
   // 스캔이 방금 끝났다 — 도는 동안의 목록은 끝난 작업까지만이었으니, 찾은 수가 그대로여도 한 번 더 읽는다
   const ended = !!(_fd.sum && _fd.sum.running && !s.running);
-  if (changed) { _fd.scan = sid; _fd.path = s.root_path; _fd.pi = null; _fd.off = 0; _fd.bseq++; _fd.sel.clear(); _fd.form = null; _fd.del = null; _fd.dseq++; clearTimeout(_fd.dtimer); _setHtml($("foundDel"), ""); _fd.exp = null; _setHtml($("foundExp"), ""); }
+  if (changed) { _fd.scan = sid; _fd.path = s.root_path; _fd.pi = null; _fd.off = 0; _fd.bseq++; _fd.sel.clear(); _fd.form = null; _fd.del = null; _fd.dseq++; clearTimeout(_fd.dtimer); _setHtml($("foundDel"), ""); _fd.exp = null; _setHtml($("foundExp"), ""); _foundSaveReset(); }
   const grew = _fd.total !== s.find.total;
   _fd.sum = s; _fd.total = s.find.total;
   foundRenderHead();
   if (changed || ended || !_fd.del) foundDelLoad();   // 지우기 상태(도는 동안에는 foundDelLoad 가 스스로 다시 읽는다)
+  if (changed || !_fd.save) foundSaveLoad();          // 서버에 저장 상태(도는 동안에는 foundSaveLoad 가 스스로 다시 읽는다)
   if (changed || grew || ended) await foundLoadBody();
 }
 function _foundQuery() {
@@ -5672,6 +5691,10 @@ if ($("foundCard")) $("foundCard").addEventListener("click", (e) => {
   if (c.dataset.fexp != null) {
     if (c.dataset.fexp === "open") _fd.exp = Object.assign({fmt: "csv", rm: "f", guard: true, todo: false, files: false, prefix: "", pack: _foundPackSaved()}, _fd.expLast || {});
     else if (c.dataset.fexp === "close") { _fd.expLast = _fd.exp; _fd.exp = null; }
+    else if (c.dataset.fexp === "save") { foundSaveStart("list"); return; }                // 서버에 저장(2.9.0)
+    else if (c.dataset.fexp === "save-deleted") { e.preventDefault(); foundSaveStart("deleted"); return; }
+    else if (c.dataset.fexp === "save-cancel") { foundSaveCancel(); return; }
+    else if (c.dataset.fexp === "save-copy") { foundSaveCopy(); return; }
     else return;                                  // 내려받기 링크 — 브라우저가 처리
     foundRenderHead();
     foundExpRender();
@@ -5758,15 +5781,29 @@ function _foundExpHref() {
   if (_foundPackOk(x.pack)) q += "&compress=" + x.pack;
   return q;
 }
-function _foundExpLink() {
-  const a = $("foundExpGo"), m = $("foundExpPrefixMsg");
-  if (!a || !_fd.exp) return;
+function _foundExpErr() {              // 지금 양식으로는 내보낼 수 없는 사유(없으면 빈 글) — 내려받기와 서버에 저장이 같이 본다
+  if (!_fd.exp) return "";
   let err = _foundExpPrefixErr((_fd.exp.prefix || "").trim());
   // 기간만으로 찾은 목록은 스캔 경로 전체를 지우기 스크립트로 내려받지 않는다(서버도 거절 — 사유는 서버가 준 문장)
   if (!err && _fd.exp.fmt === "sh" && _foundAtRoot() && _fd.sum && _fd.sum.root_why) err = _fd.sum.root_why;
+  return err || "";
+}
+function _foundSaveBlock() {           // 서버에 저장을 지금 누를 수 없는 사유(없으면 빈 글)
+  const s = _fd.save;
+  if (!s) return "";
+  if (s.save_can === false) return s.save_why || "이 서버에서는 쓸 수 없습니다.";
+  if (s.save && s.save.state === "running") return "서버에 저장하는 중입니다 — 끝난 뒤 다시 할 수 있습니다.";
+  if (s.save_other) return "다른 스캔의 목록을 저장하는 중입니다 — 끝난 뒤 다시 할 수 있습니다.";
+  return "";
+}
+function _foundExpLink() {
+  const a = $("foundExpGo"), m = $("foundExpPrefixMsg"), b = $("foundExpSave");
+  if (!a || !_fd.exp) return;
+  const err = _foundExpErr();
   if (m) m.textContent = err;
   if (err) { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); a.style.opacity = "0.5"; }
   else { a.href = _foundExpHref(); a.removeAttribute("aria-disabled"); a.style.opacity = ""; }
+  if (b) { const why = _foundSaveBlock(); b.disabled = !!(err || why); b.title = why; }
 }
 function foundExpRender() {
   const el = $("foundExp");
@@ -5816,10 +5853,117 @@ function foundExpRender() {
         : "목록이 크면 압축해서 받으세요 — 경로가 비슷해 크기가 많이 줄어듭니다."}</span></label>
     <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;">
       <a id="foundExpGo" style="display:inline-flex; align-items:center; min-height:36px; padding:0 16px; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600;" download>${_foundPackOk(x.pack) ? "압축해서 내려받기" : "내려받기"}</a>
+      <button type="button" data-fexp="save" id="foundExpSave">서버에 저장</button>
       <button type="button" data-fexp="close">닫기</button>
       <span class="sub">파일을 만들면서 바로 내려받습니다(목록이 커도 메모리에 다 올리지 않습니다).</span></div>
+    ${_foundSaveHint()}
   </div>`);
   _foundExpLink();
+}
+
+// ── 서버에 저장(2.9.0) — 찾은 목록·지운 기록을 내려받지 않고 이 서버의 내보내기 폴더에 파일로 쓴다. 내용·형식·압축은
+// 내려받기와 같다(서버가 같은 준비 함수를 쓴다). 시작은 로그인 필요, 한 번에 하나, 진행·결과는 #foundSave 한 곳에 보인다 ──
+function _foundSaveReset() {
+  _fd.save = null; _fd.sseq++; _fd.saveMsg = "";
+  clearTimeout(_fd.stimer);
+  _setHtml($("foundSave"), "");
+}
+function _foundSaveHint() {
+  const s = _fd.save;
+  if (!s || !s.save_dir) return "";
+  return `<div class="sub" style="margin-top:8px;"><span>서버에 저장</span> — <span>같은 내용을 내려받지 않고 이 서버의 폴더에 파일로 씁니다(로그인 필요).</span>
+      <span>저장 위치</span> <span class="mono" translate="no" style="overflow-wrap:anywhere;">${escHtml(s.save_dir)}</span>${s.save_free != null ? ` · <span>빈 곳</span> ${fmtBytes(s.save_free)}` : ""}
+      · <span>폴더는 설정 → 스캔의 ‘파일 찾기’에서 바꿉니다.</span>
+      ${s.save_can === false && s.save_why ? `<div class="note" style="margin-top:4px;">${escHtml(s.save_why)}</div>` : ""}</div>`;
+}
+async function foundSaveLoad() {
+  if (!_foundVisible() || _fd.scan == null || !_fd.sum) return;
+  const sid = _fd.scan, seq = ++_fd.sseq;
+  let s = null;
+  try { s = await (await fetch("/api/find/export/save/status?scan=" + sid)).json(); } catch (e) { s = null; }
+  if (seq !== _fd.sseq || sid !== _fd.scan) return;
+  clearTimeout(_fd.stimer);
+  if (!s || !s.ok || s.save_dir === undefined) {
+    // 한 번 읽지 못했다고 진행 표시를 지우지 않는다 — 도는 중이었으면 조금 뒤 다시 읽는다
+    if (_fd.save && _fd.save.save && _fd.save.save.state === "running") _fd.stimer = setTimeout(foundSaveLoad, 3000);
+    return;
+  }
+  _fd.save = s;
+  foundSaveRender();
+  if (_fd.exp) foundExpRender();          // 양식의 저장 위치·단추 상태
+  if (s.save && s.save.state === "running") _fd.stimer = setTimeout(foundSaveLoad, 1000);
+  // 다른 스캔의 저장이 끝나면 이 화면의 단추가 풀려야 한다 — 그동안은 가끔 다시 읽는다(리뷰: 다시 열 때까지 막혀 있었다)
+  else if (s.save_other) _fd.stimer = setTimeout(foundSaveLoad, 3000);
+}
+function foundSaveRender() {
+  const el = $("foundSave");
+  if (!el) return;
+  const s = _fd.save, v = s && s.save;
+  const box = (inner, tone) => `<div style="margin-top:12px; border:1px solid var(--line); border-left:4px solid var(${tone}); border-radius:8px; padding:10px 12px;">${inner}</div>`;
+  let h = "";
+  if (_fd.saveMsg) h += box(`<b style="color:var(--danger);">서버에 저장을 시작하지 못했습니다</b> <span class="sub">— ${escHtml(_fd.saveMsg)}</span>`, "--danger");
+  if (v) {
+    const kind = `<span class="sub"> — </span><span class="sub">${v.what === "deleted" ? "지운 기록" : "찾은 목록"}</span><span class="sub"> · ${escHtml((v.fmt || "").toUpperCase())}${v.pack ? " · " + (v.pack === "zip" ? "ZIP" : "gzip") : ""}</span>`;
+    const size = `<span class="sub"> · ${fmtBytes(v.bytes || 0)} · ${fmtDurFine(v.secs || 0)}</span>`;
+    if (v.state === "running") {
+      h += box(`<div style="display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center;"><div><b>서버에 저장하는 중</b>${kind}${size}</div>
+          <button type="button" data-fexp="save-cancel">그만두기</button></div>
+        <div class="sub mono" translate="no" style="overflow-wrap:anywhere; margin-top:4px;">${escHtml(v.dir || "")}</div>`, "--accent");
+    } else if (v.state === "done") {
+      // gone: 저장한 뒤 그 파일이 그 자리에서 없어졌다(옮겼거나 지웠다) — 없는 파일을 있다고 보이지 않는다
+      h += box(`<div><b>서버에 저장했습니다</b>${kind}${size}</div>
+        <div class="mono" translate="no" style="overflow-wrap:anywhere; margin-top:4px; user-select:all;${v.gone ? " text-decoration:line-through; color:var(--muted);" : ""}">${escHtml(v.file || "")}</div>
+        ${v.gone ? `<div class="note" style="margin-top:4px;">이 파일은 지금 그 자리에 없습니다 — 저장한 뒤 옮겼거나 지웠습니다.</div>`
+          : `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:6px;"><button type="button" data-fexp="save-copy">경로 복사</button>
+          <span class="sub" id="foundSaveCopyMsg" role="status"></span></div>`}`, v.gone ? "--line-strong" : "--ok");
+    } else if (v.state === "cancelled") {
+      h += box(`<b>저장을 그만뒀습니다</b> <span class="sub">— 쓰던 파일은 지웠습니다.</span>`, "--line-strong");
+    } else {
+      h += box(`<b style="color:var(--danger);">서버에 저장하지 못했습니다</b> <span class="sub">— ${escHtml(v.err || "")}</span>`, "--danger");
+    }
+  } else if (s && s.save_other) {
+    h += box(`<span class="sub"><span>다른 스캔의 목록을 서버에 저장하는 중입니다</span> (#${Number(s.save_other.scan_id) || 0}) — <span>끝난 뒤에 이 목록을 저장할 수 있습니다.</span></span>`, "--line-strong");
+  }
+  _setHtml(el, h);
+}
+async function foundSaveStart(what) {
+  if (_fd.saving || _fd.scan == null) return;     // 요청이 도는 중 — 두 번 누름을 막는다
+  const body = {scan_id: _fd.scan, what};
+  let pack = _foundPackSaved();                   // 지운 기록은 목록 내려받기에서 고른 압축을 따른다
+  if (what === "list") {
+    const x = _fd.exp;
+    if (!x || _foundExpErr()) return;             // 내려받기 링크가 꺼진 상태면 저장도 하지 않는다(같은 검사)
+    Object.assign(body, {path: _fd.path || "", fmt: x.fmt, todo: !!x.todo, files: !!x.files});
+    if (_fd.pi != null) body.pi = _fd.pi;
+    if (x.fmt === "sh") { body.rm = x.rm; body.guard = !!x.guard; }
+    const p = (x.prefix || "").trim();
+    if (p) body.prefix = p;
+    pack = x.pack;
+  }
+  if (_foundPackOk(pack)) body.compress = pack;
+  const sid = _fd.scan;
+  _fd.saving = true; _fd.saveMsg = "";
+  try {
+    let j;
+    try { j = await (await fetch("/api/find/export/save", {method: "POST", body: JSON.stringify(body)})).json(); }
+    catch (e) { j = {ok: false, reason: "서버에 연결할 수 없습니다: " + e}; }
+    if (sid !== _fd.scan) return;                   // 답을 기다리는 사이 다른 스캔으로 바꿨다 — 그 화면에 이 스캔의 사유를 띄우지 않는다
+    if (!j.ok) _fd.saveMsg = (j.reason === "locked" || j.reason === "need_setup") ? "로그인이 필요합니다." : (j.reason || j.error || "알 수 없는 오류");
+    await foundSaveLoad();
+    foundSaveRender();
+  } finally { _fd.saving = false; }
+}
+async function foundSaveCancel() {
+  const v = _fd.save && _fd.save.save;
+  try { await fetch("/api/find/export/save/cancel", {method: "POST", body: JSON.stringify(v ? {job: v.id} : {})}); } catch (e) { /* 상태를 다시 읽는다 */ }
+  foundSaveLoad();
+}
+async function foundSaveCopy() {
+  const v = _fd.save && _fd.save.save, m = $("foundSaveCopyMsg");
+  if (!v || !v.file) return;
+  let ok = false;
+  try { await navigator.clipboard.writeText(v.file); ok = true; } catch (e) { ok = false; }   // http 로 연 화면에서는 브라우저가 막는다
+  if (m) m.textContent = ok ? "복사했습니다." : "복사하지 못했습니다 — 위 경로를 눌러 골라 복사하세요.";
 }
 
 // ── 찾은 파일 지우기(2.2.0) — 끝난 스캔의 목록에 있는 파일을 지운다. 기본 꺼짐(설정) · 로그인 · 지울 수를 직접 입력 ──
@@ -5940,9 +6084,10 @@ function foundDelRender() {
   if (_fd.sum.list_why) { _setHtml(el, ""); return; }     // 목록 없이 센 스캔 — 지울 목록이 없다(사유는 위에 보인다)
   const j = s.job, t = s.totals || {};
   const box = (inner, tone) => `<div style="border:1px solid var(--line); border-left:4px solid var(${tone || "--line-strong"}); border-radius:8px; padding:12px 14px;">${inner}</div>`;
-  // 지운 기록도 같은 방식으로 압축해 받을 수 있다(목록 내려받기와 같은 인자 — compress=zip)
+  // 지운 기록도 같은 방식으로 압축해 받을 수 있다(목록 내려받기와 같은 인자 — compress=zip) · 서버에 저장(2.9.0)도 같다
   const csv = `<a href="/api/find/delete/export?scan=${_fd.scan}" style="font-weight:600;">지운 기록 내려받기(CSV)</a>`
-    + ` <a href="/api/find/delete/export?scan=${_fd.scan}&compress=zip" class="sub" title="지운 기록(CSV)을 ZIP 으로 압축해서 내려받기">압축(ZIP)</a>`;
+    + ` <a href="/api/find/delete/export?scan=${_fd.scan}&compress=zip" class="sub" title="지운 기록(CSV)을 ZIP 으로 압축해서 내려받기">압축(ZIP)</a>`
+    + ` <a href="#" data-fexp="save-deleted" class="sub" title="지운 기록(CSV)을 내려받지 않고 이 서버의 내보내기 폴더에 저장(압축은 목록 내려받기에서 고른 방식)">서버에 저장</a>`;
   const anyT = (t.deleted || 0) + (t.gone || 0) + (t.changed || 0) + (t.failed || 0) + (t.unsafe || 0) + (t.pending || 0);
   const totLine = anyT ? `<div class="sub" style="margin-top:8px;">이 목록으로 지금까지 — ${_fdelCounts({deleted: t.deleted, gone: t.gone, changed: t.changed, failed: t.failed, unsafe: t.unsafe, pending: t.pending})} · ${csv}</div>` : "";
   const warn = `<div class="sub" style="margin-top:8px; color:var(--danger);">지운 파일은 이 프로그램으로 <b>되살릴 수 없습니다</b>(복사본을 만들지 않습니다). 필요하면 먼저 NAS 스냅샷을 확인하세요.

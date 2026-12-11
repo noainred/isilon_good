@@ -392,7 +392,8 @@ def check_c_ui_docs() -> None:
     for s in ("압축", "압축 안 함", "압축해서 내려받기", "압축(ZIP)"):
         assert '"%s"' % s in en, s
     src = _read("server.py")
-    assert "def _pack_arg(" in src and "findexpmod.pack(" in src and "Content-Encoding" in src
+    # compress 인자의 검사는 2.9.0 에서 준비 함수(findexport.pack_arg — 내려받기와 서버에 저장이 같이 쓴다)로 옮겼다
+    assert "def pack_arg(" in _read("findexport.py") and "findexpmod.pack(" in src and "Content-Encoding" in src
     v = tuple(int(x) for x in __version__.split(".")[:2])
     assert v >= (2, 8) and SCHEMA_VERSION == 17, (__version__, SCHEMA_VERSION)                   # 스키마는 그대로
     ch = _read("CHANGELOG.md", REPO)

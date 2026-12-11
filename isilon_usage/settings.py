@@ -115,6 +115,7 @@ DEFAULTS: dict = {
     "find_case": True,                  # 대소문자 구분
     "find_mode": "exact",               # exact=이름 전체가 같을 때 / contains=이름에 들어 있을 때
     "find_dir": "",                     # 찾은 목록을 저장할 폴더(빈 값=<데이터 폴더>/found)
+    "find_export_dir": "",              # 찾은 목록을 서버에 저장할 때의 폴더(빈 값=<데이터 폴더>/export — 2.9.0)
     "find_auto": False,                 # 예약·포털·반복 스캔에도 기본 이름으로 찾기
     "find_count_only": False,           # 그 기본 찾기를 목록 없이 수·용량만(2.7.0 — 파일마다의 목록을 쓰지 않는다)
     "find_delete": False,               # 찾은 파일 지우기 허용(기본 꺼짐 — 스캔 대상에 쓰는 유일한 기능, 2.2.0)
@@ -295,6 +296,9 @@ def sanitize(raw: dict) -> dict:
     _fd = s.get("find_dir")
     _fd = _fd.strip() if isinstance(_fd, str) else ""
     s["find_dir"] = os.path.abspath(_fd) if (_fd.startswith("/") and "\x00" not in _fd) else ""
+    _ed = s.get("find_export_dir")
+    _ed = _ed.strip() if isinstance(_ed, str) else ""
+    s["find_export_dir"] = os.path.abspath(_ed) if (_ed.startswith("/") and "\x00" not in _ed) else ""
     s["find_auto"] = s.get("find_auto") is True
     s["find_count_only"] = s.get("find_count_only") is True
     s["find_delete"] = s.get("find_delete") is True
