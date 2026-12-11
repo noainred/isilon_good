@@ -5734,8 +5734,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         default_workers=finddelmod.DEFAULT_WORKERS, confirm_ttl=int(finddelmod.CONFIRM_TTL))
             self._send_json(base)
             return
-        if path == "/api/find/delete/export":   # 지운 기록(줄별 결과가 있는 항목) 내려받기
-            self._send_csv_stream("deleted_scan%d.csv" % int(row["id"]), finddelmod.iter_result_csv(fdir))
+        if path == "/api/find/delete/export":   # 지운 기록(줄별 결과가 있는 항목) 내려받기 — compress=zip|gz 로 압축(2.8.0)
+            how, perr = self._pack_arg(qs)
+            if perr:
+                self._send_json({"ok": False, "reason": perr}, status=400)
+                return
+            self._send_csv_stream("deleted_scan%d.csv" % int(row["id"]), finddelmod.iter_result_csv(fdir),
+                                  pack=how, head=finddelmod.RESULT_CSV_HEAD.encode("utf-8"))
             return
         if path == "/api/find/summary":
             base["find"] = fi
@@ -5782,6 +5787,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             # todo=1: 지우기 결과가 끝난 줄(지움·이미 없음·달라짐·경로 바뀜) 빼기 · files=1: 링크·특수 파일 빼기
             # (csv 는 예전과 같게 둘 다 기본 끔, 나머지는 기본 켬) · prefix: 경로 앞부분(스캔 경로)을 바꿔 쓰기
             # rm=f|rf · guard=1: 일반 파일일 때만 지우는 검사(기본 켬)
+            # compress=zip|gz: 만들면서 바로 압축해 보낸다(2.8.0 — 비우면 예전처럼 그대로). 이름 끝에 .zip / .gz 가 붙는다
             fmt = (qs.get("fmt", ["csv"])[0] or "csv").strip()
             if fmt not in findexpmod.FORMATS:
                 self._send_json({"ok": False, "reason": "fmt 는 %s 중 하나여야 합니다." % ", ".join(findexpmod.FORMATS)},
@@ -5797,6 +5803,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if perr or rm not in findexpmod.RM:
                 self._send_json({"ok": False, "reason": perr or "rm 은 f 또는 rf 여야 합니다."}, status=400)
                 return
+            how, perr = self._pack_arg(qs)
+            if perr:
+                self._send_json({"ok": False, "reason": perr}, status=400)
+                return
             if fi.get("count_only"):          # 목록이 없다 — 머리말만 든 빈 파일을 내려보내지 않고 사유를 알린다
                 self._send_json({"ok": False, "reason": findmod.COUNT_ONLY_WHY}, status=409)
                 return
@@ -5804,37 +5814,43 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "reason": findmod.BULK_ROOT_WHY}, status=403)
                 return
             name = "found_scan%d%s" % (int(row["id"]), findexpmod.SUFFIX[fmt])
+            pats = fi.get("patterns") or []
+            title = "스캔 #%d %s%s%s" % (
+                int(row["id"]), root,
+                (" · 이름 " + findmod.pattern_label(pats[pidx])) if pidx is not None and pidx < len(pats) else "",
+                (" · " + findmod.period_text(fi["period"])) if fi.get("period") else "")
+            head = findexpmod.part_head(fmt, fdir, title) if how == "zip" else b""   # ZIP 안에서 이어 담는 파일의 첫머리
             if fmt == "csv":
                 self._send_csv_stream(name, findexpmod.iter_csv(fdir, root, sub, pidx, todo=todo, files_only=files_only,
-                                                                prefix=prefix))
+                                                                prefix=prefix), pack=how, head=head)
             else:
-                pats = fi.get("patterns") or []
-                title = "스캔 #%d %s%s%s" % (
-                    int(row["id"]), root,
-                    (" · 이름 " + findmod.pattern_label(pats[pidx])) if pidx is not None and pidx < len(pats) else "",
-                    (" · " + findmod.period_text(fi["period"])) if fi.get("period") else "")
                 self._send_bytes_stream(name, findexpmod.CTYPE[fmt], findexpmod.iter_bytes(
                     fdir, root, sub, pidx, fmt=fmt, todo=todo, files_only=files_only, prefix=prefix, rm=rm,
-                    guard=flag("guard", True), title=title))
+                    guard=flag("guard", True), title=title), pack=how, head=head)
             return
         self._send_json({"ok": False, "reason": "unknown_endpoint"}, status=404)
 
-    def _send_csv_stream(self, filename: str, lines) -> None:
-        """CSV 줄(문자열)을 차례로 내려보낸다 — 줄마다 쓰지 않고 모아서(약 256KB) 쓴다."""
-        def chunks():
-            buf, size = [], 0
-            for line in lines:
-                buf.append(line)
-                size += len(line)
-                if size >= 262144:
-                    yield "".join(buf).encode("utf-8")
-                    buf, size = [], 0
-            if buf:
-                yield "".join(buf).encode("utf-8")
-        self._send_bytes_stream(filename, "text/csv; charset=utf-8", chunks())
+    @staticmethod
+    def _pack_arg(qs):
+        """내려받기의 compress 인자 → ("zip" / "gz" / None, 오류 글 또는 None). 비우면 압축하지 않는다."""
+        v = (qs.get("compress", [""])[0] or "").strip().lower()
+        if v in ("", "0", "none"):
+            return None, None
+        if v not in findexpmod.PACKS:
+            return None, findexpmod.PACK_WHY
+        return v, None
 
-    def _send_bytes_stream(self, filename: str, ctype: str, chunks) -> None:
-        """바이트 조각을 차례로 내려보낸다(파일 내려받기). 이름은 서버가 만든 ASCII 이름만 쓴다."""
+    def _send_csv_stream(self, filename: str, lines, pack=None, head: bytes = b"") -> None:
+        """CSV 줄(문자열)을 차례로 내려보낸다 — 줄마다 쓰지 않고 모아서(약 256KB) 쓴다."""
+        self._send_bytes_stream(filename, "text/csv; charset=utf-8", findexpmod.csv_chunks(lines), pack=pack, head=head)
+
+    def _send_bytes_stream(self, filename: str, ctype: str, chunks, pack=None, head: bytes = b"") -> None:
+        """바이트 조각을 차례로 내려보낸다(파일 내려받기). 이름은 서버가 만든 ASCII 이름만 쓴다.
+        pack("zip" / "gz")이면 만들면서 바로 압축해 보낸다(2.8.0) — 이름 끝에 .zip / .gz 가 붙고, head 는 ZIP 안에서
+        이어 담는 파일의 첫머리다. Content-Encoding 은 쓰지 않는다(브라우저가 풀어서 저장하면 압축한 뜻이 없다)."""
+        if pack:
+            filename, ptype, chunks = findexpmod.pack(chunks, filename, pack, head)
+            ctype = ptype or ctype
         try:
             self.send_response(200)
             self.send_header("Content-Type", ctype)

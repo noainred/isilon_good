@@ -5670,7 +5670,7 @@ if ($("foundCard")) $("foundCard").addEventListener("click", (e) => {
   if (!c) return;
   if (c.dataset.fdel != null) { foundDelAct(c.dataset.fdel); return; }
   if (c.dataset.fexp != null) {
-    if (c.dataset.fexp === "open") _fd.exp = Object.assign({fmt: "csv", rm: "f", guard: true, todo: false, files: false, prefix: ""}, _fd.expLast || {});
+    if (c.dataset.fexp === "open") _fd.exp = Object.assign({fmt: "csv", rm: "f", guard: true, todo: false, files: false, prefix: "", pack: _foundPackSaved()}, _fd.expLast || {});
     else if (c.dataset.fexp === "close") { _fd.expLast = _fd.exp; _fd.exp = null; }
     else return;                                  // 내려받기 링크 — 브라우저가 처리
     foundRenderHead();
@@ -5706,6 +5706,7 @@ if ($("foundCard")) $("foundCard").addEventListener("change", (e) => {
       const keep = c.value !== "csv";
       _fd.exp.todo = keep; _fd.exp.files = keep;
     }
+    if (k === "pack") { try { localStorage.setItem("iu_foundPack", c.value); } catch (e2) { /* 저장 못 해도 이번 내려받기는 된다 */ } }
     foundExpRender();
     return;
   }
@@ -5742,12 +5743,18 @@ function _foundExpPrefixErr(p) {
   if (p.split("/").some(x => x === "." || x === "..")) return "바꿀 경로에 . 이나 .. 은 쓸 수 없습니다.";
   return "";
 }
+// 압축해서 내려받기(2.8.0) — 고른 방식은 이 브라우저에 기억한다(다음에 열 때 같은 값). 서버가 받는 값: zip · gz · 없음
+const _FOUND_PACKS = {zip: ".zip", gz: ".gz"};
+function _foundPackSaved() {
+  try { const v = localStorage.getItem("iu_foundPack"); return _FOUND_PACKS[v] ? v : ""; } catch (e) { return ""; }
+}
 function _foundExpHref() {
   const x = _fd.exp;
   let q = "/api/find/export?" + _foundQuery() + "&fmt=" + x.fmt + "&todo=" + (x.todo ? 1 : 0) + "&files=" + (x.files ? 1 : 0);
   if (x.fmt === "sh") q += "&rm=" + x.rm + "&guard=" + (x.guard ? 1 : 0);
   const p = (x.prefix || "").trim();
   if (p) q += "&prefix=" + encodeURIComponent(p);
+  if (_FOUND_PACKS[x.pack]) q += "&compress=" + x.pack;
   return q;
 }
 function _foundExpLink() {
@@ -5798,8 +5805,16 @@ function foundExpRender() {
       <input class="setinput mono" data-fexpk="prefix" value="${escHtml(x.prefix || "")}" placeholder="비우면 그대로" style="width:260px;" autocomplete="off" spellcheck="false" />
       <span class="sub">스캔 경로 <span class="mono">${escHtml(s.root_path || "")}</span> 를 이 경로로 바꿔 씁니다(다른 서버에서 쓸 때).</span></label>
     <div class="sub" id="foundExpPrefixMsg" style="color:var(--danger); margin-top:4px;" role="alert"></div>
+    <label style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px;">압축
+      <select data-fexpk="pack" class="optsel" style="width:auto;">
+        <option value=""${!_FOUND_PACKS[x.pack] ? " selected" : ""}>압축 안 함</option>
+        <option value="zip"${x.pack === "zip" ? " selected" : ""}>ZIP (.zip)</option>
+        <option value="gz"${x.pack === "gz" ? " selected" : ""}>gzip (.gz)</option></select>
+      <span class="sub">${x.pack === "zip" ? "윈도우·맥에서 흔히 쓰는 형식입니다. 안의 파일이 1GiB(압축 전)를 넘으면 _2, _3 … 으로 나눠 담습니다."
+        : x.pack === "gz" ? "리눅스에서 gunzip·zcat 으로 풉니다. 크기와 상관없이 파일 하나입니다."
+        : "목록이 크면 압축해서 받으세요 — 경로가 비슷해 크기가 많이 줄어듭니다."}</span></label>
     <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;">
-      <a id="foundExpGo" style="display:inline-flex; align-items:center; min-height:36px; padding:0 16px; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600;" download>내려받기</a>
+      <a id="foundExpGo" style="display:inline-flex; align-items:center; min-height:36px; padding:0 16px; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600;" download>${_FOUND_PACKS[x.pack] ? "압축해서 내려받기" : "내려받기"}</a>
       <button type="button" data-fexp="close">닫기</button>
       <span class="sub">파일을 만들면서 바로 내려받습니다(목록이 커도 메모리에 다 올리지 않습니다).</span></div>
   </div>`);
@@ -5924,7 +5939,9 @@ function foundDelRender() {
   if (_fd.sum.list_why) { _setHtml(el, ""); return; }     // 목록 없이 센 스캔 — 지울 목록이 없다(사유는 위에 보인다)
   const j = s.job, t = s.totals || {};
   const box = (inner, tone) => `<div style="border:1px solid var(--line); border-left:4px solid var(${tone || "--line-strong"}); border-radius:8px; padding:12px 14px;">${inner}</div>`;
-  const csv = `<a href="/api/find/delete/export?scan=${_fd.scan}" style="font-weight:600;">지운 기록 내려받기(CSV)</a>`;
+  // 지운 기록도 같은 방식으로 압축해 받을 수 있다(목록 내려받기와 같은 인자 — compress=zip)
+  const csv = `<a href="/api/find/delete/export?scan=${_fd.scan}" style="font-weight:600;">지운 기록 내려받기(CSV)</a>`
+    + ` <a href="/api/find/delete/export?scan=${_fd.scan}&compress=zip" class="sub" title="지운 기록(CSV)을 ZIP 으로 압축해서 내려받기">압축(ZIP)</a>`;
   const anyT = (t.deleted || 0) + (t.gone || 0) + (t.changed || 0) + (t.failed || 0) + (t.unsafe || 0) + (t.pending || 0);
   const totLine = anyT ? `<div class="sub" style="margin-top:8px;">이 목록으로 지금까지 — ${_fdelCounts({deleted: t.deleted, gone: t.gone, changed: t.changed, failed: t.failed, unsafe: t.unsafe, pending: t.pending})} · ${csv}</div>` : "";
   const warn = `<div class="sub" style="margin-top:8px; color:var(--danger);">지운 파일은 이 프로그램으로 <b>되살릴 수 없습니다</b>(복사본을 만들지 않습니다). 필요하면 먼저 NAS 스냅샷을 확인하세요.

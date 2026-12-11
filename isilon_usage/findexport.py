@@ -16,10 +16,21 @@
 
 경로 앞부분 바꾸기(prefix): 이 엣지가 마운트한 경로(예: /mnt/nas01/projects)를 다른 곳에서 보는 경로(예: 클러스터의
 /ifs/data/projects)로 바꿔 내보낸다 — 스크립트를 다른 서버에서 돌릴 때.
+
+압축해서 내려받기(2.8.0 — 사용자 요청 "검출 결과 파일 다운로드 할때 압축해서 다운로드 하는 기능 추가"): 위 형식 어느 것이든
+만들면서 바로 압축해 보낸다(디스크에 임시 파일을 만들지 않고, 메모리에 다 올리지도 않는다).
+  · zip — 윈도우 탐색기에서 바로 열린다. 안의 파일 하나를 1GiB(압축 전) 아래로 두고, 넘으면 _2, _3 … 으로 이어 담는다:
+    크기를 미리 알 수 없는 흐름에서 파일 하나가 4GiB 를 넘으려면 ZIP64 를 처음부터 켜야 하는데, 그러면 작은 목록까지
+    오래된 압축 프로그램이 못 여는 형식이 된다. 나눠 담으면 어떤 크기든 보통 형식으로 남는다
+  · gz — 크기와 상관없이 한 줄기(풀면 파일 하나). 리눅스의 gunzip·zcat 용
+  · 끝까지 만들지 못하면(오류·연결 끊김) 끝 기록을 보내지 않는다 — 받은 파일은 열 때 오류가 난다(일부만 든 것을 온전한
+    것으로 알지 않게. 압축하지 않은 내려받기는 끊긴 것을 구분할 수 없다)
 """
 
+import gzip
 import os
 import time
+import zipfile
 
 from . import findfiles as ff
 from . import finddelete as fdel
@@ -29,6 +40,14 @@ SUFFIX = {"csv": ".csv", "paths": "_paths.txt", "paths0": "_paths0.txt", "sh": "
 CTYPE = {"csv": "text/csv; charset=utf-8", "paths": "text/plain; charset=utf-8",
          "paths0": "application/octet-stream", "sh": "text/x-shellscript; charset=utf-8"}
 RM = {"f": b"rm -f", "rf": b"rm -rf"}
+# 압축해서 내려받기(2.8.0)
+PACKS = ("zip", "gz")
+PACK_SUFFIX = {"zip": ".zip", "gz": ".gz"}
+PACK_CTYPE = {"zip": "application/zip", "gz": "application/gzip"}
+PACK_WHY = "compress 는 zip 또는 gz 여야 합니다(비우면 압축하지 않습니다)."
+ZIP_PART_BYTES = 1 << 30        # ZIP 안의 파일 하나가 담는 크기(압축 전) — 넘으면 다음 파일(_2, _3 …)로 이어 담는다
+CHUNK_BYTES = 262144            # 줄을 모아 한 번에 내보내는 크기
+GZIP_LEVEL = 6                  # ZIP(zlib 기본 6)과 같은 수준 — gzip 모듈의 기본은 9 라서 더 느리고 크기는 거의 같다(측정)
 
 
 def check_prefix(p):
@@ -85,6 +104,12 @@ def iter_items(found_dir: str, path: str, pidx=None, todo: bool = True, files_on
             yield d, name, size, mtime, uid, pi, typ, code
 
 
+def csv_head(spec) -> str:
+    """표(CSV)의 머리줄 — 기간 조건의 기준이 생성·변경 시각이면 그 시각 칸이 끝에 하나 더 있다."""
+    xname = ff.extra_name(spec)
+    return "﻿경로,크기(바이트),수정한 날,소유자(uid),찾는 이름,종류,지우기 결과" + (("," + xname) if xname else "") + "\r\n"
+
+
 def iter_csv(found_dir: str, root: str, path: str, pidx=None, *, todo=False, files_only=False, prefix=None):
     """표(CSV, 엑셀에서 열림) — 경로·크기·수정한 날·소유자·찾는 이름·종류·지우기 결과. 문자열을 차례로.
     기간 조건의 기준이 생성·변경 시각이면 그 시각 칸을 끝에 하나 더 둔다(2.5.0 — 앞의 칸 순서는 그대로)."""
@@ -92,7 +117,7 @@ def iter_csv(found_dir: str, root: str, path: str, pidx=None, *, todo=False, fil
     pats = spec["patterns"]
     xname = ff.extra_name(spec)
     kinds = {"f": "파일", "l": "링크", "o": "기타"}
-    yield "﻿경로,크기(바이트),수정한 날,소유자(uid),찾는 이름,종류,지우기 결과" + (("," + xname) if xname else "") + "\r\n"
+    yield csv_head(spec)
     for d, nm, size, mt, uid, pi, typ, code, xt in iter_items(found_dir, path, pidx, todo, files_only, extra=True):
         cells = [ff.csv_cell(_swap(ff._join(d, nm), root, prefix)), str(size), ff.when_text(mt), str(uid),
                  ff.csv_cell(ff.pattern_label(pats[pi]) if isinstance(pi, int) and 0 <= pi < len(pats) else ""),
@@ -155,7 +180,7 @@ def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "p
         n += 1
         buf.append(line)
         size += len(line)
-        if size >= 262144:
+        if size >= CHUNK_BYTES:
             yield b"".join(buf)
             buf, size = [], 0
     if fmt == "sh":
@@ -164,3 +189,140 @@ def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "p
         yield b"".join(buf)
     if info is not None:
         info.update(lines=n, skipped=skipped)
+
+
+# ---------------------------------------------------------------- 압축해서 내려받기(2.8.0)
+
+def csv_chunks(lines):
+    """CSV 줄(문자열)을 모아 바이트 조각으로 — 줄마다 쓰지 않고 약 256KB 씩. 조각의 경계는 늘 줄의 경계다."""
+    buf, size = [], 0
+    for line in lines:
+        buf.append(line)
+        size += len(line)
+        if size >= CHUNK_BYTES:
+            yield "".join(buf).encode("utf-8")
+            buf, size = [], 0
+    if buf:
+        yield "".join(buf).encode("utf-8")
+
+
+def part_head(fmt: str, found_dir: str, title: str = "") -> bytes:
+    """ZIP 안에서 이어 담는 파일(_2, _3 …)의 첫머리 — 그 파일만 열어도 쓸 수 있게(표의 머리줄 · 스크립트의 첫 줄)."""
+    if fmt == "csv":
+        return csv_head(ff.read_spec(found_dir) or {"patterns": []}).encode("utf-8")
+    if fmt == "sh":
+        return b"".join((b"#!/bin/sh\n",
+                         _comment("isilon_usage — 찾은 파일 지우기 스크립트(이어지는 부분). %s" % title),
+                         _comment("목록이 커서 여러 파일로 나눠 담았습니다 — 이름의 번호 순서대로 모두 실행해야 목록 전체입니다.")))
+    return b""
+
+
+def part_name(name: str, k: int) -> str:
+    """ZIP 안에서 이어 담는 파일의 이름: found_scan1.csv → found_scan1_2.csv(k = 2 부터)."""
+    if k <= 1:
+        return name
+    stem, dot, ext = name.rpartition(".")
+    return ("%s_%d.%s" % (stem, k, ext)) if dot else ("%s_%d" % (name, k))
+
+
+class _Sink:
+    """압축기가 쓰는 곳 — 쓴 바이트를 모아 두었다가 꺼내 간다(쓰기만 되는 흐름: 되감지 않는다)."""
+
+    def __init__(self) -> None:
+        self._buf: list = []
+
+    def write(self, b) -> int:
+        self._buf.append(bytes(b))
+        return len(b)
+
+    def flush(self) -> None:
+        pass
+
+    def take(self) -> bytes:
+        out, self._buf = b"".join(self._buf), []
+        return out
+
+
+def pack_gzip(chunks, name: str):
+    """바이트 조각들을 gzip 한 줄기로 — 압축된 조각을 차례로. 풀면 name 그대로의 파일 하나(크기 제한 없음).
+    끝까지 가지 못하면(조각을 만들다 오류 · 받는 쪽이 끊음) 끝 기록을 내보내지 않는다 — 풀 때 '끝이 없다'는 오류가 난다."""
+    sink = _Sink()
+    gz = gzip.GzipFile(filename=name, mode="wb", fileobj=sink, compresslevel=GZIP_LEVEL, mtime=time.time())
+    try:
+        for b in chunks:
+            if b:
+                gz.write(b)
+                out = sink.take()
+                if out:
+                    yield out
+        gz.close()
+        out = sink.take()
+        if out:
+            yield out
+    finally:
+        gz.close()                      # 두 번 닫아도 된다 — 끊긴 경우 끝 기록은 sink 에만 남고 내보내지 않는다
+
+
+def pack_zip(chunks, name: str, head: bytes = b"", part_bytes=None):
+    """바이트 조각들을 ZIP 으로 — 압축된 조각을 차례로. 안의 파일은 name 하나이고, part_bytes(압축 전, 기본
+    ZIP_PART_BYTES)를 넘으면 name_2, name_3 … 으로 이어 담는다(이어 담는 파일은 head 로 시작한다 — part_head()).
+
+    조각의 경계는 줄(항목)의 경계여야 한다 — 파일은 조각 사이에서만 나눈다(줄이 두 파일에 걸치지 않게).
+    파일 하나를 작게 두므로 ZIP64 없이 쓴다(전체가 4GiB·65,535개를 넘을 때만 끝 기록이 ZIP64 가 된다 — 어쩔 수 없다).
+    끝까지 가지 못하면 끝 기록(안의 파일 목록)을 내보내지 않는다 — 받은 파일은 ZIP 으로 열리지 않는다."""
+    limit = int(part_bytes if part_bytes is not None else ZIP_PART_BYTES)
+    sink = _Sink()
+    zf = zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED)
+    now = time.localtime()[:6]
+    k = used = 0
+    member = None
+
+    def begin(k_):
+        zi = zipfile.ZipInfo(part_name(name, k_), date_time=now)
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        zi.external_attr = 0o644 << 16
+        return zf.open(zi, "w")
+
+    try:
+        for b in chunks:
+            if not b:
+                continue
+            if member is None or (used and used + len(b) > limit):
+                if member is not None:
+                    member.close()
+                k += 1
+                member = begin(k)
+                used = 0
+                if k > 1 and head:
+                    member.write(head)
+                    used = len(head)
+            member.write(b)
+            used += len(b)
+            out = sink.take()
+            if out:
+                yield out
+        if member is None:              # 내용이 없다 — 빈 파일 하나를 담는다(안이 빈 ZIP 은 '잘못된 파일'로 보는 프로그램이 있다)
+            member = begin(1)
+        member.close()
+        member = None
+        zf.close()
+        out = sink.take()
+        if out:
+            yield out
+    finally:
+        # 끊긴 경우 — 열린 것을 닫아 두기만 한다(끝 기록은 sink 에 남고 내보내지 않는다)
+        try:
+            if member is not None:
+                member.close()
+            zf.close()
+        except Exception:  # noqa: BLE001 — 정리 중 오류가 원래 오류를 가리지 않게
+            pass
+
+
+def pack(chunks, name: str, how, head: bytes = b""):
+    """how("zip" / "gz" / 없음)에 맞춰 → (내려받을 이름, Content-Type 또는 None(그대로), 조각들)."""
+    if how == "zip":
+        return name + PACK_SUFFIX["zip"], PACK_CTYPE["zip"], pack_zip(chunks, name, head)
+    if how == "gz":
+        return name + PACK_SUFFIX["gz"], PACK_CTYPE["gz"], pack_gzip(chunks, name)
+    return name, None, chunks

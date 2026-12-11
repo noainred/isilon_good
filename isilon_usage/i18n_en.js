@@ -253,6 +253,15 @@
     "비우면 그대로": "Empty = unchanged", "내려받기": "Download",
     "파일을 만들면서 바로 내려받습니다(목록이 커도 메모리에 다 올리지 않습니다).":
       "The file streams as it is built (large lists are not held in memory).",
+    // --- 압축해서 내려받기(2.8.0) ---
+    "압축": "Compression", "압축 안 함": "None", "압축해서 내려받기": "Download compressed", "압축(ZIP)": "Compressed (ZIP)",
+    "지운 기록(CSV)을 ZIP 으로 압축해서 내려받기": "Download the deletion record (CSV) compressed as ZIP",
+    "윈도우·맥에서 흔히 쓰는 형식입니다. 안의 파일이 1GiB(압축 전)를 넘으면 _2, _3 … 으로 나눠 담습니다.":
+      "The common format on Windows and macOS. If the file inside exceeds 1 GiB (uncompressed), it continues in _2, _3 …",
+    "리눅스에서 gunzip·zcat 으로 풉니다. 크기와 상관없이 파일 하나입니다.":
+      "Unpack with gunzip / zcat on Linux. Always a single file, whatever the size.",
+    "목록이 크면 압축해서 받으세요 — 경로가 비슷해 크기가 많이 줄어듭니다.":
+      "Compress large lists — paths are similar, so the size shrinks a lot.",
     // --- 포탈 파일 찾기 종합(2.3.0) ---
     "파일 찾기 종합": "File Find Overview", "법인": "Entity", "훑은 파일 합계": "Files scanned (total)",
     "찾은 파일 합계": "Files found (total)", "지운 파일 합계": "Files deleted (total)", "법인별 상태": "Status by entity",
