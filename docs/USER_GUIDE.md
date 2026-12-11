@@ -507,7 +507,7 @@ NAS 를 한 번 더 훑지 않습니다.
 - 처음 200개가 모두 ‘이미 없음’으로 처리된 뒤에야 멈추므로, 마운트가 풀린 채로 시작하면 그만큼의 줄은
   ‘이미 없음’으로 남습니다(다시 스캔하면 새 목록에 다시 나옵니다).
 
-### 5.11 목록 내려받기 — 여러 형식 (2.2)
+### 5.11 목록 내려받기 — 여러 형식 (2.2) · 압축 (2.8)
 ‘찾은 파일’ 화면의 **목록 내려받기…** 를 누르면 형식과 옵션을 고를 수 있습니다. 범위는 **지금 보고 있는 폴더 아래**(이름을
 골랐으면 그 이름만)입니다. 파일을 만들면서 바로 내려받으므로 목록이 커도 서버 메모리에 다 올리지 않습니다.
 
@@ -532,8 +532,21 @@ NAS 를 한 번 더 훑지 않습니다.
   파일만. 표(CSV)는 둘 다 꺼진 채로 시작하고(전부), 경로·스크립트는 켜진 채로 시작합니다.
 - **경로 앞부분 바꾸기**: 스캔 경로(예: `/mnt/nas01/projects`)를 다른 서버에서 보는 경로(예: `/ifs/data/projects`)로 바꿔
   씁니다. `/` 로 시작하는 절대 경로만, `.`·`..` 은 받지 않습니다.
-- API: `GET /api/find/export?scan=&path=&pi=&fmt=csv|paths|paths0|sh&todo=0|1&files=0|1&prefix=&rm=f|rf&guard=0|1`
-  (fmt 를 주지 않으면 예전과 같은 CSV).
+- **압축해서 내려받기 (2.8)**: 양식의 **압축**에서 **ZIP (.zip)** 또는 **gzip (.gz)** 을 고르면 단추가 **압축해서 내려받기**로
+  바뀌고, 받는 이름 끝에 `.zip` / `.gz` 가 붙습니다(예: `found_scan12.csv.zip`). 내용은 압축하지 않은 것과 같습니다.
+  고른 압축은 그 브라우저가 기억합니다. **지운 기록 내려받기(CSV)** 옆의 **압축(ZIP)** 도 같은 방식입니다.
+  - **ZIP**: 안에 원래 이름의 파일 하나. 안의 파일이 **1GiB(압축 전)** 를 넘으면 `_2`, `_3` … 으로 이어 담습니다(줄 중간에서
+    자르지 않고, 이어 담는 표는 머리줄로·스크립트는 `#!/bin/sh` 로 시작합니다). 스크립트가 나뉘었으면 **번호 순서대로 모두**
+    실행해야 목록 전체입니다.
+  - **gzip**: 크기와 상관없이 파일 하나. 리눅스에서 `gunzip 파일` 또는 `zcat 파일 | …` 로 씁니다.
+  - 서버는 **만들면서 바로 압축해 보냅니다**(임시 파일 없음, 메모리에 다 올리지 않음). 내려받다 끊긴 압축 파일은 **열리지
+    않습니다** — 끝까지 받았는지 알 수 있습니다(압축하지 않은 파일은 끊겨도 온전해 보입니다).
+  - 얼마나 줄어드나: 경로가 서로 비슷해 많이 줄어듭니다 — 이 개발 장비에서 60만 개 목록의 표가 67 MB → 2.1 MB(이름이 규칙적인
+    시험용), 실제 이름에 가까운 경로 목록은 8% 정도였습니다. 실제 NAS 의 이름으로 잰 값은 아닙니다.
+  - ZIP 은 `unzip`·파이썬으로 확인했습니다. **윈도우 탐색기·맥 Finder 로는 확인하지 못했습니다** — 안 열리면 gzip 이나
+    압축 안 함으로 받으세요.
+- API: `GET /api/find/export?scan=&path=&pi=&fmt=csv|paths|paths0|sh&todo=0|1&files=0|1&prefix=&rm=f|rf&guard=0|1&compress=zip|gz`
+  (fmt 를 주지 않으면 예전과 같은 CSV, `compress=` 를 주지 않으면 압축하지 않음).
 
 ---
 
@@ -699,11 +712,11 @@ python3 -m isilon_usage --version
 | `GET /api/find/summary?scan=` | 그 스캔의 찾기 요약(이름별 수·저장 폴더·완료 여부). `find.count_only`·`list_why`: 목록 없이 센 스캔(2.7) |
 | `GET /api/find/tree?scan=&path=&pi=` | 폴더별 묶음(하위 폴더마다 찾은 수·크기). `pi` = 이름 번호로 좁히기 |
 | `GET /api/find/list?scan=&path=&pi=&offset=&limit=` | 찾은 파일 목록(한 번에 최대 500개). 목록 없이 센 스캔은 빈 목록 + `list_why` |
-| `GET /api/find/export?scan=&path=&pi=&fmt=&todo=&files=&prefix=&rm=&guard=` | 찾은 파일 목록 내려받기(스트리밍) — CSV·경로(줄/NUL)·rm 스크립트(5.11) |
+| `GET /api/find/export?scan=&path=&pi=&fmt=&todo=&files=&prefix=&rm=&guard=&compress=` | 찾은 파일 목록 내려받기(스트리밍) — CSV·경로(줄/NUL)·rm 스크립트(5.11). `compress=zip\|gz`: 압축해서(2.8) |
 | `GET /api/find/times?path=` | 그 경로가 파일의 생성된 시각을 알려 주는가(기간 조건의 기준 — 2.5) |
 | `POST /api/find/probe` | `{dir}` 저장 폴더를 쓸 수 있는지 확인(로그인 필요) |
 | `GET /api/find/delete/status?scan=` | 찾은 파일 지우기: 켜져 있는지·지울 수 있는지(사유)·작업 상태·누적 결과 |
-| `GET /api/find/delete/export?scan=` | 지운 기록 CSV(결과가 있는 줄 전부) |
+| `GET /api/find/delete/export?scan=&compress=` | 지운 기록 CSV(결과가 있는 줄 전부). `compress=zip\|gz`: 압축해서(2.8) |
 | `POST /api/find/delete/prepare` | `{scan_id, path, pi, limit, workers}` 또는 `{scan_id, items:[[조각, 줄]…]}` — 범위를 정하고 센다(지우지 않음). 로그인 필요, `find_delete` 가 켜져 있어야 함 |
 | `POST /api/find/delete/start` | `{scan_id, job, count}` — `count` 가 센 수와 같아야 시작(로그인 필요) |
 | `POST /api/find/delete/pause` | `{job}` — 일시정지(로그인 없이 가능) |

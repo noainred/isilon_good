@@ -1063,11 +1063,14 @@ class Manager:
 
 # ---------------------------------------------------------------- 지운 기록 내려받기
 
+RESULT_CSV_HEAD = "﻿경로,크기(바이트),수정한 날,소유자(uid),찾는 이름,결과\r\n"     # 지운 기록 CSV 의 머리줄
+
+
 def iter_result_csv(found_dir: str):
     """줄별 결과가 있는 항목을 CSV 줄로 차례로(지움·이미 없음·달라짐·못 지움·경로 바뀜) — 메모리에 다 올리지 않는다."""
     spec = ff.read_spec(found_dir) or {"patterns": []}
     pats = spec["patterns"]
-    yield "﻿경로,크기(바이트),수정한 날,소유자(uid),찾는 이름,결과\r\n"
+    yield RESULT_CSV_HEAD
     for e in ff.read_manifest(found_dir):
         f = e.get("f")
         if not f:
