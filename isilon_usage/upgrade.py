@@ -576,10 +576,12 @@ def download_archive(url: str, dest_dir: str, *, token: Optional[str] = None,
 
 def upgrade_from_remote(base_url: str, code_dir: str, current_version: str,
                         dest_dir: str, *, token: Optional[str] = None,
-                        timeout: float = 120.0) -> dict:
+                        timeout: float = 120.0, before_install=None) -> dict:
     """원격에서 최신 아카이브를 받아 설치까지 한다(재시작은 호출 측에서).
 
     반환: check_remote 결과 + 설치 결과(installed/version/from/backup) 또는 사유.
+    before_install: 내려받은 뒤 · 설치하기 직전에 부르는 함수(2.16.1) — 거짓을 주면 설치하지 않고 {"deferred": True} 로 돌아간다.
+    (자동 업그레이드: 내려받는 사이에 스캔·지우기·점검이 시작됐으면 이번에는 설치하지 않는다.)
     """
     info = check_remote(base_url, current_version, token=token, timeout=min(timeout, 15))
     if not info.get("ok"):
@@ -593,6 +595,8 @@ def upgrade_from_remote(base_url: str, code_dir: str, current_version: str,
                           expected_sha256=info.get("sha256"))
     if not dl.get("ok"):
         return {"ok": False, "reason": dl.get("reason"), "check": info}
+    if before_install is not None and not before_install():
+        return {"ok": False, "deferred": True, "reason": "내려받는 사이에 작업이 시작되어 설치를 미룹니다", "check": info}
     res = upgrade_from_archive(dl["path"], code_dir, current_version)
     res["check"] = info
     res["downloaded"] = dl.get("size")

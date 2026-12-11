@@ -146,6 +146,94 @@ def check_split():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def check_node_scripts():
+    """개수로 나눠 담기 · 노드별 지우기 스크립트(2.17.0) — 실제로 찾아서 K 조각으로 나누고, 조각을 sh 로 돌려 본다:
+    찾은 파일만 지워지고, 경로가 틀리면 아무것도 하지 않고, 링크로 바뀐 폴더는 따라가지 않는다. 확인만(check)은 지우지 않고,
+    다시 실행하면 앞에서 지운 줄은 건드리지 않고 ‘이미 지움’으로 센다."""
+    import re
+    import subprocess
+    assert fx.part_sizes(10, 4) == [3, 3, 2, 2] and fx.part_sizes(2, 8) == [1, 1] and fx.part_sizes(0, 3) == [0]
+    d = tempfile.mkdtemp(prefix="iu36node_")
+    try:
+        root, fdir, alias = d + "/mnt/nas/p", d + "/found", d + "/ifs/p"
+        names = ["a.tmp", "it's.tmp", "sp ace.tmp", "$(touch PWNED).tmp", "-rf.tmp", "한글.tmp", "nl\nline.tmp"]
+        for sub in ("x", "y", "z"):
+            os.makedirs(root + "/" + sub)
+            for nm in names:
+                with open("%s/%s/%s" % (root, sub, nm), "wb") as fh:
+                    fh.write(b"x")
+            with open("%s/%s/keep.txt" % (root, sub), "wb") as fh:
+                fh.write(b"k")
+        os.makedirs(d + "/ifs")
+        os.symlink(root, alias)                         # 다른 서버에서 보는 경로(같은 폴더)
+        sp, err = ff.normalize_spec({"patterns": ["*.tmp"]})
+        res = pscan.parallel_scan(root, processes=2, size_mode="apparent", find={"spec": sp, "dir": fdir})
+        assert res["find"]["total"] == 21, res["find"]
+        fi = dict(res["find"], dir=fdir, patterns=sp["patterns"])
+        args = {"fmt": "sh", "compress": "zip", "parts": "4", "prefix": alias}
+        plan, perr = fx.plan(1, root, fdir, fi, root, None, lambda k: args.get(k, ""))
+        assert perr is None and plan["by_parts"] == 4 and plan["node"] is True, perr
+        info = {}
+        zf = zipfile.ZipFile(io.BytesIO(b"".join(fx.pack_plan(plan, info)[2])))
+        assert info == {"parts": 4, "files": 4}, info
+        assert sorted(zf.namelist()) == ["README.txt", "found_scan1_rm_0001.sh", "found_scan1_rm_0002.sh", "found_scan1_rm_0003.sh",
+                                         "found_scan1_rm_0004.sh", "run_node.sh"], zf.namelist()
+        un = d + "/scripts"
+        zf.extractall(un)
+        # 끝의 요약 → 끝 코드 · 다룬 줄 · 전체 줄 · 지움(확인만이면 ‘있음’) · 이미 지움 · 없음 · 건너뜀 · 지우지 못함
+        done = re.compile(r"finished rc=(\d+): lines (\d+)/(\d+) (?:deleted|found) (\d+) already (\d+) missing (\d+) skipped (\d+) "
+                          r"failed (\d+)")
+
+        def run(script, *extra):
+            r = subprocess.run(["sh", script] + list(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=d)
+            return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+        # 스캔 뒤 폴더 하나가 밖을 가리키는 링크로 바뀌었다 — 그 폴더의 줄은 건너뛴다(밖의 파일은 그대로)
+        os.makedirs(d + "/outside")
+        for nm in names:
+            with open(d + "/outside/" + nm, "wb") as fh:
+                fh.write(b"o")
+        shutil.rmtree(root + "/z")
+        os.symlink(d + "/outside", root + "/z")
+        def sweep(*extra):
+            tot = [0, 0, 0]                             # 지움(있음) · 이미 지움 · 건너뜀
+            for k in (1, 2, 3, 4):
+                rc, out, err = run("%s/found_scan1_rm_%04d.sh" % (un, k), *extra)
+                m = done.search(out)
+                assert rc == 0 and m and m.group(1) == "0" and m.group(6) == "0" and m.group(8) == "0", (k, rc, out, err)
+                assert (" check finished" in out) == bool(extra), out
+                tot = [tot[0] + int(m.group(4)), tot[1] + int(m.group(5)), tot[2] + int(m.group(7))]
+            return tot
+        assert sweep("check") == [14, 0, 7]             # 확인만: 지우지 않는다 · 기록도 잠금도 남기지 않는다
+        assert len(os.listdir(root + "/x")) == 8 and sorted(os.listdir(un)) == sorted(zf.namelist()), os.listdir(un)
+        assert sweep() == [14, 0, 7]
+        assert sorted(os.listdir(d + "/outside")) == sorted(names) and not os.path.exists(d + "/PWNED")
+        assert os.listdir(root + "/x") == ["keep.txt"] and os.listdir(root + "/y") == ["keep.txt"]
+        with open(root + "/x/a.tmp", "wb"):             # 다시 실행: 지운 줄은 건드리지 않는다(같은 이름으로 다시 생긴 파일도)
+            pass
+        assert sweep() == [0, 14, 7] and os.path.isfile(root + "/x/a.tmp")
+        assert sweep("check") == [1, 13, 7]             # 지운 뒤의 확인만 = 검증: 디스크에서 본다(다시 생긴 하나는 ‘있음’)
+        os.remove(root + "/x/a.tmp")
+        assert sweep("check") == [0, 14, 7]
+        # 경로가 없는 곳에서는 아무것도 하지 않는다 · STOP 이 있으면 시작하지 않는다 · 도우미는 번호로 조각을 고른다
+        os.remove(alias)
+        rc, out, err = run(un + "/found_scan1_rm_0001.sh")
+        assert rc == 2 and out == "" and "no such folder" in err, (rc, out, err)
+        os.symlink(root, alias)
+        with open(un + "/STOP", "wb"):
+            pass
+        assert run(un + "/found_scan1_rm_0001.sh")[0] == 3
+        os.remove(un + "/STOP")
+        rc, out, err = run(un + "/run_node.sh", "2")
+        assert rc == 0 and "running part 2" in out and os.path.isfile(un + "/found_scan1_rm_0002.log"), (rc, out, err)
+        assert run(un + "/run_node.sh", "9")[0] == 0 and run(un + "/run_node.sh", "x")[0] == 64
+        rc, out, err = run(un + "/run_node.sh", "2", "check")
+        assert rc == 0 and "check only" in out and os.path.isfile(un + "/found_scan1_rm_0002.check.log"), (rc, out, err)
+        hint = fx.prefix_hint("/mnt/nas/p/a", [{"device": "nas:/ifs/data", "mount": "/mnt/nas"}])
+        assert hint and hint["prefix"] == "/ifs/data/p/a" and hint["ifs"] is True, hint
+    finally:
+        shutil.rmtree(d)
+
+
 def check_rounds():
     """회차로 나눠 지우기(2.11.0) — 계획 정리·허용 시간대 계산, 그리고 실제로: 회차 한도에서 멈추고 이어서 끝까지."""
     pl, err = fd.normalize_plan({"win": "22:00-06:00", "per": 7, "rate": 500, "auto": True})
@@ -366,13 +454,15 @@ def check_rmlist():
                     signal.signal(s, h)
         rc, _e = run("dry")
         assert rc == 0 and rm.read_json(sd + "/dry.json")["c"]["ok"] == len(files), rm.read_json(sd + "/dry.json")
-        calls, box, lock, orig = {}, [], threading.Lock(), fd.unlink_one
+        calls, box, lock, orig = [0], [], threading.Lock(), fd.unlink_one
 
         def counting(dfd, name):
+            # (부른 횟수를 센다. 예전에는 (폴더 fd, 이름)을 열쇠로 세었는데, 폴더마다 같은 이름이 있고 fd 번호는 다시 쓰여
+            #  열쇠가 겹쳤다 — 그러면 100번째를 늦게 알아채, 일꾼들이 도는 순서에 따라 이 검사가 가끔 실패했다)
             r = orig(dfd, name)
             with lock:
-                calls[(dfd, name)] = calls.get((dfd, name), 0) + 1
-                if len(calls) == 100 and box:
+                calls[0] += 1
+                if calls[0] == 100 and box:
                     box[0].why = "user"
                     box[0].stop.set()
             return r
@@ -410,6 +500,135 @@ def check_rmlist():
         assert ui.parse_keys("9900\r\x1b[Aㄴ") == ["9", "9", "0", "0", "enter", "s"]
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def check_contentcheck():
+    """내용 점검(2.14.0) — 글 판정 · 압축을 끝까지 풀어 보기 · 암호 · 작업 한 번(확장자별 수·목록·CSV)."""
+    import bz2
+    import lzma
+    import tarfile
+    from isilon_usage import contentcheck as cc
+    body = b"".join(b"line %05d value=%d\n" % (i, i * 7) for i in range(3000))
+    rnd = os.urandom(20000)
+    gz, b2, xz = gzip.compress(body), bz2.compress(body), lzma.compress(body)
+    zb = io.BytesIO()
+    with zipfile.ZipFile(zb, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("a.txt", body)
+    zp = zb.getvalue()
+    tb = io.BytesIO()
+    with tarfile.open(fileobj=tb, mode="w") as t:
+        ti = tarfile.TarInfo("a.txt")
+        ti.size = len(body)
+        t.addfile(ti, io.BytesIO(body))
+    tr = tb.getvalue()
+    lz = bytearray(zp)
+    lz[6] |= 1
+    lz[lz.find(b"PK\x01\x02") + 8] |= 1
+    files = {"ok__a.txt": "한글 글월입니다.\n".encode("utf-8") * 200, "ok__b.log": "완성형 글\n".encode("cp949") * 300,
+             "ok__c.csv": b"\xff\xfe" + "이름,값\r\n".encode("utf-16-le") * 300, "ok__a.gz": gz, "ok__a.bz2": b2, "ok__a.xz": xz,
+             "ok__a.zip": zp, "ok__a.tar": tr, "dmg__t.gz": gz[:len(gz) // 2], "dmg__t.bz2": b2[:len(b2) // 2],
+             "dmg__t.xz": xz[:-40], "dmg__t.zip": zp[:-60], "dmg__t.tar": tr[:2000], "lock__p.zip": bytes(lz),
+             "enc__r.txt": rnd, "enc__r.gz": rnd, "mis__g.txt": gz, "dmg__n.log": body[:3000] + b"\0" * 5000,
+             "scr__x.lck3": rnd, "enc__report.xlsx.lck3": rnd, "empty__z.gz": b""}
+    d = tempfile.mkdtemp(prefix="iu36cc_")
+    try:
+        root = d + "/tree"
+        os.makedirs(root + "/sub")
+        want = {}
+        for i, (nm, data) in enumerate(sorted(files.items())):
+            with open("%s/%s%s" % (root, "sub/" if i % 2 else "", nm), "wb") as fh:
+                fh.write(data)
+            v = nm.split("__")[0]
+            want[v] = want.get(v, 0) + 1
+            got = cc.judge(lambda off, n, b=data: b[off:off + n], len(data), ff.ext_of(nm), nm, cc.DEEP, cc.DEFAULT_CAP,
+                           fobj=lambda b=data: io.BytesIO(b), tools={})
+            assert got[0] == v, (nm, got)
+        os.symlink("/etc/passwd", root + "/link.txt")
+        r = cc.Runner(d + "/runs")
+        res = r.start(root=root, depth=cc.DEEP, workers=3, tools={})
+        assert res.get("ok"), res
+        assert r.active().join(60)
+        out = r.result(res["id"])
+        n = out["n"]
+        assert out["state"] == "done" and n["seen"] == n["checked"] == len(files), n
+        assert dict((v, n[v]) for v in cc.VERDICTS if n[v]) == want, (n, want)
+        assert out["suspect"] == want["enc"] + want["mis"] + want["dmg"] == r.files(res["id"], "suspect")["total"]
+        csv = "".join(r.iter_csv(res["id"], "lock"))
+        assert csv.startswith("\ufeff") and "lock__p.zip" in csv and csv.count("\r\n") == 2
+        assert r.summary()["suspect"] == out["suspect"] and r.runs()[0]["diff"] == {"first": True}
+    finally:
+        shutil.rmtree(d)
+
+
+def check_checkxlsx():
+    """내용 점검의 엑셀 보고서(2.15.0) — 표준 라이브러리만으로 xlsx 를 쓰고(zip 항목에 흘려 쓰기), 다시 열어 짜임을 본다."""
+    import xml.etree.ElementTree as ET
+    from isilon_usage import checkxlsx as cx
+    from isilon_usage import contentcheck as cc
+    d = tempfile.mkdtemp(prefix="iu36cx_")
+    try:
+        root = d + "/tree"
+        os.makedirs(root + "/sub")
+        rnd = os.urandom(6000)
+        for nm, data in (("ok.txt", b"hello\n" * 50), ("enc.txt", rnd), ("sub/dmg.gz", gzip.compress(b"x" * 9000)[:40]),
+                         ("sub/report.xlsx.lck3", rnd), ("sub/=sum(1).log", b"\0" * 4000)):
+            with open(os.path.join(root, nm), "wb") as fh:
+                fh.write(data)
+        with open(os.fsencode(root) + b"/sub/bad\xe9\x01.csv", "wb") as fh:
+            fh.write(rnd)
+        r = cc.Runner(d + "/runs")
+        res = r.start(root=root, depth=cc.DEEP, tools={})
+        assert res.get("ok") and r.active().join(60), res
+        b = io.BytesIO()
+        st = cx.build(r, res["id"], b)
+        assert st["sheets"] == 11 and st["files"] == 5, st
+        z = zipfile.ZipFile(io.BytesIO(b.getvalue()))
+        assert z.testzip() is None
+        for n in z.namelist():
+            ET.fromstring(z.read(n))
+        ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        assert [s.get("name") for s in wb.find("m:sheets", ns)][:4] == ["요약", "확장자별", "종류별", "의심 파일"]
+        files = z.read("xl/worksheets/sheet4.xml").decode("utf-8")
+        assert "=sum(1).log" in files and "<f>" not in files and "bad\ufffd\ufffd.csv" in files
+        assert "xl/charts/chart1.xml" in z.namelist()
+        fh = cx.open_report(r, res["id"], tmp_dir=d)
+        assert b"".join(cx.chunks(fh))[:2] == b"PK" and fh.closed and sorted(os.listdir(d)) == ["runs", "tree"]
+        # 2.16.0 — 끝난 점검의 보고서를 서버에 저장(설정 check_report_save) · 끝남 메일에 붙이기(check_report_mail)
+        from isilon_usage import notify as nt
+        from isilon_usage import settings as stg
+        cfg = stg.sanitize({})
+        assert cfg["check_report_save"] is True and cfg["check_report_mail"] is True and cfg["check_report_mail_mb"] == 10
+        info = cx.save_report(r, res["id"], d + "/export")
+        name = cx.file_name(res["id"])
+        assert info["path"] == d + "/export/content_check/" + name and info["bytes"] > 5000, info
+        assert os.listdir(d + "/export/content_check") == [name]            # 쓰다 만 이름(.part)이 남지 않는다
+        with open(info["path"], "rb") as fh:
+            data = fh.read()
+        assert zipfile.ZipFile(io.BytesIO(data)).testzip() is None
+        got = []
+
+        class FakeSmtp:
+            def __init__(self, host, port, timeout=None):
+                pass
+
+            def send_message(self, msg):
+                got.append(msg)
+
+            def quit(self):
+                pass
+        smtp0 = nt.smtplib.SMTP
+        nt.smtplib.SMTP = FakeSmtp
+        try:
+            assert nt.send_email({"notify_email": "a@example.com", "smtp_host": "127.0.0.1", "smtp_port": 25, "smtp_tls": False},
+                                 "내용 점검 완료", "본문", attachments=[(name, data, "application", cx.MIME.split("/")[1])]) is True
+        finally:
+            nt.smtplib.SMTP = smtp0
+        att = list(got[0].iter_attachments())
+        assert len(att) == 1 and att[0].get_filename() == name and att[0].get_content_type() == cx.MIME
+        assert att[0].get_payload(decode=True) == data
+    finally:
+        shutil.rmtree(d)
 
 
 def main():
@@ -469,15 +688,18 @@ def main():
 
     check_save(src, raw)
     check_split()
+    check_node_scripts()
     check_rounds()
     check_exclude_ext()
     check_rmlist()
+    check_contentcheck()
+    check_checkxlsx()
 
     # 받은 ZIP 을 파일로 남긴다(인자로 경로를 주면) — 밖의 압축 도구로 열어 보는 데 쓴다
     if len(sys.argv) > 1:
         with open(sys.argv[1], "wb") as fh:
             fh.write(b"".join(fx.pack_zip(iter(src), "found_scan1.csv", head=head, part_bytes=30000)))
-    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 · 회차로 나눠 지우기 · 제외할 이름·확장자별 합 · 콘솔 삭제 전용 목록과 rmlist 확인" % (
+    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 · 노드별 지우기 스크립트 · 회차로 나눠 지우기 · 제외할 이름·확장자별 합 · 콘솔 삭제 전용 목록과 rmlist 확인" % (
         sys.version.split()[0], len(raw), len(z), len(g)))
     return 0
 

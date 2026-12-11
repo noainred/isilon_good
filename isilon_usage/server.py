@@ -48,6 +48,8 @@ from . import isilon_api as isilonmod
 from . import powerstore_api as powerstoremod
 from . import storage_status as storagemod
 from . import auth as authmod
+from . import checkxlsx as xlsxmod
+from . import contentcheck as checkmod
 from . import excludes as exclmod
 from . import mounts as mountsmod
 from . import finddelete as finddelmod
@@ -228,6 +230,8 @@ OP_PROTECTED_POSTS = frozenset({
     "/api/find/delete/dry",
     # 찾은 목록을 서버의 디스크에 저장(2.9.0) — 서버에 파일을 쓴다. 시작은 로그인한 사람만, 그만두기는 누구나
     "/api/find/export/save",
+    # 내용 점검(2.14.0) — 파일 내용을 읽는다. 시작·이어 하기·기록 지우기는 로그인한 사람만, 멈춤·그만두기는 누구나
+    "/api/check/start", "/api/check/resume", "/api/check/delete",
 })
 
 
@@ -1068,7 +1072,7 @@ def list_errors(pconn, run_id: int, *, limit: int = 1000) -> dict:
     return out
 
 
-def overall_live(mconn, data_dir: str, finddel=None) -> dict:
+def overall_live(mconn, data_dir: str, finddel=None, check=None) -> dict:
     """overall_capacity + 진행 중 스캔의 '느려짐'(최근 1시간 속도가 평균의 20% 미만) — 화면(/api/scans)과 포탈 복제
     meta 가 같은 값을 쓰게 한 곳에서(단일 소스, 1.99.52: 홈 카드 '느려졌습니다'·포탈 '확인이 필요한 엣지').
     finddel(찾은 파일 지우기 관리자)을 주면 찾기 요약에 지운 수·지금 도는 지우기 작업도 붙인다(2.3.0 포탈 '파일 찾기')."""
@@ -1082,6 +1086,11 @@ def overall_live(mconn, data_dir: str, finddel=None) -> dict:
         pass
     if finddel is not None:
         find_delete_overall(overall, finddel)
+    if check is not None:                   # 내용 점검(2.14.0) — 마지막으로 끝난 점검의 수만(경로·파일 이름은 보내지 않는다)
+        try:
+            overall["content_check"] = check.summary() or None
+        except Exception:  # noqa: BLE001 — 표시용, 실패해도 나머지 값은 그대로
+            overall["content_check"] = None
     return overall
 
 
@@ -1089,6 +1098,7 @@ FIND_DELETE_KEYS = ("state", "scan_id", "count", "done", "deleted", "deleted_byt
                     "unsafe", "pending", "rate", "eta", "started_at", "finished_at",
                     "hold", "next_at", "round")      # 회차로 나눠 지우기(2.11.0): 서 있는 까닭 · 이어 할 시각 · 회차
 FINDDEL_TICK_SECS = 15.0     # 기다리는 지우기 작업이 이어 할 때가 됐는지 보는 간격(초)
+CHECK_FIN_MAX = 1800.0       # 끝난 내용 점검의 뒷일(보고서 저장 · 알림) 하나가 자동 업그레이드를 미루게 두는 가장 긴 시간(초)
 
 
 def find_delete_overall(overall: dict, finddel) -> None:
@@ -1390,6 +1400,13 @@ class ScanController:
         self.finddel = finddelmod.Manager(audit=self._finddel_audit, ended=self._finddel_ended)
         self.finddry = finddrymod.Runner(audit=self._finddel_audit)   # 지우기 모의 실행(지우지 않음 — 2.6.0)
         self.findsave = findsavemod.Saver(audit=self._finddel_audit)   # 찾은 목록을 서버의 디스크에 저장(2.9.0)
+        # 내용 점검(2.14.0) — 확장자와 실제 내용이 같은지. 한 번에 하나, 기록은 <data>/checks/ 에 파일로 남는다
+        # 끝난 점검의 뒷일(보고서 저장 · 알림)을 하는 중인 것들: 표 → (점검 번호, 시작한 때) — 그동안 자동 업그레이드를 미루고(2.16.0),
+        # 화면에는 그 점검만 ‘저장하는 중’으로 보인다(2.16.1 — 예전에는 수만 세어, 다른 점검의 기록까지 그렇게 보였다)
+        self._check_fin = {}
+        self._check_fin_lock = threading.Lock()
+        self.contentcheck = checkmod.Runner(os.path.join(self.data_dir, "checks"), audit=self._finddel_audit,
+                                            on_end=self._check_ended)
         self._dry_gate = threading.Lock()   # 모의 실행 시작 ↔ 지우기 시작·이어하기가 엇갈리지 않게
         # '중복 검사 → 등록 → 실행' 임계 구역(start_scan·resume_scan). 동시 요청(더블클릭·포탈 중복 등록 노드·
         # 예약 동시 발화)이 같은 루트를 두 번 등록하지 못하게 한다. _lock 과 별개(내부에서 _lock 을 잡음).
@@ -1595,6 +1612,7 @@ class ScanController:
         try:
             self.findsave.stop_all(5.0)     # 서버에 저장하던 파일은 끝까지 쓰지 못했다 — 임시 파일을 지우고 멈춘다
             self.finddry.stop_all(5.0)
+            self.contentcheck.stop_all(5.0)  # 내용 점검은 그때까지의 수를 남기고 멈춘다(다시 켠 뒤 사람이 다시 한다)
             findextmod.stop_all(5.0)        # 확장자별 합을 세던 작업(센 단위까지는 남아 있다 — 다시 켠 뒤 이어 센다)
             self.finddel.shutdown()         # 파일을 지우는 중이면 깨끗이 멈춘다 — 승인 때 켠 작업만 다시 켠 뒤 이어 한다
         except Exception:   # noqa: BLE001
@@ -1738,6 +1756,10 @@ class ScanController:
                 return True, None
         if self.finddel.working() is not None:
             return True, "찾은 파일을 지우는 중이라 자동 업그레이드를 보류합니다 — 지우기가 끝나거나 서면 진행합니다."
+        if self.contentcheck.working():      # 내용 점검(2.14.0) — 멈춰 둔 것은 미루지 않는다(그때까지의 수는 남는다)
+            return True, "내용 점검이 도는 중이라 자동 업그레이드를 보류합니다 — 점검이 끝나거나 멈추면 진행합니다."
+        if self._check_fin_busy():           # 끝난 점검의 보고서를 저장하는 중(몇 초) — 쓰다 만 파일을 남기지 않게(2.16.0)
+            return True, "끝난 내용 점검의 보고서를 저장하는 중이라 자동 업그레이드를 보류합니다 — 곧 진행합니다."
         return False, None
 
     def _upgrade_watch_loop(self) -> None:
@@ -1782,13 +1804,18 @@ class ScanController:
                     if _nb is None:
                         _nb = self._upg_net_bad = {}
                     _nk = upgrademod.net_fail_key(info)
+                    # 바쁜지는 버전을 확인한 뒤에 다시 본다(2.16.1) — 맨 위에서 한 번만 보면, 확인하고 내려받는 사이(느린 선로에서는
+                    # 몇 분)에 시작된 지우기·점검·스캔을 설치 뒤의 다시 시작이 끊었다. 내려받은 뒤 · 설치 직전에도 한 번 더 본다
                     if (info.get("available") and not busy and bool(self.settings.get("upgrade_auto"))
-                            and not upgrademod.net_fail_should_skip(_nb, _nk)):
+                            and not upgrademod.net_fail_should_skip(_nb, _nk) and not self._upgrade_busy()[0]):
                         self._upg_log("새 버전 %s 발견 — 자동 설치" % info.get("latest"))
                         res = upgrademod.upgrade_from_remote(
                             self.settings.get("upgrade_url") or "", code_dir, __version__, dest,
-                            token=self.settings.get("upgrade_token") or None)
-                        if res.get("ok"):
+                            token=self.settings.get("upgrade_token") or None,
+                            before_install=lambda: not self._upgrade_busy()[0])
+                        if res.get("deferred"):
+                            self._upg_log("내려받는 사이에 작업이 시작되어 설치를 미룹니다 — 작업이 끝나면 다시 합니다")
+                        elif res.get("ok"):
                             self._upg_log("자동 업그레이드 %s → %s 완료, 재시작" % (
                                 res.get("from"), res["version"]))
                             auditmod.record(self.data_dir, action="self_upgrade_net", ok=True,
@@ -2025,7 +2052,7 @@ class ScanController:
             if _fe:
                 return {"ok": False, "_status": 400, "reason": _fe}
         # 파일 찾기 설정의 형식 — 잘못된 값을 조용히 기본값으로 바꾸지 않고 알린다(2.1.0 리뷰)
-        for _k in ("find_case", "find_auto", "find_delete", "find_count_only"):
+        for _k in ("find_case", "find_auto", "find_delete", "find_count_only", "check_report_save", "check_report_mail"):
             if _k in new and not isinstance(new.get(_k), bool):
                 return {"ok": False, "_status": 400, "reason": "%s 는 참/거짓이어야 합니다" % _k}
         if "find_mode" in new and new.get("find_mode") not in ("exact", "contains"):
@@ -3035,7 +3062,7 @@ class ScanController:
     def find_export_save(self, body: dict, ip: str = "") -> dict:
         """찾은 목록(what="list", 기본) 또는 지운 기록(what="deleted")을 이 서버의 내보내기 폴더에 파일로 쓴다.
         인자·거절 사유·내용은 내려받기와 같다(findexport.plan): path · pi · fmt · todo · files · prefix · rm · guard · compress ·
-        lines(항목 N개마다 나눠 ZIP 하나에 — 2.10.0)."""
+        lines(항목 N개마다 나눠 ZIP 하나에 — 2.10.0) · parts(K 조각으로 고르게 나눠 ZIP 하나에 — 2.17.0)."""
         row, fi, err = self._find_delete_target(body)
         if err:
             return err
@@ -3063,6 +3090,9 @@ class ScanController:
         _n = body.get("lines")              # 참/거짓은 수가 아니다(true 가 '1줄마다'로 읽히지 않게)
         if _n is not None and (isinstance(_n, bool) or not isinstance(_n, (int, str))):
             return {"ok": False, "_status": 400, "reason": "lines 는 정수여야 합니다."}
+        _n = body.get("parts")              # (개수로 나눠 담기 — 2.17.0. 같은 까닭)
+        if _n is not None and (isinstance(_n, bool) or not isinstance(_n, (int, str))):
+            return {"ok": False, "_status": 400, "reason": "parts 는 정수여야 합니다."}
         if what == "deleted":
             plan, perr = findexpmod.plan_deleted(sid, fdir, arg)
             scope = "지운 기록"
@@ -3334,6 +3364,244 @@ class ScanController:
             return self.finddry.start(scan_id=int(row["id"]), root=root, found_dir=fi["dir"], path=sub, pi=pi,
                                       pattern=(pats[pi] if pi is not None else None), picks=picks, sample=sample,
                                       workers=workers, ip=ip)
+
+    # ── 내용 점검(2.14.0) — 확장자와 실제 내용이 같은지 ──
+    def check_options(self) -> dict:
+        """시작 양식이 쓰는 값 — 고를 수 있는 깊이·표본·크기 상한·종류와, 이 서버에 있는 검사 명령."""
+        return {"depths": [[d, checkmod.DEPTH_NAMES[d]] for d in checkmod.DEPTHS],
+                "samples": list(checkmod.SAMPLES), "max_sample": checkmod.MAX_SAMPLE,
+                "caps": list(checkmod.CAPS), "default_cap": checkmod.DEFAULT_CAP,
+                "max_workers": checkmod.MAX_WORKERS, "default_workers": checkmod.DEFAULT_WORKERS,
+                "max_rate": checkmod.MAX_RATE,
+                "kinds": [[k, nm, n] for k, nm, n in checkmod.kinds_with_rules()],
+                "tools": sorted(checkmod.find_tools()), "tool_formats": sorted(checkmod._TOOLS),
+                "exclude_rules": len(self.settings.get("scan_exclude") or []),
+                "one_fs": bool(self.settings.get("default_one_file_system")),
+                "mount_bases": list(self.mount_bases or []),
+                # 끝나면 엑셀 보고서를 어떻게 하는지(2.16.0 — 설정에서 바꾼다)
+                "report": {"save": bool(self.settings.get("check_report_save", True)), "dir": self.check_report_dir(),
+                           "mail": bool(self.settings.get("check_report_mail", True)),
+                           "mail_mb": int(self.settings.get("check_report_mail_mb") or 10), "keep": xlsxmod.SAVE_KEEP}}
+
+    def check_start(self, body: dict, ip: str = "") -> dict:
+        """내용 점검을 시작한다. 폴더는 스캔과 같은 규칙으로 받는다(path_allowed — 허용된 마운트 경로 안의 디렉터리).
+        스캔의 기본 제외 규칙(scan_exclude)과 ‘다른 파일 시스템으로 넘어가지 않기’ 설정을 그대로 따른다."""
+        bad = lambda why: {"ok": False, "_status": 400, "reason": why}   # noqa: E731
+        path = body.get("path")
+        if not isinstance(path, str) or not path.strip():
+            return bad("점검할 폴더를 적으세요.")
+        path = os.path.abspath(path.strip())
+        ok, why = self.path_allowed(path)
+        if not ok:
+            return bad(why)
+        why = checkmod.refuse_root(path)            # 커널·장치 폴더(/proc · /sys · /dev) — 명령줄과 같은 검사
+        if why:
+            return bad(why)
+        depth = body.get("depth") or checkmod.QUICK
+        if depth not in checkmod.DEPTHS:
+            return bad("depth 는 %s 가운데 하나여야 합니다." % " · ".join(checkmod.DEPTHS))
+        sample = body.get("sample", 0) or 0
+        if not self._body_int(sample, 0, checkmod.MAX_SAMPLE):
+            return bad("sample 은 0(전부)~%d 사이의 숫자여야 합니다." % checkmod.MAX_SAMPLE)
+        cap = body.get("cap", checkmod.DEFAULT_CAP)
+        if cap is None:
+            cap = checkmod.DEFAULT_CAP
+        if not self._body_int(cap, 0, 1 << 50):
+            return bad("cap 은 0(상한 없음) 이상의 바이트 수여야 합니다.")
+        workers = body.get("workers") or checkmod.DEFAULT_WORKERS
+        if not self._body_int(workers, 1, checkmod.MAX_WORKERS):
+            return bad("workers 는 1~%d 사이여야 합니다." % checkmod.MAX_WORKERS)
+        rate = body.get("rate", 0) or 0
+        if not self._body_int(rate, 0, checkmod.MAX_RATE):
+            return bad("rate 는 0(제한 없음)~%d 사이여야 합니다." % checkmod.MAX_RATE)
+        kinds = body.get("kinds")
+        if kinds is not None:
+            known = set(k for k, _, _ in checkmod.kinds_with_rules())
+            if not isinstance(kinds, list) or any(not isinstance(k, str) or k not in known for k in kinds):
+                return bad("kinds 는 %s 가운데 고른 목록이어야 합니다." % " · ".join(sorted(known)))
+            if not kinds and not _truthy(body.get("unknown", True)):      # 빈 목록 = 규칙이 없는 확장자만 본다
+                return bad("볼 종류를 하나 이상 고르세요.")
+            if set(kinds) == known:
+                kinds = None
+        rules = exclmod.for_root(self.settings.get("scan_exclude") or [], path) + list(checkmod.NEVER)
+        return self.contentcheck.start(root=path, depth=depth, sample=sample, cap=cap, workers=workers, rate=rate,
+                                       kinds=kinds, unknown=_truthy(body.get("unknown", True)), exclude=rules,
+                                       one_fs=bool(self.settings.get("default_one_file_system")), ip=ip)
+
+    def check_report_dir(self) -> str:
+        """끝난 점검의 엑셀 보고서를 저절로 저장하는 폴더 — 내보내기 폴더(find_export_dir) 아래 content_check/."""
+        return os.path.join(self.find_export_dir(), xlsxmod.SAVE_SUB)
+
+    def _check_ended(self, res: dict) -> None:
+        """내용 점검이 끝났다 — 다 끝났거나 오류로 끝난 것만 다룬다(사람이 그만둔 것은 저장도 알림도 하지 않는다).
+        보고서를 만드는 데 몇 초 걸릴 수 있어 따로 돈다(점검의 끝을 붙잡지 않는다)."""
+        if res.get("state") not in ("done", "error"):
+            return
+        tok = object()
+        with self._check_fin_lock:
+            self._check_fin[tok] = (res.get("id"), time.monotonic())
+        try:
+            threading.Thread(target=self._check_finish_run, args=(res, tok), name="check-finish", daemon=True).start()
+        except BaseException:               # 스레드를 못 띄웠다 — 적은 것을 되돌린다(업그레이드를 붙잡아 두지 않게)
+            with self._check_fin_lock:
+                self._check_fin.pop(tok, None)
+            raise
+
+    def _check_finish_run(self, res: dict, tok) -> None:
+        try:
+            self._check_finish(res)
+        finally:
+            with self._check_fin_lock:
+                self._check_fin.pop(tok, None)
+
+    @property
+    def _check_finishing(self) -> int:
+        with self._check_fin_lock:
+            return len(self._check_fin)
+
+    def _check_fin_busy(self) -> bool:
+        """뒷일이 도는 중인가(자동 업그레이드를 미룰지 볼 때). 너무 오래된 것은 세지 않는다 — 응답 없는 저장소나 메일 서버에 붙잡힌
+        뒷일 하나가 업그레이드를 끝없이 막지 않게(CHECK_FIN_MAX)."""
+        now = time.monotonic()
+        with self._check_fin_lock:
+            return any(now - t0 < CHECK_FIN_MAX for _, t0 in self._check_fin.values())
+
+    def _check_fin_has(self, rid) -> bool:
+        with self._check_fin_lock:
+            return any(r == rid for r, _ in self._check_fin.values())
+
+    def _check_finish(self, res: dict) -> None:
+        """끝난 뒤의 일(2.16.0): ① 다 끝난 점검이면 엑셀 보고서를 서버에 저장(설정 check_report_save) ② 알림 — 메일에 그 보고서를
+        붙이거나(설정 check_report_mail, 상한 check_report_mail_mb) 저장한 곳을 적는다."""
+        report = None
+        try:
+            if res.get("state") == "done" and self.settings.get("check_report_save", True):
+                report = self._check_report_save(res.get("id"))
+        except Exception:  # noqa: BLE001 — 저장 실패가 알림까지 막지 않게
+            report = None
+        self._check_notify(res, report)
+
+    def _check_report_save(self, rid) -> dict:
+        """보고서를 내보내기 폴더에 저장하고 그 결과를 기록 곁에 적는다 → {"path", "bytes", "at"} 또는 {"err"}."""
+        try:
+            info = xlsxmod.save_report(self.contentcheck, rid, self.find_export_dir(), min_free=findmod.MIN_FREE_BYTES)
+            info["at"] = time.time()
+        except Exception as e:  # noqa: BLE001 — 쓸 곳이 없거나 찼다 · 만들다 실패 — 까닭을 남기고 넘어간다
+            info = {"err": (getattr(e, "strerror", None) or str(e) or type(e).__name__)[:300], "at": time.time()}
+        try:
+            self.contentcheck.note_report(rid, info)
+        except OSError:
+            pass
+        self._finddel_audit("content_check_report", "path" in info, info.get("path") or info.get("err") or "")
+        return info
+
+    def _check_report_attach(self, rid, report, cap):
+        """끝남 메일에 붙일 보고서 → (내용 또는 None, 크기 또는 None). 저장해 둔 파일이 있으면 그것을, 없으면 지금 만든다.
+        상한(cap 바이트)을 넘으면 붙이지 않는다(내용 None, 크기는 알림). 만들지 못하면 (None, None).
+        지금 만들 때는 임시 파일을 데이터 폴더에 쓴다 — 그 디스크의 빈 곳이 하한 아래면 만들지 않는다(저장할 때와 같은 하한)."""
+        try:
+            if isinstance(report, dict) and report.get("path"):
+                size = os.path.getsize(report["path"])
+                if size > cap:
+                    return None, size
+                with open(report["path"], "rb") as fh:
+                    return fh.read(), size
+            if findsavemod.low_space_why(findsavemod.free_bytes(self.contentcheck.base), findmod.MIN_FREE_BYTES):
+                return None, None
+            fh = xlsxmod.open_report(self.contentcheck, rid, tmp_dir=self.contentcheck.base)
+            try:
+                size = xlsxmod.size_of(fh)
+                return (fh.read() if size <= cap else None), size
+            finally:
+                fh.close()
+        except Exception:  # noqa: BLE001 — 붙이지 못해도 메일은 보낸다
+            return None, None
+
+    def _check_notify(self, res: dict, report=None) -> None:
+        """알림 정책은 스캔과 같은 설정을 쓴다(웹훅 주소 · ‘작업 완료시’ · ‘장애 발생시’). 의심이 지난번보다 늘었으면
+        (처음 점검이면 의심이 하나라도 있으면) ‘확인 필요’로 — ‘장애 발생시’만 켜 둔 곳에도 간다.
+        report: 서버에 저장한 엑셀 보고서({"path", "bytes"} — 없으면 None). 메일에는 보고서를 붙인다(설정 · 크기 상한)."""
+        try:
+            from . import notify as notifymod
+            n = res.get("n") or {}
+            d = res.get("diff") or {}
+            sus = int(res.get("suspect") or 0)
+            done = res.get("state") == "done"
+            grew = done and ((sus > 0) if d.get("first") else (d.get("delta") or 0) > 0)
+            host = socket.gethostname()
+            saved = report.get("path") if isinstance(report, dict) else None
+            webhook = self.settings.get("notify_webhook", "")
+            if webhook:
+                try:
+                    dtxt = "" if (d.get("first") or d.get("delta") is None) else " · 지난번보다 %+d" % d["delta"]
+                    notifymod.send(webhook, {
+                        # 사람이 읽는 한 줄(Slack 은 text 만 보인다) — 없으면 스캔용 문구가 채워진다
+                        "text": "[isilon_usage] 내용 점검 %s: %s — 점검 %s개 · 의심 %s개%s%s" % (
+                            "완료" if done else "오류", res.get("root"), "{:,}".format(int(n.get("checked") or 0)),
+                            "{:,}".format(sus), dtxt, " (확인 필요)" if grew else ""),
+                        "event": "content_check_finished", "root_path": res.get("root"), "status": res.get("state"),
+                        "hostname": host, "depth": res.get("depth"), "sample": res.get("sample"),
+                        "checked": int(n.get("checked") or 0), "suspect": sus, "encrypted_like": int(n.get("enc") or 0),
+                        "mismatch": int(n.get("mis") or 0), "damaged": int(n.get("dmg") or 0),
+                        "locked": int(n.get("lock") or 0), "unreadable": int(n.get("unread") or 0),
+                        "delta": None if d.get("first") else d.get("delta"), "increased": bool(grew),
+                        "report_path": saved, "report_bytes": (report or {}).get("bytes") if saved else None,
+                        "error": str(res.get("err") or "")[:500]})
+                except Exception:  # noqa: BLE001 — 웹훅을 만들다 난 오류가 메일까지 막지 않게
+                    pass
+            want = (self.settings.get("notify_on_error", True) if (grew or not done) else False) or \
+                   (self.settings.get("notify_on_done", True) if done else False)
+            if not (want and self.settings.get("notify_email") and self.settings.get("smtp_host")):
+                return
+            label = ("내용 점검 오류" if not done else
+                     ("내용 점검 — 의심 파일이 늘었습니다(확인 필요)" if grew else "내용 점검 완료"))
+            fmt = "{:,}".format
+            body = ("%s\n\n경로     : %s\n호스트   : %s\n방식     : %s · %s\n점검함   : %s\n"
+                    "의심     : %s (암호화 의심 %s · 내용 불일치 %s · 손상 %s)\n암호 걸림: %s\n못 읽음  : %s\n"
+                    % (label, res.get("root"), host, res.get("depth_name") or res.get("depth"),
+                       ("확장자마다 %s개" % fmt(int(res.get("sample") or 0))) if res.get("sample") else "전부",
+                       fmt(int(n.get("checked") or 0)), fmt(sus), fmt(int(n.get("enc") or 0)), fmt(int(n.get("mis") or 0)),
+                       fmt(int(n.get("dmg") or 0)), fmt(int(n.get("lock") or 0)), fmt(int(n.get("unread") or 0))))
+            if not d.get("first") and d.get("delta") is not None:
+                body += "지난번보다: %+d%s\n" % (d["delta"], "" if d.get("same") else " (점검 방식이 지난번과 다릅니다)")
+                if d.get("up"):
+                    body += "많이 늘어난 확장자: %s\n" % " · ".join(
+                        "%s +%s" % (findextmod.label(e), fmt(k)) for e, k in d["up"])
+            if res.get("err"):
+                body += "사유     : %s\n" % res["err"]
+            # 엑셀 보고서(2.16.0) — 다 끝난 점검이면 붙이고(설정 · 크기 상한), 서버에 저장했으면 그 자리를 적는다
+            attach = None
+            att = ""
+            size = None
+            if saved:
+                body += "\n엑셀 보고서(서버에 저장): %s\n" % saved
+            elif isinstance(report, dict) and report.get("err"):
+                body += "\n엑셀 보고서를 서버에 저장하지 못했습니다 — %s\n" % report["err"]
+            if done and self.settings.get("check_report_mail", True) and res.get("id"):
+                cap = int(self.settings.get("check_report_mail_mb") or 10) << 20
+                data, size = self._check_report_attach(res["id"], report, cap)
+                if data is not None:
+                    attach = [(xlsxmod.file_name(res["id"]), data, "application",
+                               "vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+                    att = "엑셀 보고서를 붙였습니다(%s · %s).\n" % (xlsxmod.file_name(res["id"]), _human_bytes(size))
+                elif size is not None:
+                    att = ("엑셀 보고서가 %s 라 붙이지 않았습니다(상한 %d MB) — %s화면의 ‘엑셀 보고서 내려받기’로 받으세요.\n"
+                           % (_human_bytes(size), cap >> 20, "위 경로의 파일이나 " if saved else ""))
+                else:
+                    att = "엑셀 보고서를 붙이지 못했습니다 — 화면의 ‘엑셀 보고서 내려받기’로 받으세요.\n"
+            foot = ("\n의심은 ‘확장자가 말하는 형식과 내용이 다르다’는 뜻이며 감염의 확정이 아닙니다. 화면의 ‘내용 점검’에서 파일을 "
+                    "확인하세요 — 그 화면의 ‘엑셀 보고서 내려받기’로 확장자별 수·의심 파일 목록·폴더별 묶음을 한 파일로 받습니다.\n")
+            subject = "[isilon_usage] %s: %s — 의심 %s개" % (label, res.get("root"), fmt(sus))
+            sent = notifymod.send_email(self.settings, subject, body + att + foot, attachments=attach)
+            if not sent and attach:
+                # 붙임이 든 메일을 보내지 못했다 — 메일 서버가 크기로 거절하는 일이 흔하다(메일에 실으면 파일보다 1/3쯤 커진다).
+                # 알림 자체를 잃지 않게 붙임 없이 한 번 더 보낸다(2.16.1 — 예전에는 그 메일이 통째로 가지 않았다)
+                att = ("엑셀 보고서(%s)를 붙인 메일을 보내지 못해 붙이지 않고 다시 보냅니다(메일 서버가 큰 붙임을 받지 않는 것일 수 "
+                       "있습니다 — 설정의 상한을 낮추세요). %s화면의 ‘엑셀 보고서 내려받기’로 받으세요.\n"
+                       % (_human_bytes(size), "위 경로의 파일이나 " if saved else ""))
+                notifymod.send_email(self.settings, subject, body + att + foot)
+        except Exception:  # noqa: BLE001 — 알림 실패가 다른 일을 막지 않게
+            pass
 
     def find_delete_dry_status(self, row, fi) -> dict:
         """상태 응답에 붙일 모의 실행 값 — 할 수 있는지(dry_can·dry_why), 지금 것 또는 마지막 결과와 추정(dry), 고르기."""
@@ -4813,6 +5081,7 @@ class ScanController:
         try:
             self.findsave.stop_all(5.0)     # 서버에 저장하던 파일은 임시 파일을 지우고 멈춘다(다시 켠 뒤 사람이 다시 한다)
             self.finddry.stop_all(5.0)
+            self.contentcheck.stop_all(5.0)  # 내용 점검은 그때까지의 수를 남기고 멈춘다
             findextmod.stop_all(5.0)        # 확장자별 합을 세던 작업(센 단위까지는 남아 있다 — 다시 켠 뒤 이어 센다)
             self.finddel.shutdown()         # 파일을 지우는 중이면 묶음을 끝내고 멈춘다(다시 켠 뒤 사람이 이어 한다)
         except Exception:  # noqa: BLE001
@@ -5194,7 +5463,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/scans":
                 ctrl = self.controller
-                overall = overall_live(mconn, self.data_dir, ctrl.finddel if ctrl else None)
+                overall = overall_live(mconn, self.data_dir, ctrl.finddel if ctrl else None,
+                                       ctrl.contentcheck if ctrl else None)
                 _scans_with_partial(overall["roots"], ctrl, key="scan_id")
                 self._send_json({
                     "ok": True,
@@ -5218,6 +5488,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             # (ext.jsonl — 이 프로그램이 만든 목록 폴더 안, 목록마다 한 번)에 남긴다. 로그인 없이도 시작된다(읽기 화면의 일부).
             if path.startswith("/api/find/"):
                 self._find_api(mconn, path, qs)
+                return
+
+            if path.startswith("/api/check/"):    # 내용 점검(2.14.0) 읽기 — 상태·기록·결과·의심 파일 목록·내려받기
+                self._check_api(path, qs)
                 return
 
             if path == "/api/mountstats":   # 고른 스캔의 분산 마운트별 처리량(없으면 null)
@@ -6025,6 +6299,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             base["find"] = fi
             # 줄 수로 나눠 담기(2.10.0)의 한계 — 화면이 같은 값으로 안내한다
             base["split"] = {"max_lines": findexpmod.SPLIT_MAX_LINES, "max_parts": findexpmod.SPLIT_MAX_PARTS}
+            # ‘경로 앞부분 바꾸기’의 제안(2.17.0) — 스캔 경로가 NFS 마운트 아래면 그 원본(서버:/경로)으로 본 서버 쪽 경로
+            base["prefix_hint"] = findexpmod.prefix_hint(root)
             # 스캔 경로 전체를 한 번에 지우기·지우기 스크립트로 내려받기를 막는 사유(기간만으로 찾은 목록) — 화면이 그대로 보인다
             base["root_why"] = findmod.BULK_ROOT_WHY if fi.get("period_only") else None
             # 목록 없이 수·용량만 센 스캔(2.7.0) — 목록 보기·내려받기·지우기를 할 수 없는 사유(화면이 그대로 보인다)
@@ -6077,6 +6353,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             # 정한다 — 서버에 저장(2.9.0, POST /api/find/export/save)이 같은 준비를 쓴다
             # lines=N: 항목 N개마다 파일을 나눠 ZIP 하나에 담는다(2.10.0) · check=1: 파일을 만들지 않고 이 요청이 되는지만
             # 답한다(같은 준비 함수의 결과 — 화면이 누르기 전에 사유·나뉘는 파일 수를 보인다)
+            # parts=K: 항목을 K 조각으로 고르게 나눠 ZIP 하나에(2.17.0) — sh 면 조각마다 혼자 실행되는 노드용 스크립트
             plan, perr = findexpmod.plan(int(row["id"]), root, fdir, fi, sub, pidx, _arg)
             if perr:
                 self._send_json({"ok": False, "reason": perr[1]}, status=perr[0])
@@ -6084,10 +6361,108 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if _arg("check").strip().lower() in ("1", "true", "on", "yes"):
                 base.update(name=plan["name"] + findexpmod.PACK_SUFFIX.get(plan["pack"], ""), fmt=plan["fmt"],
                             compress=plan["pack"], lines=plan["lines"], most=plan.get("most"), exact=plan.get("exact"),
-                            parts=plan.get("parts"), left=bool(plan.get("left")))
+                            parts=plan.get("parts"), left=bool(plan.get("left")), by_parts=plan.get("by_parts") or 0,
+                            per=plan.get("per"), node=bool(plan.get("node")))
                 self._send_json(base)
                 return
             self._send_plan(plan)
+            return
+        self._send_json({"ok": False, "reason": "unknown_endpoint"}, status=404)
+
+    def _check_api(self, path: str, qs: dict) -> None:
+        """내용 점검(2.14.0) 읽기. 읽기 화면의 일부라 파일 찾기 결과와 같이 로그인 없이 본다(시작·이어 하기·지우기만 로그인)."""
+        ctl = self.controller
+        if ctl is None:
+            self._send_json({"ok": False, "reason": "이 서버는 웹 작업이 꺼져 있습니다."}, status=403)
+            return
+        cc = ctl.contentcheck
+
+        def _s(name):
+            v = qs.get(name, [""])[0]
+            return v if v else None
+        if path == "/api/check/status":
+            st = cc.status()
+            st.update(ok=True, options=ctl.check_options())
+            self._send_json(st)
+            return
+        if path == "/api/check/rules":
+            self._send_json({"ok": True, "rules": checkmod.rules_table(),
+                             "nojudge": sorted(checkmod.NOJUDGE),
+                             "verdicts": [[v, checkmod.VERDICT_NAMES[v]] for v in checkmod.VERDICTS]})
+            return
+        if path == "/api/check/runs":
+            lim = max(1, min(200, self._query_int(qs, "limit") or 30))
+            self._send_json({"ok": True, "runs": cc.runs(_s("root"), lim)})
+            return
+        rid = _s("id")
+        if rid is None or not checkmod.ID_RE.match(rid):
+            self._send_json({"ok": False, "reason": "기록 번호(id)가 올바르지 않습니다."}, status=400)
+            return
+        verdict = _s("v")
+        if verdict is not None and verdict != "suspect" and verdict not in checkmod.LIST_CAPS:
+            self._send_json({"ok": False, "reason": "v 는 suspect · %s 가운데 하나여야 합니다."
+                                                    % " · ".join(sorted(checkmod.LIST_CAPS))}, status=400)
+            return
+        # 확장자: ext=log · 확장자 없는 것은 noext=1(빈 값은 쿼리에서 사라진다)
+        ext = "" if _s("noext") else _s("ext")
+        under = _s("under")
+        if path == "/api/check/result":
+            res = cc.result(rid)
+            if res is None:
+                self._send_json({"ok": False, "reason": "그 기록이 없습니다."}, status=404)
+                return
+            # 끝난 직후: 보고서를 서버에 저장하는 중일 수 있다(몇 초) — 화면이 잠시 뒤 다시 묻는다. **그 점검의** 뒷일이 도는 동안만
+            # 그렇게 본다(2.16.1 — 점검은 뒷일을 적어 둔 뒤에야 ‘끝남’으로 보이므로 틈이 없다. 시간으로 어림하지 않는다)
+            res.update(ok=True, report_pending=bool(
+                res.get("state") == "done" and res.get("report") is None and ctl.settings.get("check_report_save", True)
+                and ctl._check_fin_has(rid)))
+            self._send_json(res)
+            return
+        if cc.raw(rid) is None:
+            self._send_json({"ok": False, "reason": "그 기록이 없습니다."}, status=404)
+            return
+        if path == "/api/check/files":
+            off = max(0, self._query_int(qs, "offset") or 0)
+            lim = max(1, min(500, self._query_int(qs, "limit") or 100))
+            out = cc.files(rid, verdict, ext, under, off, lim)
+            out.update(ok=True, limit=lim)
+            self._send_json(out)
+            return
+        if path == "/api/check/export" and _s("fmt") == "xlsx":
+            # 엑셀 보고서(2.15.0) — 끝난 점검 하나를 통째로(거르기 값은 쓰지 않는다). 다 만든 뒤에 보낸다
+            try:
+                fh = xlsxmod.open_report(cc, rid, tmp_dir=cc.base)
+            except ValueError as e:
+                self._send_json({"ok": False, "reason": str(e)}, status=409)
+                return
+            except KeyError:
+                self._send_json({"ok": False, "reason": "그 기록이 없습니다."}, status=404)
+                return
+            except xlsxmod.Busy as e:
+                self._send_json({"ok": False, "reason": str(e)}, status=503)
+                return
+            except OSError as e:
+                self._send_json({"ok": False, "reason": "보고서를 만들 수 없습니다 — %s" % (e.strerror or e)}, status=500)
+                return
+            self._send_bytes_stream(xlsxmod.file_name(rid), xlsxmod.MIME, xlsxmod.chunks(fh), length=xlsxmod.size_of(fh))
+            return
+        if path == "/api/check/export":
+            if _s("fmt") not in (None, "csv"):
+                self._send_json({"ok": False, "reason": "fmt 는 csv · xlsx 가운데 하나여야 합니다."}, status=400)
+                return
+
+            def _chunks():
+                buf, size = [], 0
+                for line in cc.iter_csv(rid, verdict, ext, under):
+                    b = line.encode("utf-8", "replace")
+                    buf.append(b)
+                    size += len(b)
+                    if size >= 262144:
+                        yield b"".join(buf)
+                        buf, size = [], 0
+                if buf:
+                    yield b"".join(buf)
+            self._send_bytes_stream("content_check_%s.csv" % rid, "text/csv; charset=utf-8", _chunks())
             return
         self._send_json({"ok": False, "reason": "unknown_endpoint"}, status=404)
 
@@ -6097,12 +6472,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
         하고, 압축하면 이름 끝에 .zip / .gz 가 붙는다."""
         self._send_bytes_stream(*findexpmod.pack_plan(plan))
 
-    def _send_bytes_stream(self, filename: str, ctype: str, chunks) -> None:
+    def _send_bytes_stream(self, filename: str, ctype: str, chunks, length=None) -> None:
         """바이트 조각을 차례로 내려보낸다(파일 내려받기). 이름은 서버가 만든 ASCII 이름만 쓴다.
-        Content-Encoding 은 쓰지 않는다(압축한 것을 브라우저가 풀어서 저장하면 압축한 뜻이 없다)."""
+        Content-Encoding 은 쓰지 않는다(압축한 것을 브라우저가 풀어서 저장하면 압축한 뜻이 없다).
+        length: 전체 크기를 미리 알 때(다 만든 뒤 보내는 것) — 받는 쪽이 진행을 보이고, 끊긴 것을 다 받은 것으로 알지 않는다."""
         try:
             self.send_response(200)
             self.send_header("Content-Type", ctype)
+            if length is not None:
+                self.send_header("Content-Length", str(int(length)))
             self.send_header("Content-Disposition", 'attachment; filename="%s"' % filename)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -6176,7 +6554,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         """
         # 전부(기본 200개 제한이면 동기화 사이에 200개 넘게 끝난 스캔이 복제에서 영영 빠졌다 — 37회차 점검)
         scans = mgrmod.list_scans(mconn, limit=-1)
-        overall = overall_live(mconn, self.data_dir, self.controller.finddel if self.controller else None)
+        overall = overall_live(mconn, self.data_dir, self.controller.finddel if self.controller else None,
+                               self.controller.contentcheck if self.controller else None)
         # 반복(완료 후 자동 재시작) 중인 루트를 표시해 포탈도 '반복 동작 중'을 알 수 있게 한다.
         if self.controller:
             _ar = set(self.controller.auto_restart_ids())
@@ -6423,6 +6802,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     find=body.get("find"),
                 )
                 self._send_json(result, status=200 if result.get("ok") else 400)
+                return
+
+            if path.startswith("/api/check/"):         # 내용 점검(2.14.0) — 시작·멈춤·이어 하기·그만두기·기록 지우기
+                _op = path[len("/api/check/"):]
+                _ip = self.client_address[0] if self.client_address else ""
+                _rid = body.get("id") if isinstance(body.get("id"), str) else None
+                if _op == "start":
+                    res = self.controller.check_start(body, _ip)
+                elif _op in ("pause", "resume", "cancel"):
+                    res = self.controller.contentcheck.op(_op, _rid, ip=_ip)
+                elif _op == "delete":
+                    res = self.controller.contentcheck.delete(_rid, ip=_ip)
+                else:
+                    res = {"ok": False, "_status": 404, "reason": "unknown_endpoint"}
+                _st = res.pop("_status", None)
+                self._send_json(res, status=_st or (200 if res.get("ok") else 400))
                 return
 
             if path.startswith("/api/find/delete/"):   # 찾은 파일 지우기 — 준비(세기)·시작·멈춤·이어하기·그만두기

@@ -190,10 +190,15 @@ def check_b_split_cap() -> None:
 
         def _count(p="."):
             calls.append(str(p))
+            if str(p) == big:
+                time.sleep(0.6)                          # 목록이 늦게 오는 폴더(응답이 느린 저장소)를 흉내 낸다
             return _REAL_SCANDIR(p)
         os.scandir = _count
         try:
-            pscan.SPLIT_LIST_SECS, _s = 0.0, pscan.SPLIT_LIST_SECS     # 시간 상한: 256항목마다 보므로 큰 폴더만 걸린다
+            # 시간 상한: 엿보는 스레드가 상한 안에 다 읽지 못한 폴더는 펼치지 않는다. 예전에는 상한을 0초로 두고 ‘큰 폴더는 못 읽는다’고
+            # 기대했는데, 그것은 스레드가 도는 차례에 기댄 것이었다 — 프로세서가 꽉 찬 서버에서는 본 스레드가 밀리는 사이에 엿보는
+            # 스레드가 큰 폴더도 다 읽어(=상한 안에 읽음) 펼쳤다(옳은 동작). 큰 폴더의 목록을 실제로 느리게 해서 본다(2.16.1 부하 시험)
+            pscan.SPLIT_LIST_SECS, _s = 0.05, pscan.SPLIT_LIST_SECS
             plan = pscan._split_units(dirs, 8)
         finally:
             pscan.SPLIT_LIST_SECS = _s

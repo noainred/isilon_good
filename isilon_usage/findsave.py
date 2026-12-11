@@ -156,8 +156,8 @@ def _why(e) -> str:
 class SaveRun:
     """서버에 저장 하나: 쓰는 중(running) → 끝(done). 끝 상태: done · cancelled · error."""
 
-    KEEP = ("id", "scan_id", "what", "fmt", "pack", "lines", "parts", "scope", "dir", "file", "state", "bytes", "err",
-            "created_at", "finished_at", "secs")
+    KEEP = ("id", "scan_id", "what", "fmt", "pack", "lines", "by_parts", "parts", "scope", "dir", "file", "state", "bytes",
+            "err", "created_at", "finished_at", "secs")
 
     def __init__(self, owner, found_dir: str, *, id: str, scan_id, what: str, plan: dict, out_dir: str,  # noqa: A002
                  scope: str = "", ip: str = "", min_free: int = 0) -> None:
@@ -169,6 +169,7 @@ class SaveRun:
         self.fmt = plan["fmt"]
         self.pack = plan["pack"]
         self.lines = int(plan.get("lines") or 0)    # 줄 수로 나눠 담기(2.10.0): 한 파일의 항목 수(0 = 나누지 않음)
+        self.by_parts = int(plan.get("by_parts") or 0)   # 개수로 나눠 담기(2.17.0): 요청한 조각 수(0 = 아니다)
         self.parts = None                   # ZIP 안에 담은 파일 수(끝까지 쓴 뒤에만 안다)
         self.scope = scope
         self.dir = out_dir
@@ -372,6 +373,7 @@ class Saver:
                 self._last.popitem(last=False)
         self._note("find_export_save_" + d["state"], d["state"] != "error", "scan=%s %s · %d바이트 · %.1f초%s%s" % (
             r.scan_id, d["file"] or d["dir"], d["bytes"], d["secs"],
-            (" · %d줄마다 나눠 파일 %d개" % (d["lines"], d["parts"])) if (d["lines"] and d["parts"]) else "",
+            (" · %d줄마다 나눠 파일 %d개" % (d["lines"], d["parts"])) if (d["lines"] and d["parts"]) else (
+                (" · 조각 %d개로 나눔" % d["parts"]) if (d.get("by_parts") and d["parts"]) else ""),
             (" · " + str(d["err"])[:200]) if d["err"] else ""),
             r.ip or "")

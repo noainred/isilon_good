@@ -1487,6 +1487,7 @@ def follow_plain(ctx: Ctx, interval: float = 10.0) -> int:
 def _monitor(term, ctx: Ctx) -> str:
     """모니터 → 'menu'(메뉴로) · 'quit'(나가기) · 'detach'(작업은 두고 화면만 닫기)."""
     panel = None
+    to_menu = False
     while True:
         try:
             v = build_view(ctx)
@@ -1511,7 +1512,19 @@ def _monitor(term, ctx: Ctx) -> str:
             panel = None if panel else "logs"
         elif k in ("q", "eof", "ctrl-c"):
             return "detach" if run else "quit"
-        elif k in ("m", "enter", "esc") and not run:
+        elif k in ("m", "enter", "esc"):
+            # 화면은 상태 기록이 ‘끝’이면 [M] 메뉴를 보이는데, 작업 프로세스는 그 뒤 잠깐 더 마무리한다(2.16.1). 그 사이에 누른
+            # 글쇠를 버리지 않는다 — 화면에 보인 판정(status_of)을 따르고, 프로세스가 끝나는 대로 메뉴로 간다
+            # (예전에는 그 글쇠가 사라져, 다시 누르기 전까지 모니터에 머물렀다)
+            try:
+                shown_live = ui.status_of(v)[3]
+            except Exception:  # noqa: BLE001
+                shown_live = run
+            if not run:
+                return "menu"
+            if not shown_live:
+                to_menu = True
+        if to_menu and not run:
             return "menu"
 
 
