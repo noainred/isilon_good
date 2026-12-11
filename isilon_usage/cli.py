@@ -31,6 +31,7 @@ from . import monitor as monmod
 from . import manager as mgrmod
 from . import settings as setmod
 from . import excludes as exclmod
+from . import rmlist as rmlistmod
 from .scanner import run_scan, partial_aggregate
 from .server import serve, build_status
 
@@ -1348,6 +1349,12 @@ def build_parser() -> argparse.ArgumentParser:
     aps.add_argument("--size-mode", choices=["disk", "apparent"], default="disk")
     aps.add_argument("--json", action="store_true", help="결과를 JSON 으로 출력")
     aps.set_defaults(func=cmd_autotune)
+
+    prm = sub.add_parser("rmlist", help="내보낸 목록(경로 목록·표, .gz/.zip)으로 파일 지우기 — 검증(dry run) · 아스키 모니터 · 긴급 중단",
+                         description="찾은 목록을 내보낸 파일을 읽어 그 파일들을 지운다. 터미널에서 그냥 실행하면 메뉴가 열린다. "
+                                     "먼저 --dry-run 으로 검증하고, --delete 로 지운다(작업은 SSH 가 끊겨도 계속 돈다).")
+    rmlistmod.add_arguments(prm)
+    prm.set_defaults(func=rmlistmod.cli_main)
 
     pvr = sub.add_parser("version", help="버전/환경 정보 출력")
     pvr.set_defaults(func=cmd_version)

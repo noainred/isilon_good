@@ -26,6 +26,9 @@ def send(webhook_url: str, payload: dict, *, timeout: float = 5.0) -> bool:
         f"{payload.get('root_path','')} "
         f"({payload.get('scanned_human','')}, dirs={payload.get('total_dirs','?')})",
     )
+    fnd = payload.get("find")                   # 파일 찾기 결과(2.7.0) — 사람이 읽는 한 줄에도 붙인다(Slack 은 text 만 보인다)
+    if isinstance(fnd, dict) and isinstance(fnd.get("text"), str) and "text" not in payload:
+        body["text"] += " · " + fnd["text"]
     try:
         # 비 UTF-8 경로(서로게이트)면 UTF-8 인코딩이 실패한다 — 베스트 에포트 약속대로 예외를 밖으로 내지 않는다
         try:

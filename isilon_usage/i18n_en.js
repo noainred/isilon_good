@@ -214,6 +214,36 @@
     "지운 파일은 이 프로그램으로 되살릴 수 없습니다": "Deleted files cannot be restored by this program",
     "숫자": "Number", "지울 파일을 세는 중…": "Counting files to delete…", "멈추는 중…": "Pausing…",
     "확인 못 함": "Unknown (may be deleted)",
+    // --- 목록 없이 수·용량만 · 끝나면 메일(2.7.0) ---
+    "찾은 결과": "Found results", "목록으로 저장": "Save as a list", "목록 없이 수·용량만": "Counts and sizes only (no list)",
+    "그때는 목록 없이 수·용량만": "Then counts and sizes only (no list)",
+    "— 찾은 파일을 하나씩 적어 둡니다(목록 보기·내려받기·지우기를 할 수 있습니다)":
+      "— every found file is written down (you can view, download and delete from the list)",
+    "— 찾은 수와 용량(이름별·폴더별 합계)만 남깁니다. 더 빠르고 저장 공간을 거의 쓰지 않지만 목록 보기·내려받기·지우기는 할 수 없습니다":
+      "— only the number and size found are kept (totals per name and per folder). Faster and uses almost no storage, but you cannot view, download or delete from a list",
+    "파일 목록은 없습니다 — 목록 없이 수·용량만 센 스캔입니다.": "There is no file list — this scan kept counts and sizes only.",
+    "목록 없이 수·용량만 센 스캔입니다 — 파일마다의 목록이 없어 목록 보기·내려받기·지우기를 할 수 없습니다. 목록이 필요하면 ‘목록으로 저장’으로 다시 스캔하세요. 이름별·폴더별 수와 용량은 아래에서 볼 수 있습니다.":
+      "This scan kept counts and sizes only — there is no per-file list, so viewing, downloading and deleting are not available. Scan again with ‘Save as a list’ if you need the list. Counts and sizes per name and per folder are shown below.",
+    "예약·포털·반복 스캔이 이 기본 이름으로 찾을 때 파일마다의 목록을 쓰지 않고 수·용량만 셉니다(목록 보기·내려받기·지우기는 할 수 없습니다)":
+      "When scheduled, portal or repeating scans search with these default names, no per-file list is written — only counts and sizes (viewing, downloading and deleting are not available)",
+    // --- 지우기 모의 실행(2.6.0) ---
+    "모의 실행(지우지 않음)…": "Dry run (deletes nothing)…", "모의 실행 시작": "Start dry run",
+    "모의 실행 범위": "Dry run scope", "확인할 파일 수": "Files to check",
+    "모의 실행 중 — 지우지 않습니다": "Dry run in progress — nothing is deleted",
+    "모의 실행 결과 — 지우지 않았습니다": "Dry run result — nothing was deleted",
+    "전부 지우는 데 걸리는 시간(추정)": "Time to delete everything (estimate)",
+    "지우기가 꺼져 있어도 모의 실행은 할 수 있습니다.": "A dry run works even when deleting is turned off.",
+    "실제로 지울 때 쓸 수와 같게 고르세요 — 그 수로 잰 속도입니다.": "Pick the number you will use for the real delete — the speed is measured with it.",
+    "표본은 목록 전체에서 고르게 골라 확인하고 그 속도를 전체로 늘려 계산합니다. ‘전부’는 줄마다 확인해 정확한 수를 줍니다.":
+      "A sample is picked evenly across the list and its speed is scaled to the whole. ‘All’ checks every line and gives exact counts.",
+    "지우지 않습니다. 지우기와 같은 방법으로 파일을 다시 확인만 해서(폴더를 열고 파일 정보를 읽음), 지금 지우면 몇 개가 지워지는지와 전부 지우는 데 걸릴 시간을 추정합니다.":
+      "Nothing is deleted. Files are only re-checked the same way deleting does (open the folder, read the file info) to estimate how many would be deleted now and how long deleting everything would take.",
+    "스캔 대상을 읽기만 합니다(쓰지 않습니다). 확인하는 동안 NAS 에 읽기 부하가 생깁니다.": "The scan target is only read (never written). Checking puts read load on the NAS.",
+    "추정입니다 — NAS 의 부하·파일 크기·폴더 모양에 따라 달라집니다. 모의 실행은 스캔 대상과 목록에 아무것도 쓰지 않습니다.":
+      "This is an estimate — it varies with NAS load, file sizes and folder layout. A dry run writes nothing to the scan target or the list.",
+    "중간에 그만뒀습니다 — 그때까지 확인한 값입니다.": "Stopped part-way — these are the values checked up to then.",
+    "확인한 파일이 없어 시간을 추정하지 못했습니다.": "No file was checked, so no time could be estimated.",
+    "전부(오래 걸릴 수 있음)": "All (may take long)",
     // --- 목록 내려받기(2.2.0) ---
     "목록 내려받기…": "Download list…", "목록 내려받기": "Download list", "표(CSV)": "Table (CSV)",
     "경로만 — 한 줄에 하나": "Paths only — one per line", "경로만 — NUL 구분": "Paths only — NUL-separated",
@@ -223,6 +253,130 @@
     "비우면 그대로": "Empty = unchanged", "내려받기": "Download",
     "파일을 만들면서 바로 내려받습니다(목록이 커도 메모리에 다 올리지 않습니다).":
       "The file streams as it is built (large lists are not held in memory).",
+    // --- 압축해서 내려받기(2.8.0) ---
+    "압축": "Compression", "압축 안 함": "None", "압축해서 내려받기": "Download compressed", "압축(ZIP)": "Compressed (ZIP)",
+    "지운 기록(CSV)을 ZIP 으로 압축해서 내려받기": "Download the deletion record (CSV) compressed as ZIP",
+    "윈도우·맥에서 흔히 쓰는 형식입니다. 안의 파일이 1GiB(압축 전)를 넘으면 _2, _3 … 으로 나눠 담습니다.":
+      "The common format on Windows and macOS. If the file inside exceeds 1 GiB (uncompressed), it continues in _2, _3 …",
+    "리눅스에서 gunzip·zcat 으로 풉니다. 크기와 상관없이 파일 하나입니다.":
+      "Unpack with gunzip / zcat on Linux. Always a single file, whatever the size.",
+    // --- 서버에 저장(2.9.0) — 찾은 목록을 내려받지 않고 이 서버의 폴더에 파일로 쓴다 ---
+    "서버에 저장": "Save on server", "저장 위치": "Saved to", "빈 곳": "free", "경로 복사": "Copy path",
+    "찾은 목록": "Found list", "지운 기록": "Deletion record",
+    "같은 내용을 내려받지 않고 이 서버의 폴더에 파일로 씁니다(로그인 필요).":
+      "Writes the same content to a file in a folder on this server instead of downloading it (login required).",
+    "폴더는 설정 → 스캔의 ‘파일 찾기’에서 바꿉니다.": "Change the folder under Settings → Scan → ‘File find’.",
+    "서버에 저장하는 중": "Saving on server", "서버에 저장했습니다": "Saved on server",
+    "저장을 그만뒀습니다": "Save cancelled", "— 쓰던 파일은 지웠습니다.": "— the partial file was removed.",
+    "서버에 저장하지 못했습니다": "Could not save on server",
+    "서버에 저장을 시작하지 못했습니다": "Could not start saving on server",
+    // --- 콘솔 삭제 전용 목록(2.13.0) — 내보낸 파일을 서버에서 rmlist 명령으로 지운다 ---
+    "콘솔 삭제 전용": "Console delete (rmlist)",
+    "— 이 서버에 SSH 로 들어가 명령으로 지울 때. 크기·수정 시각·소유자가 함께 들어 있어 지우기 직전에 파일마다 다시 확인합니다":
+      "— for deleting with a command over SSH on this server. Carries size, mtime and owner, so each file is re-checked right before it is deleted",
+    "콘솔에서 지우는 순서": "Deleting from the console — steps",
+    "아래 ‘서버에 저장’을 누릅니다.": "Press ‘Save on server’ below.",
+    "목록이 크면 압축을 고르세요 — 압축하지 않으면 1억 개에 10GB 를 넘습니다. gzip 은 크기와 상관없이 파일 하나, ‘나눠 담기’는 ZIP 하나로 저장됩니다(어느 쪽이든 풀지 않고 그대로 씁니다).":
+      "Choose a compression for big lists — uncompressed, 100 million files exceed 10 GB. gzip is always one file whatever the size, ‘Split’ makes one ZIP (use either as is, without unpacking).",
+    "이 서버에 SSH 로 들어가 아래 명령을 실행합니다.": "Log in to this server over SSH and run the command below.",
+    "저장이 끝나면 파일 경로까지 들어간 명령이 아래에 나옵니다. root 가 아니면 python3 앞에 sudo 를 붙입니다.":
+      "When the save finishes, the command with the file path appears below. If you are not root, put sudo before python3.",
+    "메뉴가 열리면 1 검증(지우지 않고 확인) → 3 먼저 100개만 지우기 → 4 전부 지우기 순서로 합니다.":
+      "In the menu: 1 dry run (check, delete nothing) → 3 delete the first 100 → 4 delete everything.",
+    "지우기는 화면에 나온 줄 수를 직접 입력해야 시작합니다. 지우는 동안 S 또는 Ctrl-C 가 긴급 중단, P 가 일시정지입니다. 화면을 닫거나 SSH 가 끊겨도 작업은 계속 돌고, 같은 명령으로 다시 볼 수 있습니다.":
+      "Deleting starts only after you type the number of lines shown. While deleting, S or Ctrl-C is the emergency stop and P pauses. The job keeps running if you close the screen or the SSH session drops; run the same command to watch it again.",
+    "지우기 직전에 파일마다 일반 파일인지, 크기·수정 시각·소유자가 이 목록과 같은지 다시 확인합니다 — 이 화면의 ‘지우기’와 같은 확인입니다. 폴더는 지우지 않습니다. 이 화면의 목록에는 지운 결과가 반영되지 않습니다(다음 스캔에서 반영).":
+      "Right before deleting, each file is re-checked: a regular file whose size, mtime and owner match this list — the same check as ‘Delete’ on this screen. Folders are not deleted. The list on this screen does not show what was deleted (the next scan does).",
+    "콘솔에서 지우기": "Delete from the console",
+    "— 이 서버에 SSH 로 들어가 아래 명령을 실행합니다. root 가 아니면 python3 앞에 sudo 를 붙입니다.":
+      "— log in to this server over SSH and run the command below. If you are not root, put sudo before python3.",
+    "메뉴가 열리면 1 검증(지우지 않고 확인) → 3 먼저 100개만 지우기 → 4 전부 지우기 순서로 합니다. S 또는 Ctrl-C 가 긴급 중단입니다.":
+      "In the menu: 1 dry run (check, delete nothing) → 3 delete the first 100 → 4 delete everything. S or Ctrl-C is the emergency stop.",
+    "명령 복사": "Copy command",
+    "‘경로 앞부분 바꾸기’를 적으면 목록의 경로와 지울 수 있는 범위가 그 값으로 바뀝니다 — 그 경로로 마운트한 서버에서 실행할 때만 적으세요. 이 서버에서 지울 것이면 비워 두세요.":
+      "With ‘Replace path prefix’ filled in, the paths in the list and the deletable root change to that value — use it only when you will run the command on a server that mounts that path. Leave it empty to delete on this server.",
+    "<프로그램 폴더>": "<program folder>", "<저장한 파일>": "<saved file>",
+    "복사하지 못했습니다 — 위 명령을 눌러 골라 복사하세요.": "Could not copy — click the command above to select it, then copy.",
+    "이 파일은 지금 그 자리에 없습니다 — 저장한 뒤 옮겼거나 지웠습니다.":
+      "This file is no longer there — it was moved or deleted after saving.",
+    "다른 스캔의 목록을 서버에 저장하는 중입니다": "Another scan's list is being saved on the server",
+    "끝난 뒤에 이 목록을 저장할 수 있습니다.": "This list can be saved when that finishes.",
+    "서버에 저장하는 중입니다 — 끝난 뒤 다시 할 수 있습니다.": "Saving on the server — available again when it finishes.",
+    "다른 스캔의 목록을 저장하는 중입니다 — 끝난 뒤 다시 할 수 있습니다.":
+      "Another scan's list is being saved — available again when it finishes.",
+    "지운 기록(CSV)을 내려받지 않고 이 서버의 내보내기 폴더에 저장(압축은 목록 내려받기에서 고른 방식)":
+      "Save the deletion record (CSV) to this server's export folder instead of downloading (compression as chosen in the list download)",
+    "복사했습니다.": "Copied.",
+    "복사하지 못했습니다 — 위 경로를 눌러 골라 복사하세요.": "Could not copy — click the path above to select it, then copy.",
+    "내보내기 폴더(찾은 목록을 서버에 저장) — 비우면": "Export folder (found lists saved on the server) — if empty,",
+    "찾은 목록을 저장할 폴더 — 비우면": "Folder for found lists — if empty,",
+    "목록이 크면 압축해서 받으세요 — 경로가 비슷해 크기가 많이 줄어듭니다.":
+      "Compress large lists — paths are similar, so the size shrinks a lot.",
+    // --- 줄 수로 나눠 담기(2.10.0) — 항목 N개마다 번호 붙인 파일로 나눠 ZIP 하나에 ---
+    "나눠 담기": "Split", "나누지 않음": "No split", "줄마다": "lines per file",
+    "항목(표의 행 · 경로 · 명령)을 이 수만큼씩 번호 붙인 파일(_0001, _0002 …)로 나눠, 전부를 ZIP 하나에 담습니다. 머리줄·주석은 세지 않습니다.":
+      "Splits the items (table rows · paths · commands) into numbered files (_0001, _0002 …) of this many each, all packed into one ZIP. Header and comment lines are not counted.",
+    "줄 수로 나누면 ZIP 으로 묶습니다 — 나눈 파일 여럿을 하나에 담는 형식입니다.":
+      "Splitting by lines packs as ZIP — the format that holds several files in one.",
+    "나눌 줄 수는 1 이상의 정수여야 합니다.": "Lines per file must be a whole number, 1 or more.",
+    "이 줄 수로는 나눌 수 없습니다.": "Cannot split with this number of lines.",
+    "나눌 수 있는지 서버에 확인하지 못했습니다 — 잠시 뒤 다시 확인합니다.": "Could not check with the server — retrying shortly.",
+    "나눌 수 있는지 확인하는 중…": "Checking…",
+    "이 범위의 항목 수": "Items in this scope", "나눌 파일 수": "Files after split",
+    "전부를 ZIP 하나에 담습니다.": "all packed into one ZIP.",
+    "빼는 줄이 있으면 더 적습니다.": "Fewer if lines are skipped.",
+    "항목 수는 넉넉히 잡은 값입니다.": "The item count is an upper estimate.",
+    "끝난 줄을 뺀 항목 수": "Items left after finished lines",
+    "파일마다 줄 수": "Lines per file", "나눈 파일 수": "Files",
+    // --- 제외할 이름 · 확장자별 보기(2.12.0) — 고정 라벨(숫자가 섞인 줄은 한글 그대로 둔다) ---
+    "제외할 이름": "Names to exclude",
+    "위 조건에 맞아도 찾지 않을 파일 이름 — 한 줄에 하나(비우면 제외하지 않습니다)":
+      "File names to leave out even if they match — one per line (empty = exclude nothing)",
+    "제외할 이름만 적혀 있습니다 — 찾을 이름이나 기간을 함께 적어야 찾습니다.":
+      "Only names to exclude are given — add names to find or a period.",
+    "(조건에 맞아도 이 이름이면 찾지 않았습니다 · 대소문자 구분 없이)": "(not found even if they matched · case-insensitive)",
+    "확장자": "Extension", "종류": "Kind", "비율(수)": "Share (count)", "비율(크기)": "Share (size)",
+    "정렬": "Sort", "수가 많은 순": "Most files first", "크기가 큰 순": "Largest first",
+    "‘제외할 이름’에 넣기": "Add to ‘Names to exclude’", "‘찾을 이름’에 넣기": "Add to ‘Names to find’",
+    "새 스캔·진행으로": "Go to New scan",
+    "문서": "Documents", "로그·텍스트": "Logs & text", "이미지": "Images", "동영상": "Video", "소리": "Audio",
+    "압축·묶음": "Archives", "데이터·DB": "Data & DB", "소스·설정": "Source & config", "실행·라이브러리": "Executables & libs",
+    "임시·백업·덤프": "Temp, backup & dumps", "가상 디스크·이미지": "Disk images", "메일": "Mail", "설계·CAD": "CAD",
+    "확장자 없음": "No extension", "숫자뿐인 꼬리": "Digits only", "그 밖": "Other",
+    "(확장자 없음)": "(no extension)", "(그 밖의 확장자)": "(other extensions)",
+    "(숫자뿐인 꼬리 — .1 · .001 · .20261201)": "(digits only — .1 · .001 · .20261201)",
+    "스캔이 도는 중입니다 — 끝난 작업까지만 셉니다.": "The scan is still running — only finished work is counted.",
+    "불러오는 중…": "Loading…",
+    // --- 회차로 나눠 지우기(2.11.0) — 고정 라벨(숫자·시각이 섞인 줄은 한글 그대로 둔다) ---
+    "나눠 지우기": "Delete in rounds", "허용 시간대": "Allowed hours", "한 회차에": "Per round up to",
+    "개까지": "files", "시간까지": "hours", "1초에": "Per second up to", "제한 없음": "no limit",
+    "서버가 다시 시작해도(자동 업그레이드 포함) 스스로 이어 하기": "Continue by itself after a server restart (including auto-upgrade)",
+    "계획 바꾸기": "Change plan", "계획 저장": "Save plan", "지금 이어서 지우기": "Continue now",
+    "기다리는 중": "Waiting", "시작(서버 시각)": "Started (server time)", "걸린 시간": "Took", "처리": "Handled",
+    "끝난 까닭": "Why it ended", "회차 한도": "Round limit", "시간대 끝": "Hours ended", "사람이 멈춤": "Paused by a person",
+    "설정에서 끔": "Turned off in settings", "스스로 멈춤": "Stopped itself", "서버를 내림": "Server shut down",
+    "서버가 다시 시작됨": "Server restarted", "그만둠": "Cancelled",
+    "— 많은 파일은 시간대·회차로 나눠 지울 수 있습니다(선택). 승인은 지금 한 번만 합니다":
+      "— large lists can be deleted in rounds within allowed hours (optional). You approve only once, now",
+    "— 도는 중에도 바꿀 수 있습니다. 저장하면 곧바로 따릅니다": "— can be changed while running; applies as soon as saved",
+    "— 이어 할 때의 계획입니다(바꿔도 되고 그대로 둬도 됩니다)": "— the plan used when continuing (change it or leave it)",
+    "이번 회차의 한도를 채웠습니다 — 다음 허용 시간대에 이어 합니다.": "This round reached its limit — continues in the next allowed hours.",
+    "허용 시간대가 끝났습니다 — 다음 시간대에 이어 합니다.": "The allowed hours ended — continues in the next ones.",
+    "승인했습니다. 지금은 허용 시간대 밖이라 아직 아무것도 지우지 않았습니다 — 시간대가 되면 스스로 시작합니다.":
+      "Approved. It is outside the allowed hours, so nothing has been deleted yet — it starts by itself when they begin.",
+    "이번 회차의 한도를 채워 멈췄습니다 — ‘이어서 지우기’를 누르면 다음 회차를 시작합니다.":
+      "Paused at this round's limit — press ‘Resume deleting’ to start the next round.",
+    "설정에서 찾은 파일 지우기를 꺼서 멈췄습니다.": "Paused because deleting found files was turned off in settings.",
+    "서버를 내릴 때 멈췄습니다.": "Paused when the server was shut down.",
+    "비워 둔 조건은 없는 것입니다. 허용 시간대는": "Conditions left empty do not apply. Allowed hours follow",
+    "이 서버의 시각": "this server's clock",
+    "으로 봅니다 — 22:00~06:00 처럼 자정을 넘겨도 됩니다. 시간대가 끝나면 스스로 서고 다음 시간대에 이어 합니다. 한 회차의 한도를 채우면 다음 시간대까지 기다립니다(시간대가 없으면 멈추고, ‘이어서 지우기’를 눌러 다음 회차를 시작합니다). 사람이 멈춘 작업과 스스로 멈춘 작업(지우지 못한 파일이 많음)은 스스로 이어 하지 않습니다. ‘다시 시작해도 이어 하기’를 켜지 않으면 서버가 다시 시작된 뒤 ‘이어서 지우기’를 눌러야 합니다.":
+      " — a range such as 22:00~06:00 may cross midnight. When the hours end it stops by itself and continues in the next ones. When a round reaches its limit it waits for the next allowed hours (with no hours set it pauses, and ‘Resume deleting’ starts the next round). Jobs paused by a person, and jobs that stopped themselves (too many files could not be deleted), never continue by themselves. Unless ‘continue after a restart’ is on, press ‘Resume deleting’ after the server restarts.",
+    "허용 시간대 안에서만 지금 이어 할 수 있습니다": "Can continue now only inside the allowed hours",
+    "스스로 이어 하지 않게 멈춥니다(이어 하려면 ‘이어서 지우기’)": "Pause so it will not continue by itself (use ‘Resume deleting’ to continue)",
+    "지우기 기다림(다음 시간대)": "Deletion waiting (next allowed hours)", "회차 한도를 채움": "Round limit reached",
+    "스스로 멈춤 — 확인 필요": "Stopped itself — needs a look", "오류로 멈춤 — 확인 필요": "Stopped on error — needs a look",
+    "서버를 내릴 때 멈춤": "Paused at server shutdown",
     // --- 포탈 파일 찾기 종합(2.3.0) ---
     "파일 찾기 종합": "File Find Overview", "법인": "Entity", "훑은 파일 합계": "Files scanned (total)",
     "찾은 파일 합계": "Files found (total)", "지운 파일 합계": "Files deleted (total)", "법인별 상태": "Status by entity",

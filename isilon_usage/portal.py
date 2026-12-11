@@ -448,7 +448,9 @@ def _sanitize_overall(ov) -> dict:
 
 FIND_PAT_MAX = 64            # 찾는 이름 수(엣지 normalize_spec 상한과 같게 넉넉히)
 FIND_PAT_LEN = 256           # 이름 하나의 길이
-FIND_DEL_STATES = ("counting", "ready", "running", "pausing", "paused")
+FIND_EXCL_MAX = 64           # 제외할 이름 수(2.12.0 — 엣지 normalize_spec 상한과 같게)
+FIND_DEL_STATES = ("counting", "ready", "running", "pausing", "paused", "waiting")   # waiting: 회차 사이의 기다림(2.11.0)
+FIND_DEL_HOLDS = ("user", "off", "trip", "error", "shutdown", "restart", "window", "round")   # 서 있는 까닭
 
 
 def _count(v):
@@ -503,6 +505,10 @@ def _sanitize_find(fi):
             "case": fi.get("case", True) is not False,
             "mode": "contains" if fi.get("mode") == "contains" else "exact",
             "period": _sanitize_period(fi.get("period")),   # 기간 조건(2.5.0) — 구버전 엣지는 없음(None)
+            "count_only": fi.get("count_only") is True,     # 목록 없이 수·용량만(2.7.0) — 구버전 엣지는 없음(False)
+            # 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다. 구버전 엣지는 없음(빈 목록)
+            "exclude": ([x[:FIND_PAT_LEN] for x in fi["exclude"] if isinstance(x, str) and x][:FIND_EXCL_MAX]
+                        if isinstance(fi.get("exclude"), list) else []),
             "bytes": _count(fi.get("bytes")) or 0, "lost": _count(fi.get("lost")) or 0,
             "deleted": _count(fi.get("deleted")),           # 구버전 엣지(2.2 이하)는 없음 → None('모름')
             "err": _short(fi.get("err"), 300), "ok": fi.get("ok", True) is not False,
@@ -515,11 +521,12 @@ def _sanitize_find_delete(d):
         return None
     out = {"state": d["state"], "root_path": _short(d.get("root_path"), 4096)}
     for k in ("scan_id", "count", "done", "deleted", "deleted_bytes", "gone", "changed", "failed", "unsafe", "pending",
-              "eta"):
+              "eta", "round"):
         out[k] = _count(d.get(k))
-    for k in ("rate", "started_at", "finished_at"):
+    for k in ("rate", "started_at", "finished_at", "next_at"):
         v = _num(d.get(k))
         out[k] = v if (v is not None and v >= 0) else None
+    out["hold"] = d.get("hold") if d.get("hold") in FIND_DEL_HOLDS else None     # 회차로 나눠 지우기(2.11.0)
     return out
 
 
@@ -3493,6 +3500,8 @@ class PortalController:
                           "finished_at": _ts(rt.get("finished_at")), "updated_at": _ts(rt.get("updated_at")),
                           "patterns": fi["patterns"], "n": fi["n"], "case": fi["case"], "mode": fi["mode"],
                           "period": fi.get("period"),
+                          "count_only": bool(fi.get("count_only")),
+                          "exclude": list(fi.get("exclude") or []),
                           "found": fi["total"], "found_bytes": fi["bytes"], "deleted": fi.get("deleted"),
                           "lost": fi["lost"], "err": fi.get("err"), "complete": fi["complete"]})
             for p_, k_ in zip(fi["patterns"], fi["n"]):
