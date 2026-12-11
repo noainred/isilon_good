@@ -271,6 +271,34 @@ def _fake(folder, name, body) -> None:
     os.chmod(p, 0o755)
 
 
+_FAKE_OK = {}
+
+
+def _fake_ok(shell) -> bool:
+    """이 셸이 PATH 앞에 둔 가짜 명령(rm · hostname)을 쓰는가. busybox 를 ‘내장 명령 먼저’로 지은 것(Ubuntu 의 busybox-static —
+    CI 에 깔려 있다)은 rm · hostname 을 PATH 에서 찾지 않고 제 안의 것으로 실행한다 — 그런 셸에서는 가짜 rm 으로 실패·멈춤을
+    일으킬 수 없으니, 그것이 필요한 시나리오만 건너뛴다(스크립트의 동작은 같다 — 다른 시나리오는 그 셸에서도 돌린다)."""
+    key = " ".join(shell)
+    if key not in _FAKE_OK:
+        d = tempfile.mkdtemp(prefix="iu2170p_")
+        try:
+            _fake(d, "rm", "echo IU-FAKE-RM\n")
+            _fake(d, "hostname", "echo IU-FAKE-HOST\n")
+            with open(d + "/probe.sh", "w") as fh:
+                fh.write("rm --iu-probe\nhostname\n")
+            e = dict(os.environ, PATH=d + os.pathsep + os.environ.get("PATH", ""))
+            r = subprocess.run(list(shell) + [d + "/probe.sh"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=e, timeout=60)
+            _FAKE_OK[key] = b"IU-FAKE-RM" in r.stdout and b"IU-FAKE-HOST" in r.stdout
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+    return _FAKE_OK[key]
+
+
+def _no_fake() -> str:
+    names = [n for n, a in HAVE if not _fake_ok(a)]
+    return (" (가짜 rm·hostname 을 쓰지 않는 셸 %s 은(는) 그것이 필요한 시나리오를 건너뜀)" % ", ".join(names)) if names else ""
+
+
 def _run(shell, script, cwd=None, path_first=None, env=None, args=()):
     e = dict(os.environ)
     e.pop("STOP_FILE", None)
@@ -310,6 +338,7 @@ def _reset(script) -> None:
 def check_b_shells() -> None:
     assert HAVE and HAVE[0][0] == "sh"
     for sname, shell in HAVE:
+        fake = _fake_ok(shell)                                              # PATH 의 가짜 rm 으로 실패·멈춤을 낼 수 있는 셸인가
         d = tempfile.mkdtemp(prefix="iu2170b_")
         try:
             root = d + "/ifs/data/proj"
@@ -487,38 +516,39 @@ def check_b_shells() -> None:
             assert rc == 0 and _fin(out) == (2, 3, 0, 450, 450, 450, 0, 0, 0, 0) and os.listdir(big) == [], (sname, out, err)
             with open(scb + ".state") as fh:                                  # 기록은 200줄마다 내려 둔다(구간이 거기서 끊긴다)
                 assert fh.read() == "#t0-2-1\n1 200\n201 400\n401 450\n", sname
-            # ⑩ 도는 중에 STOP: 250번째를 지울 때 STOP 이 생긴다 → 400줄을 마치고 멈춘다(200줄마다 본다) — 끝 코드 3 · 요약의
-            #    ‘다룬 줄’은 정말 다룬 줄 수다
-            _reset(scb)
-            refill()
-            fk = d + "/fake_stop"
-            _fake(fk, "rm", 'case "$*" in *f249*) : > "$STOP_AT" ;; esac\nexec %s "$@"\n' % REAL_RM)
-            rc, out, err = _run(shell, scb, cwd=d, path_first=fk, env={"STOP_AT": sdir + "/STOP"})
-            assert rc == 3 and "STOP file found" in err and _fin(out) == (2, 3, 3, 400, 450, 400, 0, 0, 0, 0), (sname, rc, out, err)
-            assert len(os.listdir(big)) == 50 and not os.path.exists(scb + ".lock")
-            os.remove(sdir + "/STOP")
-            #    … 이어서 다시 실행: 지운 400줄은 건너뛰고(already) 남은 50줄만 지운다 → 한 번 더 하면 전부 already
-            rc, out, err = _run(shell, scb, cwd=d)
-            assert rc == 0 and _fin(out) == (2, 3, 0, 450, 450, 50, 400, 0, 0, 0) and os.listdir(big) == [], (sname, out, err)
-            rc, out, err = _run(shell, scb, cwd=d)
-            assert rc == 0 and _fin(out) == (2, 3, 0, 450, 450, 0, 450, 0, 0, 0), (sname, out, err)
-            # ⑪ 하나도 못 지운 채 실패 200번: 멈춘다(끝 코드 4)
-            _reset(scb)
-            refill()
-            fk = d + "/fake_fail"
-            _fake(fk, "rm", "exit 1\n")
-            rc, out, err = _run(shell, scb, cwd=d, path_first=fk)
-            assert rc == 4 and "all failed" in err and _fin(out) == (2, 3, 4, 200, 450, 0, 0, 0, 0, 200), (sname, rc, out, err)
-            assert len(os.listdir(big)) == 450
-            # ⑫ 일부만 실패: 끝까지 가고 끝 코드 1 · 실패한 수가 요약에 → 다시 실행하면 실패했던 줄만 다시 지운다
-            fk = d + "/fake_some"
-            _fake(fk, "rm", 'case "$*" in *deny*) echo "rm: denied" >&2; exit 1 ;; esac\nexec %s "$@"\n' % REAL_RM)
-            rc, out, err = _run(shell, scb, cwd=d, path_first=fk)
-            assert rc == 1 and _fin(out) == (2, 3, 1, 450, 450, 440, 0, 0, 0, 10) and len(os.listdir(big)) == 10, (sname, rc, out)
-            assert err.count("rm: denied") == 10
-            assert out.count("isilon_usage part") == 1                        # 진행 한 줄은 10,000줄마다 — 여기서는 끝의 한 줄만
-            rc, out, err = _run(shell, scb, cwd=d)
-            assert rc == 0 and _fin(out) == (2, 3, 0, 450, 450, 10, 440, 0, 0, 0) and os.listdir(big) == [], (sname, out, err)
+            if fake:
+                # ⑩ 도는 중에 STOP: 250번째를 지울 때 STOP 이 생긴다 → 400줄을 마치고 멈춘다(200줄마다 본다) — 끝 코드 3 · 요약의
+                #    ‘다룬 줄’은 정말 다룬 줄 수다
+                _reset(scb)
+                refill()
+                fk = d + "/fake_stop"
+                _fake(fk, "rm", 'case "$*" in *f249*) : > "$STOP_AT" ;; esac\nexec %s "$@"\n' % REAL_RM)
+                rc, out, err = _run(shell, scb, cwd=d, path_first=fk, env={"STOP_AT": sdir + "/STOP"})
+                assert rc == 3 and "STOP file found" in err and _fin(out) == (2, 3, 3, 400, 450, 400, 0, 0, 0, 0), (sname, rc, out, err)
+                assert len(os.listdir(big)) == 50 and not os.path.exists(scb + ".lock")
+                os.remove(sdir + "/STOP")
+                #    … 이어서 다시 실행: 지운 400줄은 건너뛰고(already) 남은 50줄만 지운다 → 한 번 더 하면 전부 already
+                rc, out, err = _run(shell, scb, cwd=d)
+                assert rc == 0 and _fin(out) == (2, 3, 0, 450, 450, 50, 400, 0, 0, 0) and os.listdir(big) == [], (sname, out, err)
+                rc, out, err = _run(shell, scb, cwd=d)
+                assert rc == 0 and _fin(out) == (2, 3, 0, 450, 450, 0, 450, 0, 0, 0), (sname, out, err)
+                # ⑪ 하나도 못 지운 채 실패 200번: 멈춘다(끝 코드 4)
+                _reset(scb)
+                refill()
+                fk = d + "/fake_fail"
+                _fake(fk, "rm", "exit 1\n")
+                rc, out, err = _run(shell, scb, cwd=d, path_first=fk)
+                assert rc == 4 and "all failed" in err and _fin(out) == (2, 3, 4, 200, 450, 0, 0, 0, 0, 200), (sname, rc, out, err)
+                assert len(os.listdir(big)) == 450
+                # ⑫ 일부만 실패: 끝까지 가고 끝 코드 1 · 실패한 수가 요약에 → 다시 실행하면 실패했던 줄만 다시 지운다
+                fk = d + "/fake_some"
+                _fake(fk, "rm", 'case "$*" in *deny*) echo "rm: denied" >&2; exit 1 ;; esac\nexec %s "$@"\n' % REAL_RM)
+                rc, out, err = _run(shell, scb, cwd=d, path_first=fk)
+                assert rc == 1 and _fin(out) == (2, 3, 1, 450, 450, 440, 0, 0, 0, 10) and len(os.listdir(big)) == 10, (sname, rc, out)
+                assert err.count("rm: denied") == 10
+                assert out.count("isilon_usage part") == 1                        # 진행 한 줄은 10,000줄마다 — 여기서는 끝의 한 줄만
+                rc, out, err = _run(shell, scb, cwd=d)
+                assert rc == 0 and _fin(out) == (2, 3, 0, 450, 450, 10, 440, 0, 0, 0) and os.listdir(big) == [], (sname, out, err)
 
             # ⑬ 검사 끔 + rm -rf: 폴더로 바뀐 이름은 통째로, 끊긴 링크도 지운다(머리말이 경고한다)
             fill()
@@ -546,55 +576,56 @@ def check_b_shells() -> None:
             rc, out, err = _run(shell, sc7, cwd=d)
             assert rc == 0 and _fin(out) == (1, 1, 0, 1, 1, 1, 0, 0, 0, 0) and not os.path.exists(work + "/slash.tmp"), (sname, out, err)
 
-            # ⑭ 신호(끄기): 하던 파일만 끝내고 요약을 찍고 끝난다 — 잠금도 치우고 기록도 남긴다 → 다시 실행하면 이어서
-            _reset(scb)
-            refill()
-            fk = d + "/fake_slow"
-            _fake(fk, "rm", "sleep 0.05\nexec %s \"$@\"\n" % REAL_RM)
-            e = dict(os.environ, PATH=fk + os.pathsep + os.environ.get("PATH", ""))
-            p = subprocess.Popen(list(shell) + [scb], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=d, env=e)
-            time.sleep(1.0)
-            p.send_signal(signal.SIGTERM)
-            out, err = p.communicate(timeout=60)
-            f = _fin(out.decode())
-            # (신호를 받으면 하던 줄을 마저 세고 기록한 뒤에 멈춘다 — 지운 수 = 요약의 수 = 기록의 수)
-            assert p.returncode == 130 and f[2] == 130 and 0 < f[5] < 450 and f[3] == f[5] and f[6:] == (0, 0, 0, 0), (
-                sname, p.returncode, out, err)
-            assert 450 - len(os.listdir(big)) == f[5] == len(_claimed(scb)) and not os.path.exists(scb + ".lock"), (sname, f)
-            rc, out, err = _run(shell, scb, cwd=d)
-            g = _fin(out)
-            assert rc == 0 and g[5:] == (450 - f[5], f[5], 0, 0, 0) and os.listdir(big) == [], (sname, f, g, err)
-            # ⑮ 갑자기 죽었다(kill -9 — 요약도 정리도 없다): 잠금을 치우고 다시 실행하면 남은 기록(앞 실행 것 + 죽기 전에 내려 둔 것)을
-            #    합쳐 이어 한다. 마지막 200줄쯤은 기록이 없어 missing 으로 셀 수 있다(지워지기는 했다)
-            _reset(scb)
-            refill()
-            fk2 = d + "/fake_stop2"
-            _fake(fk2, "rm", 'case "$*" in *f099*) : > "$STOP_AT" ;; esac\nexec %s "$@"\n' % REAL_RM)
-            rc, out, err = _run(shell, scb, cwd=d, path_first=fk2, env={"STOP_AT": sdir + "/STOP"})
-            assert rc == 3 and _fin(out) == (2, 3, 3, 200, 450, 200, 0, 0, 0, 0), (sname, out, err)      # 1~200 을 지우고 멈춤
-            os.remove(sdir + "/STOP")
-            p = subprocess.Popen(list(shell) + [scb], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=d, env=e)
-            end = time.time() + 30
-            while time.time() < end and len(os.listdir(big)) > 240:           # 200줄째의 기록을 내려 둔 뒤 조금 더 간 때
-                time.sleep(0.02)
-            p.kill()
-            out, err = p.communicate(timeout=60)
-            assert out == b"" and os.path.isdir(scb + ".lock") and os.path.isfile(scb + ".state.new"), (sname, out, err)
-            killed_at = 450 - len(os.listdir(big))
-            os.rmdir(scb + ".lock")
-            rc, out, err = _run(shell, scb, cwd=d)
-            g = _fin(out)
-            assert rc == 0 and os.listdir(big) == [] and g[5] + g[6] + g[7] == 450 and g[8:] == (0, 0), (sname, g, err)
-            assert g[6] >= 200 and g[7] <= killed_at - 200 + 1 and not os.path.exists(scb + ".state.new"), (sname, g, killed_at)
-            rc, out, err = _run(shell, scb, cwd=d)
-            h = _fin(out)
-            assert rc == 0 and h[5] == 0 and h[6] == g[5] + g[6] and h[7] == g[7], (sname, g, h)
+            if fake:
+                # ⑭ 신호(끄기): 하던 파일만 끝내고 요약을 찍고 끝난다 — 잠금도 치우고 기록도 남긴다 → 다시 실행하면 이어서
+                _reset(scb)
+                refill()
+                fk = d + "/fake_slow"
+                _fake(fk, "rm", "sleep 0.05\nexec %s \"$@\"\n" % REAL_RM)
+                e = dict(os.environ, PATH=fk + os.pathsep + os.environ.get("PATH", ""))
+                p = subprocess.Popen(list(shell) + [scb], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=d, env=e)
+                time.sleep(1.0)
+                p.send_signal(signal.SIGTERM)
+                out, err = p.communicate(timeout=60)
+                f = _fin(out.decode())
+                # (신호를 받으면 하던 줄을 마저 세고 기록한 뒤에 멈춘다 — 지운 수 = 요약의 수 = 기록의 수)
+                assert p.returncode == 130 and f[2] == 130 and 0 < f[5] < 450 and f[3] == f[5] and f[6:] == (0, 0, 0, 0), (
+                    sname, p.returncode, out, err)
+                assert 450 - len(os.listdir(big)) == f[5] == len(_claimed(scb)) and not os.path.exists(scb + ".lock"), (sname, f)
+                rc, out, err = _run(shell, scb, cwd=d)
+                g = _fin(out)
+                assert rc == 0 and g[5:] == (450 - f[5], f[5], 0, 0, 0) and os.listdir(big) == [], (sname, f, g, err)
+                # ⑮ 갑자기 죽었다(kill -9 — 요약도 정리도 없다): 잠금을 치우고 다시 실행하면 남은 기록(앞 실행 것 + 죽기 전에 내려 둔 것)을
+                #    합쳐 이어 한다. 마지막 200줄쯤은 기록이 없어 missing 으로 셀 수 있다(지워지기는 했다)
+                _reset(scb)
+                refill()
+                fk2 = d + "/fake_stop2"
+                _fake(fk2, "rm", 'case "$*" in *f099*) : > "$STOP_AT" ;; esac\nexec %s "$@"\n' % REAL_RM)
+                rc, out, err = _run(shell, scb, cwd=d, path_first=fk2, env={"STOP_AT": sdir + "/STOP"})
+                assert rc == 3 and _fin(out) == (2, 3, 3, 200, 450, 200, 0, 0, 0, 0), (sname, out, err)      # 1~200 을 지우고 멈춤
+                os.remove(sdir + "/STOP")
+                p = subprocess.Popen(list(shell) + [scb], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=d, env=e)
+                end = time.time() + 30
+                while time.time() < end and len(os.listdir(big)) > 240:           # 200줄째의 기록을 내려 둔 뒤 조금 더 간 때
+                    time.sleep(0.02)
+                p.kill()
+                out, err = p.communicate(timeout=60)
+                assert out == b"" and os.path.isdir(scb + ".lock") and os.path.isfile(scb + ".state.new"), (sname, out, err)
+                killed_at = 450 - len(os.listdir(big))
+                os.rmdir(scb + ".lock")
+                rc, out, err = _run(shell, scb, cwd=d)
+                g = _fin(out)
+                assert rc == 0 and os.listdir(big) == [] and g[5] + g[6] + g[7] == 450 and g[8:] == (0, 0), (sname, g, err)
+                assert g[6] >= 200 and g[7] <= killed_at - 200 + 1 and not os.path.exists(scb + ".state.new"), (sname, g, killed_at)
+                rc, out, err = _run(shell, scb, cwd=d)
+                h = _fin(out)
+                assert rc == 0 and h[5] == 0 and h[6] == g[5] + g[6] and h[7] == g[7], (sname, g, h)
         finally:
             shutil.rmtree(d, ignore_errors=True)
     print("B 노드용 스크립트 — 셸 %d가지(%s): 확인만 · 특수한 이름 · 폴더·링크·없는 파일 · 다시 실행(이미 지운 줄은 건드리지 않음 · "
           "실패한 줄은 다시 · 남의 기록·깨진 기록 · 기록을 쓸 수 없을 때) · 경로 없음 · STOP(처음·도는 중) · 잇달아 실패 · 일부 실패 · "
-          "이미 도는 중 · rm -rf · 링크로 바뀐 중간 폴더·스캔 경로 밖(검사를 꺼도) · 신호 · 갑자기 죽은 뒤 이어 하기" % (
-              len(HAVE), ", ".join(n for n, _ in HAVE)))
+          "이미 도는 중 · rm -rf · 링크로 바뀐 중간 폴더·스캔 경로 밖(검사를 꺼도) · 신호 · 갑자기 죽은 뒤 이어 하기%s" % (
+              len(HAVE), ", ".join(n for n, _ in HAVE), _no_fake()))
 
 
 # ───────────────────────────── C ─────────────────────────────
@@ -629,6 +660,22 @@ def check_c_runner() -> None:
             def log(i, kind="log"):
                 with open("%s/found_scan9_rm_%04d.%s" % (sdir, i, kind)) as fh:
                     return fh.read()
+            if not _fake_ok(shell):
+                # PATH 의 가짜 hostname · rm 을 쓰지 않는 셸 — 번호를 직접 주는 길만 본다(노드 이름 읽기는 다른 셸에서)
+                rc, out, err = _run(shell, run, cwd=d, args=["3", "check"])
+                assert rc == 0 and "running part 3 (check only)" in out and err == "", (sname, rc, out, err)
+                assert [left(i) for i in (1, 2, 3, 4)] == [6, 6, 6, 6] and _fin(log(3, "check.log"), check=True)[5] == 6
+                rc, out, err = _run(shell, run, cwd=d, args=["03"])
+                assert rc == 0 and "running part 3 - log:" in out and [left(i) for i in (1, 2, 3, 4)] == [6, 6, 0, 6], (sname, out, err)
+                rc, out, err = _run(shell, run, cwd=d, args=["9"])
+                assert rc == 0 and out == "" and "no part 9 here" in err, (sname, rc, out, err)
+                for arg in (["abc"], ["0"], ["123456789"], ["chek"], ["1", "4"], [""]):
+                    rc, out, err = _run(shell, run, cwd=d, args=arg)
+                    assert rc == 64 and [left(1), left(4)] == [6, 6], (sname, arg, rc, err)
+                os.mkdir(sdir + "/found_scan9_rm_0001.sh.lock")                   # 이미 도는 중(5)
+                rc, out, err = _run(shell, run, cwd=d, args=["1"])
+                assert rc == 5 and left(1) == 6, (sname, rc, out, err)
+                continue
             # 확인만: 노드 이름 끝의 숫자가 조각 번호다 — 지우지 않고 기록은 .check.log 에
             rc, out, err = _run(shell, run, cwd=d, path_first=host("mycluster-3"), args=["check"])
             assert rc == 0 and "running part 3 (check only)" in out and err == "", (sname, rc, out, err)
@@ -707,7 +754,7 @@ def check_c_runner() -> None:
     assert "(바꾸지 않았습니다 — 스캔한 서버와 같은 경로로 보이는 곳에서만 됩니다)" in txt and "rm -rf · 검사: 없음" in txt
     assert "‘일반 파일일 때만’ 검사를 끈 묶음입니다" in txt and "그 폴더를 통째로 지웁니다(rm -rf)" in txt
     print("C 실행 도우미(run_node.sh) — 셸 %d가지: 확인만 · 노드 이름의 번호(긴 이름도) · 번호 직접 · 없는 조각 · 이상한 번호 · "
-          "이어 담은 파일(번호 순서) · 끝 코드(가장 큰 것) / 안내문(README.txt)" % len(HAVE))
+          "이어 담은 파일(번호 순서) · 끝 코드(가장 큰 것)%s / 안내문(README.txt)" % (len(HAVE), _no_fake()))
 
 
 # ───────────────────────────── G ─────────────────────────────
@@ -734,8 +781,11 @@ def check_g_property() -> None:
     죽지 않고 끝난 실행 뒤에는 기록이 지운 줄 전부와 같다. 씨(seed)를 정해 두어 언제나 같은 차례로 돈다."""
     import random
     n = 300
-    runs = 0
+    runs = used = 0
     for si, (sname, shell) in enumerate(HAVE):
+        if not _fake_ok(shell):                                               # 가짜 rm 으로 실패·멈춤을 낼 수 없는 셸
+            continue
+        used += 1
         for seed in (11, 12):
             rnd = random.Random(seed * 100 + si)
             d = tempfile.mkdtemp(prefix="iu2170g_")
@@ -789,7 +839,8 @@ def check_g_property() -> None:
             finally:
                 shutil.rmtree(d, ignore_errors=True)
     print("G 되풀이 실행의 성질 — 셸 %d가지 × 씨 2개 · 실행 %d번(임의의 실패 · STOP · 신호 · 갑자기 죽음): 기록이 지웠다고 적은 줄은 "
-          "정말 지운 줄뿐 · 죽지 않은 실행 뒤에는 기록 = 지운 줄 전부" % (len(HAVE), runs))
+          "정말 지운 줄뿐 · 죽지 않은 실행 뒤에는 기록 = 지운 줄 전부" % (used, runs))
+    assert used >= 1 and runs >= 10, (used, runs)
 
 
 # ───────────────────────────── D ─────────────────────────────
@@ -886,8 +937,9 @@ def check_d_server() -> None:
         rc, out, err = _run(["sh"], "%s/%s_0003.sh" % (un, stem), args=["check"])
         f = _fin(out, check=True)
         assert rc == 0 and f[:3] == (3, 4, 0) and f[5] == f[3] and f[6:] == (0, 0, 0, 0), (rc, out, err)
+        num = (lambda k: []) if _fake_ok(["sh"]) else (lambda k: [str(k)])    # (가짜 hostname 을 쓰지 않는 sh 면 번호를 직접 준다)
         _fake(fk, "hostname", "echo isilon-2\n")
-        rc, out, err = _run(["sh"], un + "/run_node.sh", path_first=fk, args=["check"])
+        rc, out, err = _run(["sh"], un + "/run_node.sh", path_first=fk, args=["check"] + num(2))
         assert rc == 0 and "check only" in out, (rc, out, err)
         assert len([1 for dp, _dn, fn in os.walk(root) for x in fn]) == 310
         done = 0
@@ -898,7 +950,7 @@ def check_d_server() -> None:
             done += f[5]
         for k in (2, 4):                                                      # 도우미로(노드 이름의 번호)
             _fake(fk, "hostname", "echo isilon-%d\n" % k)
-            rc, out, err = _run(["sh"], un + "/run_node.sh", path_first=fk)
+            rc, out, err = _run(["sh"], un + "/run_node.sh", path_first=fk, args=num(k))
             assert rc == 0, (rc, out, err)
             with open("%s/%s_%04d.log" % (un, stem, k)) as fh:
                 f = _fin(fh.read())
