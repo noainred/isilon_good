@@ -122,6 +122,26 @@ def _strip_y(fdir):
                 g.write(b"\n".join(out))
 
 
+def _swap_blocks(fdir, unit):
+    """단위 unit 의 조각에서 폴더 묶음(머리줄 + 그 항목 줄)의 순서를 뒤집는다 → 뒤집은 뒤의 폴더 순서.
+    스캔이 폴더를 만나는 순서는 파일시스템이 내준 순서라 장비마다 다르다 — 순서에 기대는 답을 두 순서로 다 본다."""
+    ent = [json.loads(x) for x in open(os.path.join(fdir, FF.MANIFEST), encoding="ascii")]
+    part = os.path.join(fdir, [e["f"] for e in ent if e["p"] == unit][0])
+    with gzip.open(part, "rb") as g:
+        lines = [x for x in g.read().split(b"\n") if x]
+    blocks = []
+    for ln in lines:
+        if ln[:1] == b"{":
+            blocks.append([ln])
+        else:
+            blocks[-1].append(ln)
+    assert len(blocks) == 2, len(blocks)
+    blocks.reverse()
+    with gzip.open(part, "wb") as g:
+        g.write(b"\n".join(x for blk in blocks for x in blk) + b"\n")
+    return [json.loads(blk[0].decode("ascii"))["d"] for blk in blocks]
+
+
 # ---------------------------------------------------------------- A
 def check_a_spec() -> None:
     sp, err = FF.normalize_spec({"patterns": ["*.dat"]})
@@ -457,11 +477,27 @@ def check_e_rollup() -> None:
             inner = root + "/b/y/w"                                                   # 단위(/b/y)의 안쪽 폴더
             FX._CACHE.clear()
             rp = FX.rollup(old, inner, budget=0.0)
-            assert rp["partial"] is True and rp["counted"][0] <= rp["total"][0] < 48, rp
             FX._CACHE.clear()
             rf = FX.rollup(old, inner)                                                # 시간이 넉넉하면 다 센다(항목 줄을 읽어)
             acc_i, tot_i = _brute(files, inner)
             assert _rows(rf) == acc_i and rf["total"] == tot_i and rf["old"] is True and not rf["partial"], rf
+            # 상한에 걸린 답은 조각 안에서 **먼저 적힌 폴더**에 달렸다(스캔이 폴더를 만난 순서 = 파일시스템이 내준 순서 —
+            # 장비마다 다르다: CI 에서 여기가 깨졌다). 두 순서를 다 만들어 본다: 안쪽 폴더의 묶음이 먼저면 머리줄의 수(48)까지,
+            # 다른 폴더가 먼저면 0 — 어느 쪽이든 '일부만'이고, 항목 줄은 읽지 못했으니 센 것은 0 이다
+            swp = d + "/old_swapped"
+            shutil.copytree(old, swp)
+            order = _swap_blocks(swp, root + "/b/y")
+            assert sorted(order) == ["w/q", "z"], order
+            FX._CACHE.clear()
+            rq = FX.rollup(swp, inner, budget=0.0)
+            for r in (rp, rq):
+                assert r["partial"] is True and r["counted"] == [0, 0], r
+            assert sorted((rp["total"][0], rq["total"][0])) == [0, tot_i[0]] and tot_i[0] == 48, (rp, rq)
+            first = rq if order[0] == "w/q" else rp                                   # 안쪽 폴더의 묶음이 먼저인 쪽
+            assert first["total"] == tot_i and first["old"] is True, first
+            FX._CACHE.clear()
+            rq2 = FX.rollup(swp, inner)                                               # 순서가 바뀌어도 다 세면 같은 값
+            assert _rows(rq2) == acc_i and rq2["total"] == tot_i and not rq2["partial"], rq2
             FX._CACHE.clear()
             rn = FX.rollup(fdir, inner, budget=0.0)                                   # 새 목록도 상한을 지킨다
             assert rn["partial"] is True
