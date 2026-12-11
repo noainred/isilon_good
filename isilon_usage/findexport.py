@@ -511,10 +511,11 @@ def plan(scan_id: int, root: str, found_dir: str, fi: dict, sub: str, pidx, get)
     title = ""
     if fmt != "csv":                        # 스크립트의 머리말에 적는 글 — 표에는 쓰지 않는다
         pats = fi.get("patterns") or []
-        title = "스캔 #%d %s%s%s" % (
+        title = "스캔 #%d %s%s%s%s" % (
             int(scan_id), root,
             (" · 이름 " + ff.pattern_label(pats[pidx])) if pidx is not None and pidx < len(pats) else "",
-            (" · " + ff.period_text(fi["period"])) if fi.get("period") else "")
+            (" · " + ff.period_text(fi["period"])) if fi.get("period") else "",
+            (" · 제외할 이름 %d개" % len(fi["exclude"])) if fi.get("exclude") else "")     # 2.12.0
     guard = _flag(get("guard"), True)
     split = {}
     if every:                               # 파일 수가 상한을 넘을 요청은 만들기 전에 사유와 함께 거절한다(끊긴 ZIP 을 주지 않는다)

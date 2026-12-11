@@ -53,6 +53,7 @@ from . import mounts as mountsmod
 from . import finddelete as finddelmod
 from . import finddry as finddrymod
 from . import findexport as findexpmod
+from . import findext as findextmod
 from . import findsave as findsavemod
 from . import findfiles as findmod
 from . import pkgfiles
@@ -1594,6 +1595,7 @@ class ScanController:
         try:
             self.findsave.stop_all(5.0)     # 서버에 저장하던 파일은 끝까지 쓰지 못했다 — 임시 파일을 지우고 멈춘다
             self.finddry.stop_all(5.0)
+            findextmod.stop_all(5.0)        # 확장자별 합을 세던 작업(센 단위까지는 남아 있다 — 다시 켠 뒤 이어 센다)
             self.finddel.shutdown()         # 파일을 지우는 중이면 깨끗이 멈춘다 — 승인 때 켠 작업만 다시 켠 뒤 이어 한다
         except Exception:   # noqa: BLE001
             pass
@@ -3661,6 +3663,8 @@ class ScanController:
                                        "bytes": int(f_.get("bytes") or 0), "parts": int(f_.get("parts") or 0),
                                        "patterns": f_.get("patterns") or (find or {}).get("spec", {}).get("patterns"),
                                        "err": f_.get("err"), "ok": f_.get("ok", True) is not False,
+                                       # 제외할 이름(2.12.0) — 실제로 쓴 것(재개는 처음 조건의 것). 도는 중의 값에는 없다
+                                       "exclude": f_.get("exclude") if isinstance(f_.get("exclude"), list) else None,
                                        "lost": int(f_.get("lost") or 0), "complete": bool(complete)})
 
                 def _prog(p):
@@ -3983,7 +3987,8 @@ class ScanController:
         order = sorted(range(len(pats)), key=lambda i: (-(n[i] if i < len(n) else 0), i))
         names = [{"name": findmod.pattern_label(pats[i]), "n": int(n[i]) if i < len(n) else 0,
                   "bytes": nb[i] if nb is not None else None} for i in order[:self.FIND_NOTICE_NAMES]]
-        cond = findmod.spec_text({"patterns": pats, "period": fi.get("period"), "list": not fi.get("count_only")})
+        cond = findmod.spec_text({"patterns": pats, "period": fi.get("period"), "list": not fi.get("count_only"),
+                                  "exclude": fi.get("exclude")})
         total, nbytes, complete = int(fi.get("total") or 0), int(fi.get("bytes") or 0), bool(fi.get("complete"))
         return {"condition": cond, "total": total, "bytes": nbytes,
                 "text": "찾은 파일 %s개(%s%s) · %s" % ("{:,}".format(total), _human_bytes(nbytes),
@@ -4806,6 +4811,7 @@ class ScanController:
         try:
             self.findsave.stop_all(5.0)     # 서버에 저장하던 파일은 임시 파일을 지우고 멈춘다(다시 켠 뒤 사람이 다시 한다)
             self.finddry.stop_all(5.0)
+            findextmod.stop_all(5.0)        # 확장자별 합을 세던 작업(센 단위까지는 남아 있다 — 다시 켠 뒤 이어 센다)
             self.finddel.shutdown()         # 파일을 지우는 중이면 묶음을 끝내고 멈춘다(다시 켠 뒤 사람이 이어 한다)
         except Exception:  # noqa: BLE001
             pass
@@ -5205,7 +5211,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 })
                 return
 
-            if path.startswith("/api/find/"):   # 파일 찾기 결과(읽기 전용) — 요약·폴더별 묶음·목록·내려받기
+            # 파일 찾기 결과(읽기 — 스캔 대상에는 쓰지 않는다) — 요약·폴더별 묶음·목록·확장자별·내려받기.
+            # 확장자별(/api/find/ext)은 2.11.0 까지 만든 목록이면 뒤에서 그 목록을 한 번 읽어 세고, 결과를 목록 폴더의 곁 파일
+            # (ext.jsonl — 이 프로그램이 만든 목록 폴더 안, 목록마다 한 번)에 남긴다. 로그인 없이도 시작된다(읽기 화면의 일부).
+            if path.startswith("/api/find/"):
                 self._find_api(mconn, path, qs)
                 return
 
@@ -5939,7 +5948,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             "status": r.get("status"), "started_at": r.get("started_at"),
                             "finished_at": r.get("finished_at"), "total": fi["total"],
                             "complete": fi["complete"], "patterns": fi["patterns"],
-                            "period": fi.get("period"), "period_only": bool(fi.get("period_only"))})
+                            "period": fi.get("period"), "period_only": bool(fi.get("period_only")),
+                            "exclude": list(fi.get("exclude") or [])})
             out.sort(key=lambda x: -int(x["scan_id"]))
             self._send_json({"ok": True, "scans": out})
             return
@@ -6034,6 +6044,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             base.update(path=sub, direct=res["direct"], children=res["children"], rest=res["rest"],
                         total=res["total"], partial=res["partial"],
                         parent=(os.path.dirname(sub.rstrip("/")) if sub != root else None))
+            self._send_json(base)
+            return
+        if path == "/api/find/ext":
+            # 확장자별 합(2.12.0) — 이 폴더 아래(하위 포함)에서 찾은 파일을 확장자로 묶은 수·크기. 범위·이름 좁히기는
+            # 폴더별 묶음·목록과 같은 인자(path · pi)를 쓴다. sort=n(수가 많은 순, 기본)|b(크기가 큰 순)
+            res = findextmod.rollup(fdir, sub, pidx, qs.get("sort", ["n"])[0])
+            base.update(res, path=sub)
             self._send_json(base)
             return
         if path == "/api/find/list":

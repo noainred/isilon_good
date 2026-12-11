@@ -1,4 +1,4 @@
-"""findfiles — 스캔하면서 파일 찾기(2.1.0 이름 · 2.5.0 기간).
+"""findfiles — 스캔하면서 파일 찾기(2.1.0 이름 · 2.5.0 기간 · 2.12.0 제외할 이름 · 확장자별 합계).
 
 용량 스캔(pscan)이 폴더를 훑는 김에 파일 이름을 '찾는 이름' 목록과 견줘, 맞는 파일의 목록을 지정한 폴더에 남긴다.
 따로 한 번 더 훑지 않는다(이름 비교만 더한다).
@@ -6,6 +6,10 @@
 기간 조건(2.5.0): 파일의 시각(수정된 · 생성된 · 변경된)이 시작~끝 사이인 파일만 남긴다. 이름 조건과 함께 주면 둘 다
 맞는 파일만, 기간만 주면 이름과 상관없이 찾는다(그때 '찾는 이름'은 ``*`` 하나로 둔다 — 합계·목록의 모양이 같게).
 수정·변경 시각은 스캔이 이미 읽은 값으로 견주고, 생성 시각만 파일마다 한 번 더 묻는다(ftimes.py).
+
+제외할 이름(2.12.0): 조건에 맞아도 이름이 '제외할 이름' 중 하나에 맞으면 찾지 않는다(``*.log`` · ``Thumbs.db``).
+이름 규칙은 찾을 이름과 같다(``*`` ``?`` 만 와일드카드). 언제나 이름 전체로 견주고 **대소문자는 구분하지 않는다**
+(``*.log`` 는 ``.LOG`` 도 뺀다) — 확장자별 합계가 대소문자를 묶어 세는 것과 같은 기준이라, 제외한 확장자가 표에 남지 않는다.
 
 규모(훑는 파일 수십억 · 찾은 파일 수억)를 전제로 한 설계:
   * 찾은 목록은 **워커(프로세스)가 작업 단위마다 따로** 조각 파일로 쓴다 — 코디네이터·단일 DB 를 거치지 않는다
@@ -21,6 +25,7 @@
   {"d": "단위 루트 기준 폴더", "k": 블록 번호, "c": [[찾는 이름 번호, 수, 바이트]…]}   ← 아래 줄들이 속한 폴더와 그 묶음의 합
   ["이름", 크기, 수정 시각, 소유자 uid, 찾는 이름 번호, "f|l|o"]   ← 찾은 항목(f 일반 파일 · l 심볼릭 링크 · o 그 밖)
   기간의 기준이 생성(b·mb)·변경(c) 시각이면 끝에 그 시각을 하나 더 적는다(생성 시각을 모르면 0) — 화면·CSV 의 둘째 시각.
+  폴더 머리줄의 "y": [[찾는 이름 번호, 확장자, 수, 바이트]…] 는 그 묶음의 확장자별 합(2.12.0 — 없으면 예전 목록).
 경로를 단위 루트 기준으로 적으므로 분산 마운트로 훑어도 내용이 같다(단위의 논리 경로는 장부에 있다).
 폴더 머리줄에 그 묶음의 합을 적어 두므로, 폴더별 묶음·쪽 넘김은 항목 줄을 풀지 않고 머리줄만 읽는다.
 """
@@ -32,6 +37,7 @@ import re
 import stat as _stat
 import threading
 import time
+import zlib
 
 from . import ftimes as _ftimes
 
@@ -55,11 +61,25 @@ BASES = ("m", "b", "mb", "c")    # 기간의 기준: 수정된 시각 · 생성�
 BASIS_KO = {"m": "수정된", "b": "생성된", "mb": "수정되었거나 생성된", "c": "변경된"}
 EXTRA_KO = {"b": "생성된 시각", "mb": "생성된 시각", "c": "변경된 시각"}   # 목록에 함께 적는 둘째 시각의 이름
 MAX_EPOCH = 10 ** 11             # 기간 시각의 상한(초) — 그 너머는 잘못 적은 값으로 본다
+MAX_EXCLUDES = 64                # 제외할 이름 수(2.12.0)
+
+# 확장자별 합계(2.12.0) — 찾은 파일을 확장자로 묶어 수·바이트를 함께 남긴다(화면의 '확장자별').
+EXT_MAX_LEN = 12                 # 마지막 점 뒤가 이보다 길면 확장자로 보지 않는다(이름의 일부)
+EXT_NONE = ""                    # 확장자 없음(점이 없음 · 점으로 시작 · 점으로 끝남 · 확장자로 볼 수 없는 꼬리)
+EXT_NUM = "#"                    # 글자 없이 숫자·기호뿐인 꼬리(.1 · .001 · .20261201) — 종류가 끝없이 늘어 하나로 묶는다
+EXT_REST = "*"                   # 종류가 너무 많아 따로 세지 못한 나머지
+EXT_DIR_MAX = 200                # 폴더 묶음 하나(머리줄)에 따로 적는 확장자 종류 수 — 넘으면 수가 적은 것을 나머지로
+EXT_UNIT_MAX = 500               # 작업 단위 하나가 따로 세는 종류 수 — 넘으면 새로 나온 것을 나머지로(메모리·장부 상한)
+EXT_ROWS_MAX = EXT_UNIT_MAX + MAX_PATTERNS   # 한 줄(머리줄·장부·곁 파일)에서 읽는 확장자별 합의 줄 수 상한(나머지 묶음은 이름마다 하나)
 
 # 찾은 파일 지우기(finddelete.py)가 같은 폴더에 남기는 파일 — 조각마다 줄별 결과(<조각>.del), 작업 상태, 작업 기록
 DEL_EXT = ".del"
 DEL_JOB = "delete_job.json"
 DEL_LOG = "delete_log.jsonl"
+# 확장자별 보기(findext.py)가 예전 목록(2.12.0 이전 — 확장자별 합이 적혀 있지 않다)을 세어 단위마다 한 줄 남기는 곁 파일
+EXT_SIDE = "ext.jsonl"
+# 조각 파일을 읽다가 날 수 있는 오류 — 없음·권한·끊김(OSError) · 끝이 잘림(EOFError) · 압축이 깨짐(zlib.error — OSError 가 아니다)
+READ_ERRORS = (OSError, EOFError, zlib.error)
 
 # 이 프로그램이 저장 폴더에 만드는 파일 이름 — 정리(새 스캔·임시 파일 청소·스캔 기록 삭제)는 이 이름만 지운다
 _OURS_RX = re.compile(r"^(?:(?:u\d+|s\d+|root)\.(?:jsonl\.gz(?:\.tmp|\.filter\.tmp)?|del)|summary\.json\.tmp"
@@ -67,7 +87,7 @@ _OURS_RX = re.compile(r"^(?:(?:u\d+|s\d+|root)\.(?:jsonl\.gz(?:\.tmp|\.filter\.t
 
 
 def is_ours(name: str) -> bool:
-    return name in (MANIFEST, SPEC, SUMMARY, DEL_JOB, DEL_LOG) or _OURS_RX.match(name) is not None
+    return name in (MANIFEST, SPEC, SUMMARY, DEL_JOB, DEL_LOG, EXT_SIDE) or _OURS_RX.match(name) is not None
 
 
 def has_delete_records(found_dir: str) -> bool:
@@ -161,13 +181,23 @@ def bulk_root_why(spec):
     return BULK_ROOT_WHY if period_only(spec) else None
 
 
+def exclude_of(spec) -> list:
+    """저장돼 있던 조건의 '제외할 이름'(2.12.0) — 없거나 읽지 못하는 값은 빈 목록(예전 조건에는 없다)."""
+    ex = spec.get("exclude") if isinstance(spec, dict) else None
+    if not isinstance(ex, (list, tuple)):
+        return []
+    return [x for x in ex if isinstance(x, str) and x][:MAX_EXCLUDES]
+
+
 def spec_text(spec) -> str:
-    """찾는 조건을 한 줄로(기록·스크립트 머리말) — 예: '이름 3개 · 2026-12-01 00:00:00 이후에 수정된'."""
+    """찾는 조건을 한 줄로(기록·스크립트 머리말) — 예: '이름 3개 · 2026-12-01 00:00:00 이후에 수정된 · 제외할 이름 2개'."""
     if not isinstance(spec, dict):
         return ""
     per = _period_of(spec)
     names = "모든 이름" if period_only(spec) else "이름 %d개" % len(spec.get("patterns") or [])
-    return names + ((" · " + period_text(per)) if per else "") + (" · 목록 없이 수·용량만" if count_only(spec) else "")
+    ex = exclude_of(spec)
+    return (names + ((" · " + period_text(per)) if per else "") + ((" · 제외할 이름 %d개" % len(ex)) if ex else "")
+            + (" · 목록 없이 수·용량만" if count_only(spec) else ""))
 
 
 def pattern_label(p) -> str:
@@ -194,9 +224,11 @@ def normalize_spec(raw):
 
     raw: {"patterns": [이름…] 또는 줄바꿈으로 나눈 문자열, "case": 대소문자 구분(기본 True),
           "mode": "exact"(이름 전체) | "contains"(이름에 들어 있음), "period": 기간 조건(normalize_period, 없어도 된다),
-          "list": False 면 목록 없이 수·용량만 센다(2.7.0 — 파일마다의 줄을 쓰지 않고 폴더별 합계만 남긴다)}.
+          "list": False 면 목록 없이 수·용량만 센다(2.7.0 — 파일마다의 줄을 쓰지 않고 폴더별 합계만 남긴다),
+          "exclude": [제외할 이름…] 또는 줄바꿈으로 나눈 문자열(2.12.0 — 조건에 맞아도 이 이름에 맞으면 찾지 않는다.
+          언제나 이름 전체로 견주고 대소문자는 구분하지 않는다 — "case" 는 찾을 이름에만 쓴다)}.
     이름과 기간을 둘 다 주면 둘 다 맞는 파일만 찾는다. 기간만 주면 이름과 상관없이 찾는다(찾는 이름 = ``*`` 하나).
-    찾을 이름도 기간도 없으면 (None, None).
+    찾을 이름도 기간도 없으면 (None, None) — 제외할 이름만 적었으면 오류(무엇을 찾을지가 없다).
     """
     if not raw:
         return None, None
@@ -234,8 +266,13 @@ def normalize_spec(raw):
             return None, "‘이름에 들어 있을 때’는 글자를 2자 이상 적어야 합니다: %s" % p
         if p not in out:
             out.append(p)
+    excl, xerr = _normalize_exclude(raw.get("exclude"))
+    if xerr:
+        return None, xerr
     if not out:
         if period is None:
+            if excl:
+                return None, "제외할 이름만으로는 찾을 수 없습니다 — 찾을 이름이나 기간을 함께 적어 주세요"
             return None, None
         out = [ALL_NAMES]
     if len(out) > MAX_PATTERNS:
@@ -247,7 +284,40 @@ def normalize_spec(raw):
         spec["period"] = period
     if raw.get("list") is False:            # 목록 없이 수·용량만(2.7.0) — 켰을 때만 적는다(예전 조건과 같은 모양)
         spec["list"] = False
+    if excl:                                # 제외할 이름(2.12.0) — 적었을 때만 적는다(예전 조건과 같은 모양)
+        spec["exclude"] = excl
     return spec, None
+
+
+def _normalize_exclude(raw):
+    """'제외할 이름'을 정리한다 → (목록, 오류 문장 또는 None). 이름 규칙은 찾을 이름과 같다(경로가 아니라 파일 이름)."""
+    if raw is None or raw == "" or raw == []:
+        return [], None
+    if isinstance(raw, str):
+        raw = raw.split("\n")
+    if not isinstance(raw, (list, tuple)):
+        return [], "제외할 이름 목록이 올바르지 않습니다"
+    out: list = []
+    seen: set = set()
+    for p in raw:
+        if not isinstance(p, str):
+            return [], "제외할 이름 목록이 올바르지 않습니다"
+        p = p.strip()
+        if not p:
+            continue
+        if len(p) > MAX_PATTERN_LEN:
+            return [], "제외할 이름이 너무 깁니다(%d자까지): %s…" % (MAX_PATTERN_LEN, p[:30])
+        if "/" in p or "\x00" in p or "\n" in p or "\r" in p:
+            return [], ("제외할 이름에는 / 를 쓸 수 없습니다 — 경로가 아니라 파일 이름만 적습니다"
+                        "(폴더는 ‘제외할 디렉터리’에 적습니다): %s" % p)
+        if not p.replace("*", "").replace("?", "") and "*" in p:     # 찾을 이름의 '모든 이름'과 같은 기준
+            return [], "모든 파일을 제외하는 이름(%s)은 쓸 수 없습니다" % p
+        if p.lower() not in seen:           # 대소문자를 구분하지 않고 견주므로 *.log 와 *.LOG 는 같은 줄이다(먼저 적은 것만 둔다)
+            seen.add(p.lower())
+            out.append(p)
+    if len(out) > MAX_EXCLUDES:
+        return [], "제외할 이름은 %d개까지 적을 수 있습니다" % MAX_EXCLUDES
+    return out, None
 
 
 def _rx(p: str) -> str:
@@ -308,17 +378,39 @@ def _glob_fn(p: str, contains: bool):
 def compile_matcher(spec):
     """이름 → 맞은 '찾는 이름'의 번호(없으면 -1)를 돌려주는 함수.
 
+    '제외할 이름'(2.12.0)이 있으면 찾는 이름에 맞은 파일만 한 번 더 견줘, 제외할 이름에 맞으면 -1 로 돌린다
+    (기간만으로 찾을 때는 모든 파일을 견준다 — 이름 비교 한 번이 더 든다). 부르는 쪽(스캔 워커)은 바뀌지 않는다.
+    제외는 언제나 이름 전체로, 대소문자를 구분하지 않고 견준다("case" 는 찾을 이름에만 쓴다).
+    """
+    case = spec.get("case", True) is not False
+    excl = exclude_of(spec)
+    drop = _compile_names(excl, False, False) if excl else None
+    if [str(x) for x in spec["patterns"]] == [ALL_NAMES]:
+        if drop is None:
+            return lambda name: 0           # 기간만으로 찾기 — 이름은 견주지 않는다
+        return lambda name: -1 if drop(name) >= 0 else 0
+    keep = _compile_names(spec["patterns"], case, spec.get("mode") == "contains")
+    if drop is None:
+        return keep
+
+    def match(name):
+        i = keep(name)
+        if i >= 0 and drop(name) >= 0:
+            return -1
+        return i
+    return match
+
+
+def _compile_names(names, case: bool, contains: bool):
+    """이름 목록 하나를 견주는 함수: 이름 → 맞은 이름의 번호(없으면 -1).
+
     파일마다 불리므로 싼 길부터 본다: 와일드카드 없는 이름은 사전 조회 한 번, ``*.locked`` 처럼 앞·뒤에 ``*`` 하나만
     있는 이름은 끝/앞 글자 비교, ``*`` 가 하나 이하인 나머지는 정규식 하나로 묶어 한 번에, ``*`` 가 둘 이상이면
     되돌아가지 않는 조각 찾기(_glob_fn)로 견준다. 여러 이름에 맞아도 하나로만 센다
     (정확한 이름 → 끝 글자 → 앞 글자 → 부분 문자열 → 별 하나 이하 와일드카드 → 별 둘 이상 순).
     대소문자를 구분하지 않을 때는 이름과 찾는 이름을 모두 소문자로 바꿔 견준다(모든 길이 같은 규칙).
     """
-    case = spec.get("case", True) is not False
-    pats = [p if case else p.lower() for p in spec["patterns"]]
-    if pats == [ALL_NAMES]:
-        return lambda name: 0               # 기간만으로 찾기 — 이름은 견주지 않는다
-    contains = spec.get("mode") == "contains"
+    pats = [p if case else p.lower() for p in names]
     exact: dict = {}
     subs: list = []
     sufs: list = []
@@ -387,13 +479,78 @@ _MATCHERS: dict = {}
 
 def cached_matcher(spec):
     """프로세스마다 한 번만 컴파일한다(워커는 단위마다 같은 조건으로 불린다)."""
-    key = json.dumps([spec["patterns"], bool(spec.get("case", True)), spec.get("mode")], sort_keys=True)
+    key = json.dumps([spec["patterns"], bool(spec.get("case", True)), spec.get("mode"), exclude_of(spec)],
+                     sort_keys=True)
     fn = _MATCHERS.get(key)
     if fn is None:
         if len(_MATCHERS) > 32:
             _MATCHERS.clear()
         fn = _MATCHERS[key] = compile_matcher(spec)
     return fn
+
+
+_EXT_OK = frozenset("_-+~$")          # 글자·숫자 말고 확장자에 올 수 있는 기호
+_EXT_MEMO: dict = {}
+
+
+def _ext_norm(e: str) -> str:
+    """마지막 점 뒤의 글(길이 1~EXT_MAX_LEN) → 확장자 이름. 글자·숫자·몇몇 기호만으로 된 것만 확장자로 본다
+    (공백·괄호·깨진 글자가 섞이면 이름의 일부다). 글자가 하나도 없으면(.1 · .001 · .2026-12-01) 한 묶음으로 둔다."""
+    alpha = False
+    for c in e:
+        if c.isalpha():
+            alpha = True
+        elif not (c.isdigit() or c in _EXT_OK):
+            return EXT_NONE
+    if not alpha:
+        return EXT_NUM
+    low = e.lower()
+    if low != e:                        # 소문자로 바꾸면 글자 수가 달라지는 글자가 있다(İ → i + 붙는 점) — 그런 꼬리는 확장자로 보지 않는다
+        if len(low) > EXT_MAX_LEN:
+            return EXT_NONE
+        for c in low:
+            if not (c.isalpha() or c.isdigit() or c in _EXT_OK):
+                return EXT_NONE
+    return low
+
+
+def ext_of(name: str) -> str:
+    """파일 이름 → 확장자(소문자 — ``.JPG`` 와 ``.jpg`` 는 한 종류). 마지막 점 뒤만 본다(``a.tar.gz`` → ``gz``).
+    확장자가 없으면 EXT_NONE, 숫자뿐이면 EXT_NUM. 스캔이 쓰는 쪽과 예전 목록을 읽는 쪽이 이 함수 하나를 쓴다."""
+    i = name.rfind(".")
+    if i <= 0:                          # 점이 없거나 점으로 시작한다(.bashrc)
+        return EXT_NONE
+    e = name[i + 1:]
+    if not e or len(e) > EXT_MAX_LEN:
+        return EXT_NONE
+    r = _EXT_MEMO.get(e)
+    if r is None:
+        r = _ext_norm(e)
+        if len(_EXT_MEMO) >= 8192:      # 꼬리가 제각각인 이름이 쏟아져도 끝없이 쌓지 않는다
+            _EXT_MEMO.clear()
+        _EXT_MEMO[e] = r
+    return r
+
+
+def ext_ok(x) -> bool:
+    """스캔이 적을 수 있는 확장자 이름인가 — 묶음 셋(없음·숫자뿐·나머지)이거나, 글자·숫자·몇몇 기호로 된 12자 이하의 소문자."""
+    if x in (EXT_NONE, EXT_NUM, EXT_REST):
+        return True
+    return isinstance(x, str) and len(x) <= EXT_MAX_LEN and _ext_norm(x) == x
+
+
+def ext_rows(y) -> list:
+    """머리줄·장부·곁 파일에 적힌 확장자별 합 → 믿을 수 있는 줄만 [(이름 번호, 확장자, 수, 바이트)…].
+    스캔이 적을 수 있는 모양만 받는다 — 줄 수는 EXT_ROWS_MAX 까지, 확장자는 ext_ok 인 것만(깨졌거나 손댄 파일이 화면에
+    엉뚱한 글을 내거나 메모리를 끝없이 쓰게 하지 못한다)."""
+    out = []
+    if isinstance(y, list):
+        for r in y[:EXT_ROWS_MAX]:
+            if (isinstance(r, list) and len(r) == 4 and type(r[0]) is int and isinstance(r[1], str)
+                    and type(r[2]) is int and type(r[3]) is int and 0 <= r[0] < MAX_PATTERNS and r[2] > 0 and r[3] >= 0
+                    and ext_ok(r[1])):
+                out.append((r[0], r[1], r[2], r[3]))
+    return out
 
 
 def _typ(mode: int) -> str:
@@ -470,6 +627,7 @@ class UnitWriter:
         npat = len(spec["patterns"])
         self.n = [0] * npat
         self.b = [0] * npat
+        self.x: dict = {}                              # 확장자별 합 {(이름 번호, 확장자): [수, 바이트]} — 2.12.0
         self.err = None
         self._fh = None
         self._lock = threading.Lock()
@@ -484,17 +642,40 @@ class UnitWriter:
         → 블록(같은 폴더의 다음 조각·cancel 에 다시 넘긴다)."""
         if not items:
             return blk
-        agg: dict = {}
+        # 파일마다 도는 곳 — 확장자별로 한 번만 더하고(이름 번호별 합은 그것을 더해 얻는다), 자주 나오는 꼬리는
+        # 함수를 부르지 않고 기억해 둔 값을 쓴다(ext_of 와 같은 답 — 기억에 없을 때만 부른다).
+        by: dict = {}                               # {이름 번호: {확장자: [수, 바이트]}}
+        memo = _EXT_MEMO
+        lp = xd = None
         for it in items:
-            a = agg.get(it[4])
+            pi = it[4]
+            if pi != lp:
+                lp = pi
+                xd = by.get(pi)
+                if xd is None:
+                    xd = by[pi] = {}
+            nm = it[0]
+            i = nm.rfind(".")
+            if i > 0:
+                e = memo.get(nm[i + 1:])
+                if e is None:
+                    e = ext_of(nm)
+            else:
+                e = EXT_NONE
+            a = xd.get(e)
             if a is None:
-                a = agg[it[4]] = [0, 0]
-            a[0] += 1
-            a[1] += it[1]
+                xd[e] = [1, it[1]]
+            else:
+                a[0] += 1
+                a[1] += it[1]
+        agg = {pi: [sum(a[0] for a in xd.values()), sum(a[1] for a in xd.values())] for pi, xd in by.items()}
+        xg = {(pi, e): a for pi, xd in by.items() for e, a in xd.items()}   # 이 조각의 확장자별 합
+        if len(xg) > EXT_DIR_MAX:
+            xg = _ext_top(xg, EXT_DIR_MAX)
         with self._lock:
             if blk is None:
                 self._seq += 1
-                blk = [self._seq, False, {}]        # 번호, 파일에 적었는가, {이름 번호: [수, 바이트]}
+                blk = [self._seq, False, {}, {}]    # 번호, 파일에 적었는가, {이름 번호: [수, 바이트]}, {확장자 키: [수, 바이트]}
             cnt = blk[2]
             n, b = self.n, self.b
             for pi, a in agg.items():
@@ -505,10 +686,22 @@ class UnitWriter:
                 c[1] += a[1]
                 n[pi] += a[0]
                 b[pi] += a[1]
+            # 확장자별 합 — 단위의 종류 수 상한을 넘으면 새로 나온 종류는 '나머지'로 센다. 머리줄에도 그 이름으로 적어
+            # 머리줄을 모두 더한 값과 단위의 합(장부)이 종류마다 같게 둔다(어느 쪽으로 읽어도 같은 수).
+            xs, bx, ym = self.x, blk[3], {}
+            for k, a in xg.items():
+                if k not in xs and len(xs) >= EXT_UNIT_MAX and k[1] != EXT_REST:
+                    k = (k[0], EXT_REST)
+                for tgt in (xs, bx, ym):
+                    c = tgt.get(k)
+                    if c is None:
+                        c = tgt[k] = [0, 0]
+                    c[0] += a[0]
+                    c[1] += a[1]
             if self.err is None:
                 blk[1] = True                       # 쓰다 실패해도 일부 줄이 남을 수 있다 — 건너뛰면 걸러 내게 먼저 표시
                 try:
-                    self._write(blk, d, items, agg)
+                    self._write(blk, d, items, agg, ym)
                 except (OSError, ValueError) as e:
                     self.err = "%s: %s" % (type(e).__name__, e)
         return blk
@@ -519,14 +712,15 @@ class UnitWriter:
             if st.f_bavail * st.f_frsize < self.min_free:
                 raise OSError("저장 폴더 여유 공간 부족(%s)" % self.dir)
 
-    def _write(self, blk, d: str, items, agg) -> None:
+    def _write(self, blk, d: str, items, agg, ym) -> None:
         if self._fh is None:
             self._fh = gzip.open(self._tmp, "wb", compresslevel=GZ_LEVEL)
         self._chunks += 1
         if (self._chunks & 63) == 1:
             self._free_check()
         rel = d[len(self._base):] if d.startswith(self._base) else ("" if d == self.unit else d)
-        out = [json.dumps({"d": rel, "k": blk[0], "c": [[pi, a[0], a[1]] for pi, a in sorted(agg.items())]})]
+        out = [json.dumps({"d": rel, "k": blk[0], "c": [[pi, a[0], a[1]] for pi, a in sorted(agg.items())],
+                           "y": [[k[0], k[1], a[0], a[1]] for k, a in sorted(ym.items())]})]
         for it in (() if self.nolist else items):       # 목록 없이: 폴더별 합계(머리줄)만 — 하위 폴더별 표는 그대로 나온다
             row = [it[0], it[1], it[2], it[3], it[4], _typ(it[5])]
             if len(it) > 6 and it[6] >= 0:
@@ -543,6 +737,14 @@ class UnitWriter:
                 self.n[pi] -= c[0]
                 self.b[pi] -= c[1]
             blk[2].clear()                          # 같은 블록을 두 번 버려도 한 번만 뺀다
+            for k, c in blk[3].items():             # 확장자별 합에서도 뺀다(센 수와 같이 움직인다)
+                t = self.x.get(k)
+                if t is not None:
+                    t[0] -= c[0]
+                    t[1] -= c[1]
+                    if t[0] <= 0:
+                        del self.x[k]
+            blk[3].clear()
             if blk[1]:
                 self._cancel.add(blk[0])
 
@@ -567,8 +769,8 @@ class UnitWriter:
             raise
 
     def close(self):
-        """단위 끝 — 조각 파일을 닫는다 → {"n", "b", "file"(임시 이름 또는 None), "err", "part", "lost"(목록에 못 남긴 수)}
-        / 찾은 것도 오류도 없으면 None."""
+        """단위 끝 — 조각 파일을 닫는다 → {"n", "b", "file"(임시 이름 또는 None), "err", "part", "lost"(목록에 못 남긴 수),
+        "y"(확장자별 합 [[이름 번호, 확장자, 수, 바이트]…] — 2.12.0)} / 찾은 것도 오류도 없으면 None."""
         with self._lock:
             fh, self._fh = self._fh, None
             total = sum(self.n)
@@ -591,7 +793,8 @@ class UnitWriter:
             if total <= 0 and not err:
                 return None
             return {"n": list(self.n), "b": list(self.b), "file": (self.part + PART_EXT + TMP_EXT) if keep else None,
-                    "err": err, "part": self.part, "lost": 0 if keep else max(0, total)}
+                    "err": err, "part": self.part, "lost": 0 if keep else max(0, total),
+                    "y": [[k[0], k[1], a[0], a[1]] for k, a in sorted(self.x.items()) if a[0] > 0]}
 
     def abort(self) -> None:
         """단위가 예외로 끝났다 — 쓰던 조각을 닫고 지운다(결과는 어차피 받아들여지지 않는다)."""
@@ -603,6 +806,19 @@ class UnitWriter:
             except (OSError, ValueError):
                 pass
             _rm(self._tmp)
+
+
+def _ext_top(xg: dict, cap: int) -> dict:
+    """확장자별 합에서 수가 많은 cap 종류만 남기고 나머지는 이름 번호별 '나머지'로 합친다(합계는 그대로)."""
+    order = sorted(xg.items(), key=lambda kv: (-kv[1][0], kv[0]))
+    out = dict(order[:cap])
+    for k, a in order[cap:]:
+        r = out.get((k[0], EXT_REST))
+        if r is None:
+            r = out[(k[0], EXT_REST)] = [0, 0]
+        r[0] += a[0]
+        r[1] += a[1]
+    return out
 
 
 def _rm(path: str) -> None:
@@ -645,6 +861,9 @@ class Collector:
             out["period"] = per
         if count_only(spec):
             out["list"] = False
+        ex = exclude_of(spec)
+        if ex:                              # 제외할 이름(2.12.0) — 재개도 처음 조건의 것을 쓴다(spec.json)
+            out["exclude"] = ex
         return out
 
     def _zero(self) -> None:
@@ -836,6 +1055,9 @@ class Collector:
             ent["x"] = lost
         if err:
             ent["e"] = str(err)[:300]
+        y = [list(r) for r in ext_rows(res.get("y")) if r[0] < len(n)]
+        if y:                               # 확장자별 합(2.12.0) — 화면의 '확장자별'이 단위 전체를 조각을 열지 않고 더한다
+            ent["y"] = y
         try:
             self._pending.append((json.dumps(ent) + "\n").encode("ascii"))
         except ValueError as e:
@@ -850,7 +1072,7 @@ class Collector:
     def summary(self) -> dict:
         return {"patterns": list(self.spec["patterns"]), "case": self.spec["case"], "mode": self.spec["mode"],
                 "period": self.spec.get("period"), "list": not count_only(self.spec),
-                "dir": self.dir, "n": list(self.n), "b": list(self.b), "total": sum(self.n),
+                "exclude": exclude_of(self.spec), "dir": self.dir, "n": list(self.n), "b": list(self.b), "total": sum(self.n),
                 "bytes": sum(self.b), "parts": self.parts, "err": self.err, "lost": self.lost,
                 "per_top": [{"path": k_, "n": v[0], "b": v[1]} for k_, v in sorted(self.per_top.items())]}
 
@@ -890,8 +1112,35 @@ def _man_key(found_dir: str):
         return None
 
 
+_Y_MARK = b', "y": [['                # 장부 줄에서 확장자별 합이 시작하는 자리(글 안의 따옴표는 \\" 로 적히므로 글 안에는 나오지 않는다)
+
+
+def _man_line(raw: bytes):
+    """장부의 한 줄 → dict(못 읽으면 None). 확장자별 합("y")은 줄의 맨 끝에 적히고 단위마다 수백 줄일 수 있어 풀지 않는다 —
+    그 앞까지만 풀고 "y" 에는 True 를 둔다(있다는 표시). 스캔이 도는 동안 장부는 단위가 끝날 때마다 바뀌고 그때마다 화면
+    요청이 장부를 처음부터 다시 읽으므로, 여기서 푸는 양이 요청의 비용이 된다."""
+    i = raw.find(_Y_MARK)
+    if i > 0 and raw.rstrip().endswith(b"]]}"):
+        try:
+            e = json.loads((raw[:i] + b"}").decode("ascii"))
+            if isinstance(e, dict):
+                e["y"] = True
+                return e
+        except ValueError:
+            pass
+    try:
+        e = json.loads(raw.decode("ascii"))
+    except ValueError:
+        return None
+    if isinstance(e, dict) and "y" in e and not isinstance(e["y"], list):
+        e.pop("y")
+    return e
+
+
 def read_manifest(found_dir: str) -> list:
-    """장부 → 단위별 마지막 줄만 [{"u","p","t","r","f","n","b","x"(목록에 못 남긴 수),"e"(오류)}] (값이 0 인 줄 제외)."""
+    """장부 → 단위별 마지막 줄만 [{"u","p","t","r","f","n","b","x"(목록에 못 남긴 수),"e"(오류),"yi"}] (값이 0 인 줄 제외).
+    확장자별 합("y", 2.12.0)은 단위마다 수백 줄일 수 있어 여기에 기억해 두지 않는다 — 그 줄의 번호("yi", 없으면 None)만
+    남기고, 확장자별 보기(findext)가 필요한 줄만 다시 읽는다."""
     path = os.path.join(found_dir, MANIFEST)
     key = _man_key(found_dir)
     if key is None:
@@ -903,14 +1152,14 @@ def read_manifest(found_dir: str) -> list:
     last: dict = {}
     try:
         with open(path, "rb") as fh:
-            for raw in fh:
-                try:
-                    e = json.loads(raw.decode("ascii"))
-                except ValueError:
+            for ln, raw in enumerate(fh):
+                e = _man_line(raw)
+                if e is None:
                     continue                          # 쓰다 끊긴 줄
                 if not (isinstance(e, dict) and "u" in e and _ints(e.get("n")) and _ints(e.get("b"))
                         and len(e["n"]) == len(e["b"]) and isinstance(e.get("p"), str)):
                     continue
+                e["yi"] = ln if e.pop("y", None) is not None else None
                 f = e.get("f")
                 if f is not None and not (isinstance(f, str) and f.endswith(PART_EXT)
                                           and os.path.basename(f) == f and is_ours(f)):
@@ -960,7 +1209,7 @@ def read_summary(found_dir: str):
         lost += e["x"]
         err = err or e["e"]
     return {"patterns": spec["patterns"], "case": spec.get("case", True), "mode": spec.get("mode", "exact"),
-            "period": _period_of(spec), "list": not count_only(spec),
+            "period": _period_of(spec), "list": not count_only(spec), "exclude": exclude_of(spec),
             "dir": found_dir, "n": n, "b": b, "total": sum(n), "bytes": sum(b), "parts": parts, "err": err,
             "lost": lost, "complete": False}
 
@@ -1014,7 +1263,7 @@ def _child(path: str, base: str) -> str:
 
 
 def _head(raw: bytes):
-    """폴더 머리줄 → (단위 기준 폴더, [[이름 번호, 수, 바이트]…]) / 읽지 못하면 None."""
+    """폴더 머리줄 → (단위 기준 폴더, [[이름 번호, 수, 바이트]…], 확장자별 합 또는 None(예전 목록)) / 읽지 못하면 None."""
     try:
         rec = json.loads(raw.decode("ascii"))
     except ValueError:
@@ -1023,7 +1272,8 @@ def _head(raw: bytes):
         return None
     d = rec.get("d")
     c = rec.get("c")
-    return (d if isinstance(d, str) else ""), (c if isinstance(c, list) else ())
+    y = rec.get("y")
+    return (d if isinstance(d, str) else ""), (c if isinstance(c, list) else ()), (y if isinstance(y, list) else None)
 
 
 def _item(raw: bytes):
@@ -1058,7 +1308,7 @@ def _part_dirs(path: str, deadline=None):
             if raw[:1] == b"{":
                 h = _head(raw)
                 if h is not None:
-                    yield h
+                    yield h[0], h[1]
                 if deadline is not None and time.monotonic() > deadline:
                     raise _Budget()
 
@@ -1187,7 +1437,7 @@ def rollup(found_dir: str, path: str, pidx=None, budget: float = READ_BUDGET_SEC
                         _add(_child(d, path), cn, cb)
             except _Budget:
                 partial = True
-            except (OSError, EOFError, ValueError, TypeError, IndexError):
+            except READ_ERRORS + (ValueError, TypeError, IndexError):
                 pass
     base = path if path.endswith("/") else path + "/"
     order = sorted(kids.items(), key=lambda kv: (-kv[1][0], kv[0]))
@@ -1241,7 +1491,7 @@ def iter_found(found_dir: str, path: str, pidx=None, extra: bool = False):
                     yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5], extra_time(rec)
                 else:
                     yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5]
-        except (OSError, EOFError):
+        except READ_ERRORS:
             continue
 
 
@@ -1264,7 +1514,7 @@ def iter_picked(found_dir: str, picks):
                     yield f, i, d, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5]
                 if i >= last:
                     break
-        except (OSError, EOFError):
+        except READ_ERRORS:
             continue
 
 
@@ -1297,7 +1547,7 @@ def list_found(found_dir: str, path: str, pidx=None, offset: int = 0, limit: int
             if info is not None:
                 info["timeout"] = True
             return rows
-        except (OSError, EOFError):
+        except READ_ERRORS:
             continue
     return rows
 
@@ -1365,6 +1615,15 @@ def probe_dir(path: str, scan_roots=()) -> dict:
         return {"ok": True, "error": None, "free_bytes": st.f_bavail * st.f_frsize}
     except OSError as e:
         return {"ok": False, "error": "쓸 수 없습니다: %s" % e}
+
+
+def free_bytes(path: str):
+    """그 폴더가 있는 디스크의 빈 곳(바이트) — 알 수 없으면 None."""
+    try:
+        st = os.statvfs(path)
+        return st.f_bavail * st.f_frsize
+    except (OSError, AttributeError):
+        return None
 
 
 def remove_run_dir(found_dir: str) -> bool:
