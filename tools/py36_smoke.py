@@ -5,6 +5,7 @@
 여기서 3.6 문법으로 직접 돌린다. 압축해서 내려받기(2.8.0)의 포장 함수 — 표준 zipfile/gzip 이
 되감을 수 없는 흐름에 쓰는 방식이 판마다 조금씩 다르다(3.6 은 끝 기록에 서명을 붙이지 않는다). 그리고 서버에 저장(2.9.0)
 — 임시 이름으로 쓰고 제 이름으로 내놓는 길(새 파일로만 만들기 · 하드 링크 · 그만두기)을 실제 디스크에 써서 본다.
+줄 수로 나눠 담기(2.10.0) — 경계 표시(빈 바이트의 하위 클래스)와 번호 붙인 이름으로 ZIP 하나에 담는 길도 여기서 돌린다.
 
 직접 실행: python3 tools/py36_smoke.py
 """
@@ -80,6 +81,61 @@ def check_save(src, raw):
         shutil.rmtree(d, ignore_errors=True)
 
 
+def check_split():
+    """줄 수로 나눠 담기(2.10.0) — 항목 N개마다 번호 붙인 파일로, 전부를 ZIP 하나에. 나눈 것을 이으면 그대로다."""
+    assert isinstance(fx.NEXT, bytes) and not fx.NEXT and b"".join([b"a", fx.NEXT, b"b"]) == b"ab", "경계 표시"
+    head = "\ufeffH,크기\r\n"
+    rows = ["/mnt/nas01/p/파일%05d.log,%d\r\n" % (i, i) for i in range(2500)]
+    chunks = list(fx.csv_chunks(iter([head] + rows), 1000))
+    assert sum(1 for c in chunks if c is fx.NEXT) == 2, "경계 수"
+    info = {}
+    z = b"".join(fx.pack_zip(iter(chunks), "found_scan1.csv", head=head.encode("utf-8"), numbered=True, info=info))
+    zf = zipfile.ZipFile(io.BytesIO(z))
+    names = zf.namelist()
+    assert names == ["found_scan1_0001.csv", "found_scan1_0002.csv", "found_scan1_0003.csv"] and zf.testzip() is None, names
+    assert info == {"parts": 3}, info
+    parts = [zf.read(n).decode("utf-8") for n in names]
+    assert all(p.startswith(head) for p in parts), "파일마다 머리줄"
+    assert [p.count("\r\n") - 1 for p in parts] == [1000, 1000, 500], "파일마다 줄 수"
+    assert "".join(p[len(head):] for p in parts) == "".join(rows), "이은 내용"
+    assert all(i.extract_version == 20 for i in zf.infolist()), "보통 형식(ZIP64 아님)"
+    zf.close()
+    try:                                # 파일 수 상한 — 넘으면 멈춘다
+        b"".join(fx.pack_zip(iter(fx.csv_chunks(iter([head] + rows[:50]), 1)), "a.csv", numbered=True, max_parts=9))
+        raise AssertionError("상한을 넘겼는데 멈추지 않음")
+    except fx.TooManyParts:
+        pass
+    assert fx.split_arg("1000") == (1000, None) and fx.split_arg("1e3")[1] and fx.split_arg("")[0] == 0, "인자"
+    assert fx.split_why(10 ** 6, True, 100) and fx.split_why(10 ** 6, True, 101) is None, "상한 사유"
+    # 끝난 줄을 뺀 수(대부분 지운 목록의 남은 줄 내보내기) — 줄별 결과 파일의 바이트만 센다: 안 건드림 0 · 실패 4 · 확인 못 함 7 은 남은 줄
+    units0, read0 = fx.ff._units_for, fx.fdel.read_status
+    try:
+        fx.ff._units_for = lambda d, p, pi: iter([({"f": "a", "n": [6, 4]}, True, 10), ({"f": "b", "n": [5]}, False, 5),
+                                                  ({"f": "c", "n": [8]}, True, 3)])
+        fx.fdel.read_status = lambda d, f: {"a": bytes([1, 2, 3, 6, 0, 4, 7]), "b": b"", "c": bytes([1] * 6)}[f]
+        assert fx.split_left("/x", "/r", None) == (10 - 4) + 5 + 2, "끝난 줄을 뺀 수"
+    finally:
+        fx.ff._units_for, fx.fdel.read_status = units0, read0
+    assert "끝난 줄을 빼고도" in fx.split_why(10 ** 6, False, 100, True), "뺀 수의 사유"
+    # 계획대로 포장(내려받기·서버에 저장이 같이 쓰는 함수) — 디스크에 저장해도 같은 묶음
+    d = tempfile.mkdtemp(prefix="iu36split_")
+    try:
+        plan = {"name": "found_scan1.csv", "ctype": "text/csv", "pack": "zip", "fmt": "csv", "head": head.encode("utf-8"),
+                "lines": 1000, "open": lambda: fx.csv_chunks(iter([head] + rows), 1000)}
+        sv = fs.Saver()
+        r = sv.start(scan_id=1, found_dir=d, what="list", plan=plan, out_dir=os.path.join(d, "out"))
+        assert r["ok"] and r["save"]["lines"] == 1000, r
+        end = time.time() + 20
+        while time.time() < end and sv.status(d)["state"] == "running":
+            time.sleep(0.01)
+        st = sv.status(d)
+        assert st["state"] == "done" and st["parts"] == 3 and st["lines"] == 1000, st
+        with zipfile.ZipFile(st["file"]) as zf:
+            assert zf.namelist() == names and [zf.read(n).decode("utf-8") for n in names] == parts, "저장한 묶음"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     src = [b"".join(b"/mnt/nas01/p/file%07d.log,123\r\n" % (i * 10 + k) for k in range(10)) for i in range(400)]
     raw = b"".join(src)
@@ -136,12 +192,13 @@ def main():
             pass
 
     check_save(src, raw)
+    check_split()
 
     # 받은 ZIP 을 파일로 남긴다(인자로 경로를 주면) — 밖의 압축 도구로 열어 보는 데 쓴다
     if len(sys.argv) > 1:
         with open(sys.argv[1], "wb") as fh:
             fh.write(b"".join(fx.pack_zip(iter(src), "found_scan1.csv", head=head, part_bytes=30000)))
-    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 확인" % (
+    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 확인" % (
         sys.version.split()[0], len(raw), len(z), len(g)))
     return 0
 

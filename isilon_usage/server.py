@@ -3012,7 +3012,8 @@ class ScanController:
 
     def find_export_save(self, body: dict, ip: str = "") -> dict:
         """찾은 목록(what="list", 기본) 또는 지운 기록(what="deleted")을 이 서버의 내보내기 폴더에 파일로 쓴다.
-        인자·거절 사유·내용은 내려받기와 같다(findexport.plan): path · pi · fmt · todo · files · prefix · rm · guard · compress."""
+        인자·거절 사유·내용은 내려받기와 같다(findexport.plan): path · pi · fmt · todo · files · prefix · rm · guard · compress ·
+        lines(항목 N개마다 나눠 ZIP 하나에 — 2.10.0)."""
         row, fi, err = self._find_delete_target(body)
         if err:
             return err
@@ -3037,6 +3038,9 @@ class ScanController:
         for _k in (() if what == "deleted" else ("todo", "files", "guard")):
             if body.get(_k) is not None and not isinstance(body.get(_k), (bool, int, str)):
                 return {"ok": False, "_status": 400, "reason": "%s 는 참/거짓이어야 합니다." % _k}
+        _n = body.get("lines")              # 참/거짓은 수가 아니다(true 가 '1줄마다'로 읽히지 않게)
+        if _n is not None and (isinstance(_n, bool) or not isinstance(_n, (int, str))):
+            return {"ok": False, "_status": 400, "reason": "lines 는 정수여야 합니다."}
         if what == "deleted":
             plan, perr = findexpmod.plan_deleted(sid, fdir, arg)
             scope = "지운 기록"
@@ -5867,6 +5871,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/find/summary":
             base["find"] = fi
+            # 줄 수로 나눠 담기(2.10.0)의 한계 — 화면이 같은 값으로 안내한다
+            base["split"] = {"max_lines": findexpmod.SPLIT_MAX_LINES, "max_parts": findexpmod.SPLIT_MAX_PARTS}
             # 스캔 경로 전체를 한 번에 지우기·지우기 스크립트로 내려받기를 막는 사유(기간만으로 찾은 목록) — 화면이 그대로 보인다
             base["root_why"] = findmod.BULK_ROOT_WHY if fi.get("period_only") else None
             # 목록 없이 수·용량만 센 스캔(2.7.0) — 목록 보기·내려받기·지우기를 할 수 없는 사유(화면이 그대로 보인다)
@@ -5909,25 +5915,31 @@ class DashboardHandler(BaseHTTPRequestHandler):
             # 여러 형식(2.2.0): fmt=csv(표, 기본) · paths(경로 줄마다 하나) · paths0(NUL 구분, xargs -0 용) · sh(rm 스크립트)
             # compress=zip|gz: 만들면서 바로 압축해 보낸다(2.8.0). 인자 검사·거절 사유·이름·내용은 findexport.plan 한 곳에서
             # 정한다 — 서버에 저장(2.9.0, POST /api/find/export/save)이 같은 준비를 쓴다
+            # lines=N: 항목 N개마다 파일을 나눠 ZIP 하나에 담는다(2.10.0) · check=1: 파일을 만들지 않고 이 요청이 되는지만
+            # 답한다(같은 준비 함수의 결과 — 화면이 누르기 전에 사유·나뉘는 파일 수를 보인다)
             plan, perr = findexpmod.plan(int(row["id"]), root, fdir, fi, sub, pidx, _arg)
             if perr:
                 self._send_json({"ok": False, "reason": perr[1]}, status=perr[0])
+                return
+            if _arg("check").strip().lower() in ("1", "true", "on", "yes"):
+                base.update(name=plan["name"] + findexpmod.PACK_SUFFIX.get(plan["pack"], ""), fmt=plan["fmt"],
+                            compress=plan["pack"], lines=plan["lines"], most=plan.get("most"), exact=plan.get("exact"),
+                            parts=plan.get("parts"), left=bool(plan.get("left")))
+                self._send_json(base)
                 return
             self._send_plan(plan)
             return
         self._send_json({"ok": False, "reason": "unknown_endpoint"}, status=404)
 
     def _send_plan(self, plan: dict) -> None:
-        """내보내기 계획(findexport.plan)대로 파일을 내려보낸다 — 줄마다 쓰지 않고 모아서(약 256KB)."""
-        self._send_bytes_stream(plan["name"], plan["ctype"], plan["open"](), pack=plan["pack"], head=plan["head"])
+        """내보내기 계획(findexport.plan)대로 파일을 내려보낸다 — 줄마다 쓰지 않고 모아서(약 256KB).
+        압축(2.8.0)·줄 수로 나눠 담기(2.10.0)는 만들면서 바로 한다 — 포장은 서버에 저장과 같은 함수(findexport.pack_plan)가
+        하고, 압축하면 이름 끝에 .zip / .gz 가 붙는다."""
+        self._send_bytes_stream(*findexpmod.pack_plan(plan))
 
-    def _send_bytes_stream(self, filename: str, ctype: str, chunks, pack=None, head: bytes = b"") -> None:
+    def _send_bytes_stream(self, filename: str, ctype: str, chunks) -> None:
         """바이트 조각을 차례로 내려보낸다(파일 내려받기). 이름은 서버가 만든 ASCII 이름만 쓴다.
-        pack("zip" / "gz")이면 만들면서 바로 압축해 보낸다(2.8.0) — 이름 끝에 .zip / .gz 가 붙고, head 는 ZIP 안에서
-        이어 담는 파일의 첫머리다. Content-Encoding 은 쓰지 않는다(브라우저가 풀어서 저장하면 압축한 뜻이 없다)."""
-        if pack:
-            filename, ptype, chunks = findexpmod.pack(chunks, filename, pack, head)
-            ctype = ptype or ctype
+        Content-Encoding 은 쓰지 않는다(압축한 것을 브라우저가 풀어서 저장하면 압축한 뜻이 없다)."""
         try:
             self.send_response(200)
             self.send_header("Content-Type", ctype)

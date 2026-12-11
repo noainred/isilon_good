@@ -385,7 +385,7 @@ def check_b_server() -> None:
 # ---------------------------------------------------------------- C
 def check_c_ui_docs() -> None:
     html = _read("dashboard.html")
-    for s in ('data-fexpk="pack"', '"&compress=" + x.pack', "iu_foundPack", "_foundPackSaved()", "압축해서 내려받기",
+    for s in ('data-fexpk="pack"', '"&compress=" + pk', "iu_foundPack", "_foundPackSaved()", "압축해서 내려받기",
               'value="zip"', 'value="gz"', "&compress=zip", "_foundPackOk(x.pack)", "hasOwnProperty.call(_FOUND_PACKS"):
         assert s in html, s
     en = _read("i18n_en.js")
@@ -393,7 +393,7 @@ def check_c_ui_docs() -> None:
         assert '"%s"' % s in en, s
     src = _read("server.py")
     # compress 인자의 검사는 2.9.0 에서 준비 함수(findexport.pack_arg — 내려받기와 서버에 저장이 같이 쓴다)로 옮겼다
-    assert "def pack_arg(" in _read("findexport.py") and "findexpmod.pack(" in src and "Content-Encoding" in src
+    assert "def pack_arg(" in _read("findexport.py") and "findexpmod.pack_plan(" in src and "Content-Encoding" in src
     v = tuple(int(x) for x in __version__.split(".")[:2])
     assert v >= (2, 8) and SCHEMA_VERSION == 17, (__version__, SCHEMA_VERSION)                   # 스키마는 그대로
     ch = _read("CHANGELOG.md", REPO)

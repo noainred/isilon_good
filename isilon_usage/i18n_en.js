@@ -285,6 +285,22 @@
     "찾은 목록을 저장할 폴더 — 비우면": "Folder for found lists — if empty,",
     "목록이 크면 압축해서 받으세요 — 경로가 비슷해 크기가 많이 줄어듭니다.":
       "Compress large lists — paths are similar, so the size shrinks a lot.",
+    // --- 줄 수로 나눠 담기(2.10.0) — 항목 N개마다 번호 붙인 파일로 나눠 ZIP 하나에 ---
+    "나눠 담기": "Split", "나누지 않음": "No split", "줄마다": "lines per file",
+    "항목(표의 행 · 경로 · 명령)을 이 수만큼씩 번호 붙인 파일(_0001, _0002 …)로 나눠, 전부를 ZIP 하나에 담습니다. 머리줄·주석은 세지 않습니다.":
+      "Splits the items (table rows · paths · commands) into numbered files (_0001, _0002 …) of this many each, all packed into one ZIP. Header and comment lines are not counted.",
+    "줄 수로 나누면 ZIP 으로 묶습니다 — 나눈 파일 여럿을 하나에 담는 형식입니다.":
+      "Splitting by lines packs as ZIP — the format that holds several files in one.",
+    "나눌 줄 수는 1 이상의 정수여야 합니다.": "Lines per file must be a whole number, 1 or more.",
+    "이 줄 수로는 나눌 수 없습니다.": "Cannot split with this number of lines.",
+    "나눌 수 있는지 서버에 확인하지 못했습니다 — 잠시 뒤 다시 확인합니다.": "Could not check with the server — retrying shortly.",
+    "나눌 수 있는지 확인하는 중…": "Checking…",
+    "이 범위의 항목 수": "Items in this scope", "나눌 파일 수": "Files after split",
+    "전부를 ZIP 하나에 담습니다.": "all packed into one ZIP.",
+    "빼는 줄이 있으면 더 적습니다.": "Fewer if lines are skipped.",
+    "항목 수는 넉넉히 잡은 값입니다.": "The item count is an upper estimate.",
+    "끝난 줄을 뺀 항목 수": "Items left after finished lines",
+    "파일마다 줄 수": "Lines per file", "나눈 파일 수": "Files",
     // --- 포탈 파일 찾기 종합(2.3.0) ---
     "파일 찾기 종합": "File Find Overview", "법인": "Entity", "훑은 파일 합계": "Files scanned (total)",
     "찾은 파일 합계": "Files found (total)", "지운 파일 합계": "Files deleted (total)", "법인별 상태": "Status by entity",

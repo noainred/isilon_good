@@ -28,10 +28,20 @@
 
 내려받기와 서버에 저장(2.9.0 — findsave)은 같은 준비 함수(plan · plan_deleted)를 쓴다: 인자 검사·거절 사유·파일 이름·내용이
 한 곳에서 정해지므로 두 길의 결과가 어긋나지 않는다.
+
+줄 수로 나눠 담기(2.10.0 — 사용자 요청 "파일을 사용자가 지정한 라인 단위로 분할해서, 전체 분할된 파일을 압축해서 export"):
+lines=N 이면 항목 N개마다 파일을 나누고, 나눈 파일 전부를 ZIP 하나에 담는다(내려받기·서버에 저장 모두).
+  · 세는 것은 항목(표의 한 행 · 경로 하나 · 명령 한 줄)이다 — 표의 머리줄과 스크립트의 머리말·주석은 세지 않는다
+  · 안의 이름은 처음부터 네 자리 번호(_0001, _0002 …) — 이름 순서가 목록의 순서다. 나눈 파일마다 그것만 열어도 쓸 수
+    있게 첫머리(표의 머리줄 · 스크립트의 첫 줄)로 시작한다
+  · ZIP 으로만 된다 — gzip 은 파일 하나만 담는다. 파일 수의 상한은 SPLIT_MAX_PARTS(넘을 요청은 만들기 전에 사유와 함께 거절)
+  · 크기 상한(1GiB)은 그대로다 — 한 파일이 그보다 커지면 줄 수가 차기 전에 다음 번호로 넘어간다
+  · 지운 기록은 나눠 담지 않는다
 """
 
 import gzip
 import os
+import re
 import time
 import zipfile
 
@@ -51,6 +61,27 @@ PACK_WHY = "compress 는 zip 또는 gz 여야 합니다(비우면 압축하지 �
 ZIP_PART_BYTES = 1 << 30        # ZIP 안의 파일 하나가 담는 크기(압축 전) — 넘으면 다음 파일(_2, _3 …)로 이어 담는다
 CHUNK_BYTES = 262144            # 줄을 모아 한 번에 내보내는 크기
 GZIP_LEVEL = 6                  # ZIP(zlib 기본 6)과 같은 수준 — gzip 모듈의 기본은 9 라서 더 느리고 크기는 거의 같다(측정)
+
+# 줄 수로 나눠 담기(2.10.0) — lines=N: 항목 N개마다 파일을 나눠, 나눈 파일 전부를 ZIP 하나에 담는다(_0001, _0002 …)
+SPLIT_MAX_PARTS = 9999          # 나눠 담는 파일 수의 상한 — 번호가 네 자리다. ZIP 은 안의 파일 목록을 끝까지 메모리에 둔다
+SPLIT_MAX_LINES = 1000000000    # lines 로 받는 가장 큰 값
+SPLIT_WHY = "lines 는 1 이상 %d 이하의 정수여야 합니다(비우면 나누지 않습니다)." % SPLIT_MAX_LINES
+SPLIT_ZIP_WHY = "줄 수로 나눠 담기(lines)는 ZIP 으로만 됩니다 — compress=zip 으로 요청하세요."
+SPLIT_DELETED_WHY = "지운 기록은 나눠 담지 않습니다 — lines 를 빼고 요청하세요."
+
+
+class _Next(bytes):
+    """나눠 담기의 경계 표시 — 조각들 사이에 끼워 '여기서 다음 파일'을 알린다(pack_zip 만 뜻을 안다).
+    빈 바이트라서 뜻을 모르는 곳(그대로 보내기 · gzip)에 가도 아무것도 쓰이지 않는다."""
+
+    __slots__ = ()
+
+
+NEXT = _Next()
+
+
+class TooManyParts(ValueError):
+    """나눠 담는 파일이 상한을 넘었다 — 준비 단계의 검사(plan)를 지나친 드문 경우의 마지막 막이."""
 
 
 def check_prefix(p):
@@ -131,9 +162,10 @@ def iter_csv(found_dir: str, root: str, path: str, pidx=None, *, todo=False, fil
 
 
 def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "paths", todo=True, files_only=True,
-               prefix=None, rm: str = "f", guard: bool = True, title: str = "", info=None):
+               prefix=None, rm: str = "f", guard: bool = True, title: str = "", info=None, every: int = 0):
     """경로 목록·지우기 스크립트 — 바이트 조각을 차례로(메모리에 다 올리지 않는다).
     info(사전)를 주면 끝에 {"lines": 낸 줄 수, "skipped": 나타낼 수 없어 뺀 줄 수} 를 채운다.
+    every > 0: 항목 every 개마다(다음 항목이 있을 때만) 조각을 끊고 NEXT 를 낸다 — 줄 수로 나눠 담기(2.10.0).
     paths(줄마다 하나)는 줄바꿈이 든 경로를 나타낼 수 없어 뺀다 — 그런 이름은 paths0(NUL 구분)이나 sh 로."""
     if fmt not in ("paths", "paths0", "sh"):
         raise ValueError("fmt")
@@ -156,6 +188,9 @@ def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "p
         if cmd == RM["rf"]:
             head.append(_comment("rm -rf: 그 사이 같은 이름이 폴더로 바뀌었으면 폴더 전체를 지웁니다"
                                  + ("(검사가 켜져 있어 그런 이름은 건너뜁니다)." if guard else " — 검사가 꺼져 있습니다.")))
+        if every > 0:
+            head.append(_comment("명령 %d줄마다 파일을 나눠 담았습니다 — 번호가 이어지는 파일이 있으면 이름의 번호 순서대로 "
+                                 "모두 실행해야 목록 전체입니다." % every))
         yield b"".join(head)
     for d, nm, _size, _mt, _uid, _pi, _typ, _code in iter_items(found_dir, path, pidx, todo, files_only):
         if not (isinstance(d, str) and isinstance(nm, str)):
@@ -180,6 +215,11 @@ def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "p
         else:
             q = _q(b)
             line = ((b"[ -f " + q + b" ] && [ ! -h " + q + b" ] && ") if guard else b"") + cmd + b" -- " + q + b"\n"
+        if every > 0 and n and n % every == 0:      # 앞 파일이 찼고 다음 항목이 있다 — 여기서 파일을 나눈다
+            if buf:
+                yield b"".join(buf)
+                buf, size = [], 0
+            yield NEXT
         n += 1
         buf.append(line)
         size += len(line)
@@ -187,7 +227,8 @@ def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "p
             yield b"".join(buf)
             buf, size = [], 0
     if fmt == "sh":
-        buf.append(_comment("끝 — 명령 %d줄%s" % (n, (" · 나타낼 수 없어 뺀 경로 %d개" % skipped) if skipped else "")))
+        buf.append(_comment("끝 — 명령 %d줄%s%s" % (n, "(나눠 담은 파일 전체의 합)" if every > 0 else "",
+                                                  (" · 나타낼 수 없어 뺀 경로 %d개" % skipped) if skipped else "")))
     if buf:
         yield b"".join(buf)
     if info is not None:
@@ -196,10 +237,18 @@ def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "p
 
 # ---------------------------------------------------------------- 압축해서 내려받기(2.8.0)
 
-def csv_chunks(lines):
-    """CSV 줄(문자열)을 모아 바이트 조각으로 — 줄마다 쓰지 않고 약 256KB 씩. 조각의 경계는 늘 줄의 경계다."""
+def csv_chunks(lines, every: int = 0):
+    """CSV 줄(문자열)을 모아 바이트 조각으로 — 줄마다 쓰지 않고 약 256KB 씩. 조각의 경계는 늘 줄의 경계다.
+    every > 0: 첫 줄(머리줄)을 뺀 항목 every 개마다(다음 항목이 있을 때만) 조각을 끊고 NEXT 를 낸다 — 줄 수로 나눠 담기."""
     buf, size = [], 0
+    rows = -1                           # 머리줄을 뺀 항목 수 — 첫 줄은 머리줄이라 세지 않는다
     for line in lines:
+        if every > 0 and rows > 0 and rows % every == 0:    # 앞 파일이 찼고 다음 항목이 있다 — 여기서 파일을 나눈다
+            if buf:
+                yield "".join(buf).encode("utf-8")
+                buf, size = [], 0
+            yield NEXT
+        rows += 1
         buf.append(line)
         size += len(line)
         if size >= CHUNK_BYTES:
@@ -216,7 +265,7 @@ def part_head(fmt: str, found_dir: str, title: str = "") -> bytes:
     if fmt == "sh":
         return b"".join((b"#!/bin/sh\n",
                          _comment("isilon_usage — 찾은 파일 지우기 스크립트(이어지는 부분). %s" % title),
-                         _comment("목록이 커서 여러 파일로 나눠 담았습니다 — 이름의 번호 순서대로 모두 실행해야 목록 전체입니다.")))
+                         _comment("여러 파일로 나눠 담았습니다 — 이름의 번호 순서대로 모두 실행해야 목록 전체입니다.")))
     return b""
 
 
@@ -226,6 +275,13 @@ def part_name(name: str, k: int) -> str:
         return name
     stem, dot, ext = name.rpartition(".")
     return ("%s_%d.%s" % (stem, k, ext)) if dot else ("%s_%d" % (name, k))
+
+
+def split_name(name: str, k: int) -> str:
+    """줄 수로 나눠 담을 때의 파일 이름: found_scan1.csv → found_scan1_0001.csv(k = 1 부터, 첫 파일에도 번호).
+    번호를 네 자리로 맞춘다 — 이름 순서가 곧 목록의 순서다(for f in *_rm_*.sh 처럼 차례로 돌릴 수 있게)."""
+    stem, dot, ext = name.rpartition(".")
+    return ("%s_%04d.%s" % (stem, k, ext)) if dot else ("%s_%04d" % (name, k))
 
 
 class _Sink:
@@ -272,14 +328,20 @@ def _zip_time() -> tuple:
     return min(max(tuple(time.localtime()[:6]), (1980, 1, 1, 0, 0, 0)), (2107, 12, 31, 23, 59, 58))
 
 
-def pack_zip(chunks, name: str, head: bytes = b"", part_bytes=None):
+def pack_zip(chunks, name: str, head: bytes = b"", part_bytes=None, numbered: bool = False, max_parts=None, info=None):
     """바이트 조각들을 ZIP 으로 — 압축된 조각을 차례로. 안의 파일은 name 하나이고, part_bytes(압축 전, 기본
     ZIP_PART_BYTES)를 넘으면 name_2, name_3 … 으로 이어 담는다(이어 담는 파일은 head 로 시작한다 — part_head()).
 
     조각의 경계는 줄(항목)의 경계여야 한다 — 파일은 조각 사이에서만 나눈다(줄이 두 파일에 걸치지 않게).
     파일 하나를 작게 두므로 ZIP64 없이 쓴다(전체가 4GiB·65,535개를 넘을 때만 끝 기록이 ZIP64 가 된다 — 어쩔 수 없다).
-    끝까지 가지 못하면 끝 기록(안의 파일 목록)을 내보내지 않는다 — 받은 파일은 ZIP 으로 열리지 않는다."""
+    끝까지 가지 못하면 끝 기록(안의 파일 목록)을 내보내지 않는다 — 받은 파일은 ZIP 으로 열리지 않는다.
+
+    줄 수로 나눠 담기(2.10.0): 조각 사이의 NEXT 에서 파일을 닫고 다음 조각부터 새 파일에 담는다. numbered 면 이름에
+    처음부터 네 자리 번호를 붙이고(split_name: _0001, _0002 …), 파일 수가 max_parts(기본 SPLIT_MAX_PARTS)를 넘으면
+    TooManyParts 로 멈춘다. 크기 상한(part_bytes)은 그대로라, 한 파일이 그보다 커지면 줄 수가 차기 전에 다음 번호로
+    넘어간다. info(사전)를 주면 끝에 {"parts": 담은 파일 수} 를 채운다."""
     limit = int(part_bytes if part_bytes is not None else ZIP_PART_BYTES)
+    cap = int(max_parts if max_parts is not None else (SPLIT_MAX_PARTS if numbered else 0))    # 0 = 세지 않는다
     sink = _Sink()
     zf = zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED)
     now = _zip_time()
@@ -287,18 +349,26 @@ def pack_zip(chunks, name: str, head: bytes = b"", part_bytes=None):
     member = None
 
     def begin(k_):
-        zi = zipfile.ZipInfo(part_name(name, k_), date_time=now)
+        if cap and k_ > cap:
+            raise TooManyParts("나눠 담는 파일이 %d개를 넘습니다 — 한 파일의 줄 수를 늘려 다시 하세요." % cap)
+        zi = zipfile.ZipInfo(split_name(name, k_) if numbered else part_name(name, k_), date_time=now)
         zi.compress_type = zipfile.ZIP_DEFLATED
         zi.external_attr = 0o644 << 16
         return zf.open(zi, "w")
 
     try:
         for b in chunks:
+            if b is NEXT:               # 여기서 파일을 나눈다 — 다음 조각이 새 파일을 연다(다음 조각이 없으면 빈 파일을 만들지 않는다)
+                if member is not None:
+                    member.close()
+                    member = None
+                continue
             if not b:
                 continue
             if member is None or (used and used + len(b) > limit):
                 if member is not None:
                     member.close()
+                    member = None
                 k += 1
                 member = begin(k)
                 used = 0
@@ -310,14 +380,18 @@ def pack_zip(chunks, name: str, head: bytes = b"", part_bytes=None):
             out = sink.take()
             if out:
                 yield out
-        if member is None:              # 내용이 없다 — 빈 파일 하나를 담는다(안이 빈 ZIP 은 '잘못된 파일'로 보는 프로그램이 있다)
+        if k == 0:                      # 내용이 없다 — 빈 파일 하나를 담는다(안이 빈 ZIP 은 '잘못된 파일'로 보는 프로그램이 있다)
+            k = 1
             member = begin(1)
-        member.close()
-        member = None
+        if member is not None:
+            member.close()
+            member = None
         zf.close()
         out = sink.take()
         if out:
             yield out
+        if info is not None:
+            info["parts"] = k
     finally:
         # 끊긴 경우 — 열린 것을 닫아 두기만 한다(끝 기록은 sink 에 남고 내보내지 않는다)
         try:
@@ -328,10 +402,11 @@ def pack_zip(chunks, name: str, head: bytes = b"", part_bytes=None):
             pass
 
 
-def pack(chunks, name: str, how, head: bytes = b""):
-    """how("zip" / "gz" / 없음)에 맞춰 → (내려받을 이름, Content-Type 또는 None(그대로), 조각들)."""
+def pack(chunks, name: str, how, head: bytes = b"", numbered: bool = False, info=None):
+    """how("zip" / "gz" / 없음)에 맞춰 → (내려받을 이름, Content-Type 또는 None(그대로), 조각들).
+    numbered · info 는 ZIP 에만 쓴다(pack_zip) — 줄 수로 나눠 담기."""
     if how == "zip":
-        return name + PACK_SUFFIX["zip"], PACK_CTYPE["zip"], pack_zip(chunks, name, head)
+        return name + PACK_SUFFIX["zip"], PACK_CTYPE["zip"], pack_zip(chunks, name, head, numbered=numbered, info=info)
     if how == "gz":
         return name + PACK_SUFFIX["gz"], PACK_CTYPE["gz"], pack_gzip(chunks, name)
     return name, None, chunks
@@ -357,14 +432,62 @@ def pack_arg(v):
     return v, None
 
 
+def split_arg(v):
+    """lines 인자 → (한 파일에 담을 항목 수 또는 0(나누지 않음), 오류 글 또는 None). 비우거나 0 이면 나누지 않는다."""
+    v = (v or "").strip()
+    if v in ("", "0"):
+        return 0, None
+    if not re.match(r"^[0-9]{1,10}$", v) or not (1 <= int(v) <= SPLIT_MAX_LINES):
+        return 0, SPLIT_WHY
+    return int(v), None
+
+
+def split_count(found_dir: str, path: str, pidx=None):
+    """범위(path 아래 · 찾는 이름 pidx)의 항목 수 → (수, 정확한가). 빼는 줄(todo · files)을 빼기 전의 수다.
+    화면의 묶음 보기와 같은 계산(findfiles.rollup)을 쓴다 — 시간 안에 다 세지 못하면 그 범위에 걸친 단위의 합(장부의
+    수 — 실제보다 적지 않다)을 주고 '정확하지 않음'으로 알린다."""
+    res = ff.rollup(found_dir, path, pidx)
+    if not res["partial"]:
+        return int(res["total"][0]), True
+    return int(sum(c for _e, _whole, c in ff._units_for(found_dir, path, pidx))), False
+
+
+def split_left(found_dir: str, path: str, pidx=None) -> int:
+    """'이미 끝난 줄 빼기'(todo)로 낼 항목 수의 상한 — 범위에 걸친 단위마다 (그 단위의 항목 수 − 지우기 결과가 끝난 줄 수)를
+    더한다. 줄별 결과 파일(줄마다 1바이트)만 읽는다 — 목록 조각은 풀지 않는다. 결과 파일은 찾는 이름·하위 폴더를 가리지 않아
+    단위 전체로 세므로, 좁힌 범위에서는 실제보다 클 수 있다(작지는 않다)."""
+    left = 0
+    for e, _whole, cnt in ff._units_for(found_dir, path, pidx):
+        st = fdel.read_status(found_dir, e["f"])
+        done = (len(st) - sum(st.count(bytes((c,))) for c in fdel.RETRY)) if st else 0
+        left += max(0, min(cnt, sum(e["n"]) - done))
+    return int(left)
+
+
+def split_why(most: int, exact: bool, every: int, left: bool = False):
+    """항목 most 개를 every 줄마다 나눌 수 없는 사유(파일 수가 상한을 넘는다) — 나눌 수 있으면 None.
+    left: most 가 지우기 결과가 끝난 줄을 뺀 수(split_left)인가 — 사유에 그렇게 적는다."""
+    if most <= every * SPLIT_MAX_PARTS:
+        return None
+    return ("이 범위에는 %s항목이 %s%s개 있어 %s줄마다 나누면 파일이 %s개를 넘습니다 — 한 파일의 줄 수를 %s 이상으로 하세요.%s" % (
+        "끝난 줄을 빼고도 " if left else "",
+        "" if exact else "많으면 ", format(most, ","), format(every, ","), format(SPLIT_MAX_PARTS, ","),
+        format(-(-most // SPLIT_MAX_PARTS), ","),
+        "" if exact else " (항목 수는 넉넉히 잡은 값입니다.)"))
+
+
 def plan(scan_id: int, root: str, found_dir: str, fi: dict, sub: str, pidx, get):
     """찾은 목록 내보내기의 준비 → (계획, None) 또는 (None, (HTTP 상태, 사유)).
 
-    get(이름) → 인자 값(글자, 없으면 ""): fmt(csv·paths·paths0·sh) · todo · files · prefix · rm(f·rf) · guard · compress(zip·gz).
+    get(이름) → 인자 값(글자, 없으면 ""): fmt(csv·paths·paths0·sh) · todo · files · prefix · rm(f·rf) · guard ·
+      compress(zip·gz) · lines(항목 N개마다 파일을 나눠 ZIP 하나에 — 2.10.0).
       todo=1: 지우기 결과가 끝난 줄(지움·이미 없음·달라짐·경로 바뀜) 빼기 · files=1: 링크·특수 파일 빼기
       (csv 는 둘 다 기본 끔, 나머지는 기본 켬) · prefix: 경로 앞부분(스캔 경로)을 바꿔 쓰기 · guard=1: 일반 파일일 때만 지우는 검사
     계획: {"name": 파일 이름(압축 전), "ctype": 형식, "pack": "zip"/"gz"/None, "head": ZIP 안에서 이어 담는 파일의 첫머리,
-           "fmt", "open": 부르면 바이트 조각을 차례로 주는 함수(부를 때마다 처음부터 — 조각의 경계는 줄의 경계)}"""
+           "fmt", "open": 부르면 바이트 조각을 차례로 주는 함수(부를 때마다 처음부터 — 조각의 경계는 줄의 경계),
+           "lines": 한 파일의 항목 수(0 = 나누지 않음), 나눌 때는 "most"(범위의 항목 수 — 빼기 전. 그 수로는 파일 수
+           상한을 넘는데 todo 로 끝난 줄을 빼면 되는 경우에는 뺀 뒤의 상한이고 "left" 가 참이다) · "exact"(그 수가
+           정확한가) · "parts"(많으면 이만큼의 파일로 나뉜다)}"""
     fmt = (get("fmt") or "csv").strip()
     if fmt not in FORMATS:
         return None, (400, "fmt 는 %s 중 하나여야 합니다." % ", ".join(FORMATS))
@@ -376,6 +499,9 @@ def plan(scan_id: int, root: str, found_dir: str, fi: dict, sub: str, pidx, get)
     how, perr = pack_arg(get("compress"))
     if perr:
         return None, (400, perr)
+    every, perr = split_arg(get("lines"))
+    if perr or (every and how != "zip"):    # 나눈 파일 여럿을 하나로 묶는 것은 ZIP 뿐이다(gzip 은 파일 하나만 담는다)
+        return None, (400, perr or SPLIT_ZIP_WHY)
     if fi.get("count_only"):                # 목록이 없다 — 머리말만 든 빈 파일을 만들지 않고 사유를 알린다
         return None, (409, ff.COUNT_ONLY_WHY)
     if fmt == "sh" and sub == root and fi.get("period_only"):
@@ -390,15 +516,36 @@ def plan(scan_id: int, root: str, found_dir: str, fi: dict, sub: str, pidx, get)
             (" · 이름 " + ff.pattern_label(pats[pidx])) if pidx is not None and pidx < len(pats) else "",
             (" · " + ff.period_text(fi["period"])) if fi.get("period") else "")
     guard = _flag(get("guard"), True)
+    split = {}
+    if every:                               # 파일 수가 상한을 넘을 요청은 만들기 전에 사유와 함께 거절한다(끊긴 ZIP 을 주지 않는다)
+        most, exact = split_count(found_dir, sub, pidx)
+        cut = False
+        if todo and most > every * SPLIT_MAX_PARTS:
+            # 대부분 지운 목록의 남은 줄을 내보내는 경우 — 빼기 전의 수로는 넘어도 끝난 줄을 빼면 될 수 있다.
+            # 그때만 줄별 결과 파일을 읽어 다시 센다(리뷰: 될 요청을 거절했다)
+            left = split_left(found_dir, sub, pidx)
+            if left < most:
+                most, exact, cut = left, False, True
+        why = split_why(most, exact, every, cut)
+        if why:
+            return None, (400, why)
+        split = {"most": most, "exact": exact, "parts": max(1, -(-most // every)), "left": cut}
     if fmt == "csv":
         def opener():
-            return csv_chunks(iter_csv(found_dir, root, sub, pidx, todo=todo, files_only=files_only, prefix=prefix))
+            return csv_chunks(iter_csv(found_dir, root, sub, pidx, todo=todo, files_only=files_only, prefix=prefix), every)
     else:
         def opener():
             return iter_bytes(found_dir, root, sub, pidx, fmt=fmt, todo=todo, files_only=files_only, prefix=prefix,
-                              rm=rm, guard=guard, title=title)
-    return {"name": "found_scan%d%s" % (int(scan_id), SUFFIX[fmt]), "ctype": CTYPE[fmt], "pack": how, "fmt": fmt,
-            "head": part_head(fmt, found_dir, title) if how == "zip" else b"", "open": opener}, None
+                              rm=rm, guard=guard, title=title, every=every)
+    return dict(split, name="found_scan%d%s" % (int(scan_id), SUFFIX[fmt]), ctype=CTYPE[fmt], pack=how, fmt=fmt, lines=every,
+                head=part_head(fmt, found_dir, title) if how == "zip" else b"", open=opener), None
+
+
+def pack_plan(p: dict, info=None):
+    """계획(plan · plan_deleted)대로 포장 → (받는 이름, Content-Type, 조각들). 내려받기와 서버에 저장이 이 한 곳을 쓴다 —
+    두 길의 파일(이름·나눈 방식·내용)이 어긋나지 않는다. info(사전)를 주면 ZIP 일 때 끝에 {"parts": 담은 파일 수} 를 채운다."""
+    name, ptype, chunks = pack(p["open"](), p["name"], p["pack"], p["head"], numbered=bool(p.get("lines")), info=info)
+    return name, ptype or p["ctype"], chunks
 
 
 def plan_deleted(scan_id: int, found_dir: str, get):
@@ -406,10 +553,12 @@ def plan_deleted(scan_id: int, found_dir: str, get):
     how, perr = pack_arg(get("compress"))
     if perr:
         return None, (400, perr)
+    if (get("lines") or "").strip() not in ("", "0"):   # 조용히 무시하지 않는다 — 나뉜 줄 알고 받지 않게
+        return None, (400, SPLIT_DELETED_WHY)
     if not os.path.isdir(found_dir):
         return None, (404, NO_DIR_WHY % ff.safe_text(found_dir))
 
     def opener():
         return csv_chunks(fdel.iter_result_csv(found_dir))
-    return {"name": "deleted_scan%d.csv" % int(scan_id), "ctype": CTYPE["csv"], "pack": how, "fmt": "csv",
+    return {"name": "deleted_scan%d.csv" % int(scan_id), "ctype": CTYPE["csv"], "pack": how, "fmt": "csv", "lines": 0,
             "head": fdel.RESULT_CSV_HEAD.encode("utf-8") if how == "zip" else b"", "open": opener}, None
