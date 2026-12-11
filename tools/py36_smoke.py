@@ -146,6 +146,94 @@ def check_split():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def check_node_scripts():
+    """개수로 나눠 담기 · 노드별 지우기 스크립트(2.17.0) — 실제로 찾아서 K 조각으로 나누고, 조각을 sh 로 돌려 본다:
+    찾은 파일만 지워지고, 경로가 틀리면 아무것도 하지 않고, 링크로 바뀐 폴더는 따라가지 않는다. 확인만(check)은 지우지 않고,
+    다시 실행하면 앞에서 지운 줄은 건드리지 않고 ‘이미 지움’으로 센다."""
+    import re
+    import subprocess
+    assert fx.part_sizes(10, 4) == [3, 3, 2, 2] and fx.part_sizes(2, 8) == [1, 1] and fx.part_sizes(0, 3) == [0]
+    d = tempfile.mkdtemp(prefix="iu36node_")
+    try:
+        root, fdir, alias = d + "/mnt/nas/p", d + "/found", d + "/ifs/p"
+        names = ["a.tmp", "it's.tmp", "sp ace.tmp", "$(touch PWNED).tmp", "-rf.tmp", "한글.tmp", "nl\nline.tmp"]
+        for sub in ("x", "y", "z"):
+            os.makedirs(root + "/" + sub)
+            for nm in names:
+                with open("%s/%s/%s" % (root, sub, nm), "wb") as fh:
+                    fh.write(b"x")
+            with open("%s/%s/keep.txt" % (root, sub), "wb") as fh:
+                fh.write(b"k")
+        os.makedirs(d + "/ifs")
+        os.symlink(root, alias)                         # 다른 서버에서 보는 경로(같은 폴더)
+        sp, err = ff.normalize_spec({"patterns": ["*.tmp"]})
+        res = pscan.parallel_scan(root, processes=2, size_mode="apparent", find={"spec": sp, "dir": fdir})
+        assert res["find"]["total"] == 21, res["find"]
+        fi = dict(res["find"], dir=fdir, patterns=sp["patterns"])
+        args = {"fmt": "sh", "compress": "zip", "parts": "4", "prefix": alias}
+        plan, perr = fx.plan(1, root, fdir, fi, root, None, lambda k: args.get(k, ""))
+        assert perr is None and plan["by_parts"] == 4 and plan["node"] is True, perr
+        info = {}
+        zf = zipfile.ZipFile(io.BytesIO(b"".join(fx.pack_plan(plan, info)[2])))
+        assert info == {"parts": 4, "files": 4}, info
+        assert sorted(zf.namelist()) == ["README.txt", "found_scan1_rm_0001.sh", "found_scan1_rm_0002.sh", "found_scan1_rm_0003.sh",
+                                         "found_scan1_rm_0004.sh", "run_node.sh"], zf.namelist()
+        un = d + "/scripts"
+        zf.extractall(un)
+        # 끝의 요약 → 끝 코드 · 다룬 줄 · 전체 줄 · 지움(확인만이면 ‘있음’) · 이미 지움 · 없음 · 건너뜀 · 지우지 못함
+        done = re.compile(r"finished rc=(\d+): lines (\d+)/(\d+) (?:deleted|found) (\d+) already (\d+) missing (\d+) skipped (\d+) "
+                          r"failed (\d+)")
+
+        def run(script, *extra):
+            r = subprocess.run(["sh", script] + list(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=d)
+            return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+        # 스캔 뒤 폴더 하나가 밖을 가리키는 링크로 바뀌었다 — 그 폴더의 줄은 건너뛴다(밖의 파일은 그대로)
+        os.makedirs(d + "/outside")
+        for nm in names:
+            with open(d + "/outside/" + nm, "wb") as fh:
+                fh.write(b"o")
+        shutil.rmtree(root + "/z")
+        os.symlink(d + "/outside", root + "/z")
+        def sweep(*extra):
+            tot = [0, 0, 0]                             # 지움(있음) · 이미 지움 · 건너뜀
+            for k in (1, 2, 3, 4):
+                rc, out, err = run("%s/found_scan1_rm_%04d.sh" % (un, k), *extra)
+                m = done.search(out)
+                assert rc == 0 and m and m.group(1) == "0" and m.group(6) == "0" and m.group(8) == "0", (k, rc, out, err)
+                assert (" check finished" in out) == bool(extra), out
+                tot = [tot[0] + int(m.group(4)), tot[1] + int(m.group(5)), tot[2] + int(m.group(7))]
+            return tot
+        assert sweep("check") == [14, 0, 7]             # 확인만: 지우지 않는다 · 기록도 잠금도 남기지 않는다
+        assert len(os.listdir(root + "/x")) == 8 and sorted(os.listdir(un)) == sorted(zf.namelist()), os.listdir(un)
+        assert sweep() == [14, 0, 7]
+        assert sorted(os.listdir(d + "/outside")) == sorted(names) and not os.path.exists(d + "/PWNED")
+        assert os.listdir(root + "/x") == ["keep.txt"] and os.listdir(root + "/y") == ["keep.txt"]
+        with open(root + "/x/a.tmp", "wb"):             # 다시 실행: 지운 줄은 건드리지 않는다(같은 이름으로 다시 생긴 파일도)
+            pass
+        assert sweep() == [0, 14, 7] and os.path.isfile(root + "/x/a.tmp")
+        assert sweep("check") == [1, 13, 7]             # 지운 뒤의 확인만 = 검증: 디스크에서 본다(다시 생긴 하나는 ‘있음’)
+        os.remove(root + "/x/a.tmp")
+        assert sweep("check") == [0, 14, 7]
+        # 경로가 없는 곳에서는 아무것도 하지 않는다 · STOP 이 있으면 시작하지 않는다 · 도우미는 번호로 조각을 고른다
+        os.remove(alias)
+        rc, out, err = run(un + "/found_scan1_rm_0001.sh")
+        assert rc == 2 and out == "" and "no such folder" in err, (rc, out, err)
+        os.symlink(root, alias)
+        with open(un + "/STOP", "wb"):
+            pass
+        assert run(un + "/found_scan1_rm_0001.sh")[0] == 3
+        os.remove(un + "/STOP")
+        rc, out, err = run(un + "/run_node.sh", "2")
+        assert rc == 0 and "running part 2" in out and os.path.isfile(un + "/found_scan1_rm_0002.log"), (rc, out, err)
+        assert run(un + "/run_node.sh", "9")[0] == 0 and run(un + "/run_node.sh", "x")[0] == 64
+        rc, out, err = run(un + "/run_node.sh", "2", "check")
+        assert rc == 0 and "check only" in out and os.path.isfile(un + "/found_scan1_rm_0002.check.log"), (rc, out, err)
+        hint = fx.prefix_hint("/mnt/nas/p/a", [{"device": "nas:/ifs/data", "mount": "/mnt/nas"}])
+        assert hint and hint["prefix"] == "/ifs/data/p/a" and hint["ifs"] is True, hint
+    finally:
+        shutil.rmtree(d)
+
+
 def check_rounds():
     """회차로 나눠 지우기(2.11.0) — 계획 정리·허용 시간대 계산, 그리고 실제로: 회차 한도에서 멈추고 이어서 끝까지."""
     pl, err = fd.normalize_plan({"win": "22:00-06:00", "per": 7, "rate": 500, "auto": True})
@@ -366,13 +454,15 @@ def check_rmlist():
                     signal.signal(s, h)
         rc, _e = run("dry")
         assert rc == 0 and rm.read_json(sd + "/dry.json")["c"]["ok"] == len(files), rm.read_json(sd + "/dry.json")
-        calls, box, lock, orig = {}, [], threading.Lock(), fd.unlink_one
+        calls, box, lock, orig = [0], [], threading.Lock(), fd.unlink_one
 
         def counting(dfd, name):
+            # (부른 횟수를 센다. 예전에는 (폴더 fd, 이름)을 열쇠로 세었는데, 폴더마다 같은 이름이 있고 fd 번호는 다시 쓰여
+            #  열쇠가 겹쳤다 — 그러면 100번째를 늦게 알아채, 일꾼들이 도는 순서에 따라 이 검사가 가끔 실패했다)
             r = orig(dfd, name)
             with lock:
-                calls[(dfd, name)] = calls.get((dfd, name), 0) + 1
-                if len(calls) == 100 and box:
+                calls[0] += 1
+                if calls[0] == 100 and box:
                     box[0].why = "user"
                     box[0].stop.set()
             return r
@@ -598,6 +688,7 @@ def main():
 
     check_save(src, raw)
     check_split()
+    check_node_scripts()
     check_rounds()
     check_exclude_ext()
     check_rmlist()
@@ -608,7 +699,7 @@ def main():
     if len(sys.argv) > 1:
         with open(sys.argv[1], "wb") as fh:
             fh.write(b"".join(fx.pack_zip(iter(src), "found_scan1.csv", head=head, part_bytes=30000)))
-    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 · 회차로 나눠 지우기 · 제외할 이름·확장자별 합 · 콘솔 삭제 전용 목록과 rmlist 확인" % (
+    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 · 노드별 지우기 스크립트 · 회차로 나눠 지우기 · 제외할 이름·확장자별 합 · 콘솔 삭제 전용 목록과 rmlist 확인" % (
         sys.version.split()[0], len(raw), len(z), len(g)))
     return 0
 
