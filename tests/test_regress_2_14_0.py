@@ -498,6 +498,7 @@ def check_f_job() -> None:
     caps0 = dict(CC.LIST_CAPS)
     try:
         root = d + "/mnt/nas01/design"
+        h0 = int(time.time()) // 3600                                         # 파일을 만든 때의 ‘시’ — 아래에서 수정 시각의 묶음과 견준다
         exp = _tree(root)
         ended = []
         audit = []
@@ -528,7 +529,8 @@ def check_f_job() -> None:
         fl = dict((p, (n, f)) for p, n, f in out["folders"])
         assert fl[root + "/a"] == (5, 9) and fl[root + "/b/c"] == (2, 7) and fl[root + "/한글 폴더"] == (2, 3), fl
         assert fl[root + "/b"] == (2, 7) and out["folders"][0][0] == root + "/a"
-        assert sum(n for _, n in out["hours"]) == 11 and out["hours"][0][0] == int(time.time()) // 3600
+        # (지금의 ‘시’와 견주면 정시를 걸쳐 돌 때 실패한다 — 파일을 만든 때부터 지금까지의 ‘시’ 가운데 하나면 된다)
+        assert sum(n for _, n in out["hours"]) == 11 and h0 <= out["hours"][0][0] <= int(time.time()) // 3600, (h0, out["hours"])
         assert len(ended) == 2 and ended[0]["suspect"] == 11 and ended[1]["diff"]["delta"] == 0
         assert [a for a, _ in audit] == ["content_check_start", "content_check_end"] * 2
         # 목록 — 거르기·쪽·이름이 깨지지 않음·CSV 의 수식 막기

@@ -3062,7 +3062,7 @@ class ScanController:
     def find_export_save(self, body: dict, ip: str = "") -> dict:
         """찾은 목록(what="list", 기본) 또는 지운 기록(what="deleted")을 이 서버의 내보내기 폴더에 파일로 쓴다.
         인자·거절 사유·내용은 내려받기와 같다(findexport.plan): path · pi · fmt · todo · files · prefix · rm · guard · compress ·
-        lines(항목 N개마다 나눠 ZIP 하나에 — 2.10.0)."""
+        lines(항목 N개마다 나눠 ZIP 하나에 — 2.10.0) · parts(K 조각으로 고르게 나눠 ZIP 하나에 — 2.17.0)."""
         row, fi, err = self._find_delete_target(body)
         if err:
             return err
@@ -3090,6 +3090,9 @@ class ScanController:
         _n = body.get("lines")              # 참/거짓은 수가 아니다(true 가 '1줄마다'로 읽히지 않게)
         if _n is not None and (isinstance(_n, bool) or not isinstance(_n, (int, str))):
             return {"ok": False, "_status": 400, "reason": "lines 는 정수여야 합니다."}
+        _n = body.get("parts")              # (개수로 나눠 담기 — 2.17.0. 같은 까닭)
+        if _n is not None and (isinstance(_n, bool) or not isinstance(_n, (int, str))):
+            return {"ok": False, "_status": 400, "reason": "parts 는 정수여야 합니다."}
         if what == "deleted":
             plan, perr = findexpmod.plan_deleted(sid, fdir, arg)
             scope = "지운 기록"
@@ -6296,6 +6299,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             base["find"] = fi
             # 줄 수로 나눠 담기(2.10.0)의 한계 — 화면이 같은 값으로 안내한다
             base["split"] = {"max_lines": findexpmod.SPLIT_MAX_LINES, "max_parts": findexpmod.SPLIT_MAX_PARTS}
+            # ‘경로 앞부분 바꾸기’의 제안(2.17.0) — 스캔 경로가 NFS 마운트 아래면 그 원본(서버:/경로)으로 본 서버 쪽 경로
+            base["prefix_hint"] = findexpmod.prefix_hint(root)
             # 스캔 경로 전체를 한 번에 지우기·지우기 스크립트로 내려받기를 막는 사유(기간만으로 찾은 목록) — 화면이 그대로 보인다
             base["root_why"] = findmod.BULK_ROOT_WHY if fi.get("period_only") else None
             # 목록 없이 수·용량만 센 스캔(2.7.0) — 목록 보기·내려받기·지우기를 할 수 없는 사유(화면이 그대로 보인다)
@@ -6348,6 +6353,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             # 정한다 — 서버에 저장(2.9.0, POST /api/find/export/save)이 같은 준비를 쓴다
             # lines=N: 항목 N개마다 파일을 나눠 ZIP 하나에 담는다(2.10.0) · check=1: 파일을 만들지 않고 이 요청이 되는지만
             # 답한다(같은 준비 함수의 결과 — 화면이 누르기 전에 사유·나뉘는 파일 수를 보인다)
+            # parts=K: 항목을 K 조각으로 고르게 나눠 ZIP 하나에(2.17.0) — sh 면 조각마다 혼자 실행되는 노드용 스크립트
             plan, perr = findexpmod.plan(int(row["id"]), root, fdir, fi, sub, pidx, _arg)
             if perr:
                 self._send_json({"ok": False, "reason": perr[1]}, status=perr[0])
@@ -6355,7 +6361,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if _arg("check").strip().lower() in ("1", "true", "on", "yes"):
                 base.update(name=plan["name"] + findexpmod.PACK_SUFFIX.get(plan["pack"], ""), fmt=plan["fmt"],
                             compress=plan["pack"], lines=plan["lines"], most=plan.get("most"), exact=plan.get("exact"),
-                            parts=plan.get("parts"), left=bool(plan.get("left")))
+                            parts=plan.get("parts"), left=bool(plan.get("left")), by_parts=plan.get("by_parts") or 0,
+                            per=plan.get("per"), node=bool(plan.get("node")))
                 self._send_json(base)
                 return
             self._send_plan(plan)
