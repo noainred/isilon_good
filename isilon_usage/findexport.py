@@ -263,6 +263,12 @@ def pack_gzip(chunks, name: str):
         gz.close()                      # 두 번 닫아도 된다 — 끊긴 경우 끝 기록은 sink 에만 남고 내보내지 않는다
 
 
+def _zip_time() -> tuple:
+    """ZIP 안의 파일에 적을 시각. ZIP 은 1980~2107년만 적을 수 있어 그 안으로 맞춘다 — 시계가 맞지 않는 서버(전지가 닳아
+    1970년으로 켜진 장비)에서 내려받기가 머리말을 보낸 뒤에 끊기지 않게."""
+    return min(max(tuple(time.localtime()[:6]), (1980, 1, 1, 0, 0, 0)), (2107, 12, 31, 23, 59, 58))
+
+
 def pack_zip(chunks, name: str, head: bytes = b"", part_bytes=None):
     """바이트 조각들을 ZIP 으로 — 압축된 조각을 차례로. 안의 파일은 name 하나이고, part_bytes(압축 전, 기본
     ZIP_PART_BYTES)를 넘으면 name_2, name_3 … 으로 이어 담는다(이어 담는 파일은 head 로 시작한다 — part_head()).
@@ -273,7 +279,7 @@ def pack_zip(chunks, name: str, head: bytes = b"", part_bytes=None):
     limit = int(part_bytes if part_bytes is not None else ZIP_PART_BYTES)
     sink = _Sink()
     zf = zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED)
-    now = time.localtime()[:6]
+    now = _zip_time()
     k = used = 0
     member = None
 

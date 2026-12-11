@@ -5814,11 +5814,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "reason": findmod.BULK_ROOT_WHY}, status=403)
                 return
             name = "found_scan%d%s" % (int(row["id"]), findexpmod.SUFFIX[fmt])
-            pats = fi.get("patterns") or []
-            title = "스캔 #%d %s%s%s" % (
-                int(row["id"]), root,
-                (" · 이름 " + findmod.pattern_label(pats[pidx])) if pidx is not None and pidx < len(pats) else "",
-                (" · " + findmod.period_text(fi["period"])) if fi.get("period") else "")
+            title = ""
+            if fmt != "csv":                  # 스크립트의 머리말에 적는 글 — 표에는 쓰지 않는다
+                pats = fi.get("patterns") or []
+                title = "스캔 #%d %s%s%s" % (
+                    int(row["id"]), root,
+                    (" · 이름 " + findmod.pattern_label(pats[pidx])) if pidx is not None and pidx < len(pats) else "",
+                    (" · " + findmod.period_text(fi["period"])) if fi.get("period") else "")
             head = findexpmod.part_head(fmt, fdir, title) if how == "zip" else b""   # ZIP 안에서 이어 담는 파일의 첫머리
             if fmt == "csv":
                 self._send_csv_stream(name, findexpmod.iter_csv(fdir, root, sub, pidx, todo=todo, files_only=files_only,
