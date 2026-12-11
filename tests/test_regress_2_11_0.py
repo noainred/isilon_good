@@ -1465,7 +1465,9 @@ def check_g_review() -> None:
             assert t.m.pause(j["id"])["ok"]
             assert t.m.resume(j["id"], plan=_plan(win="22:00-06:00"))["ok"]
             with _SlowUnlink(0.01):
-                time.sleep(0.1)
+                end = time.time() + 20                                 # 첫 줄을 다룰 때까지(느린 장비에서도) 기다린 뒤 멈춘다
+                while t.m.current().done <= 50 and time.time() < end:
+                    time.sleep(0.01)
                 assert t.m.pause(j["id"])["ok"]
             p = t.wait(("paused", "done", "error"))
             assert p["state"] == "paused" and 50 < p["done"] < 600, p
