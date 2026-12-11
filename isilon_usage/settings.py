@@ -116,6 +116,10 @@ DEFAULTS: dict = {
     "find_mode": "exact",               # exact=이름 전체가 같을 때 / contains=이름에 들어 있을 때
     "find_dir": "",                     # 찾은 목록을 저장할 폴더(빈 값=<데이터 폴더>/found)
     "find_export_dir": "",              # 찾은 목록을 서버에 저장할 때의 폴더(빈 값=<데이터 폴더>/export — 2.9.0)
+    # 내용 점검이 다 끝나면(2.16.0): 엑셀 보고서를 그 내보내기 폴더의 content_check/ 에 저장 · 끝남 메일에 붙임(상한 MB)
+    "check_report_save": True,
+    "check_report_mail": True,
+    "check_report_mail_mb": 10,
     "find_auto": False,                 # 예약·포털·반복 스캔에도 기본 이름으로 찾기
     "find_count_only": False,           # 그 기본 찾기를 목록 없이 수·용량만(2.7.0 — 파일마다의 목록을 쓰지 않는다)
     "find_delete": False,               # 찾은 파일 지우기 허용(기본 꺼짐 — 스캔 대상에 쓰는 유일한 기능, 2.2.0)
@@ -299,6 +303,9 @@ def sanitize(raw: dict) -> dict:
     _ed = s.get("find_export_dir")
     _ed = _ed.strip() if isinstance(_ed, str) else ""
     s["find_export_dir"] = os.path.abspath(_ed) if (_ed.startswith("/") and "\x00" not in _ed) else ""
+    s["check_report_save"] = bool(s.get("check_report_save", True))   # (알림 조건의 다른 스위치와 같은 방식)
+    s["check_report_mail"] = bool(s.get("check_report_mail", True))
+    s["check_report_mail_mb"] = _int(s.get("check_report_mail_mb", 10), 1, 25, 10)
     s["find_auto"] = s.get("find_auto") is True
     s["find_count_only"] = s.get("find_count_only") is True
     s["find_delete"] = s.get("find_delete") is True

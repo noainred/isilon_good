@@ -1745,10 +1745,22 @@ class Runner:
             return None
         out = dict((k, v) for k, v in r.items() if k not in ("ext", "folders_raw"))
         out["rows"] = ext_rows(r)
+        out["report"] = self.report_of(rid)            # 서버에 저절로 저장한 엑셀 보고서(없으면 None — 2.16.0)
         out["suspect"] = suspects_of(r)
         out["diff"] = diff(r, self._prev(r))
         out["depth_name"] = DEPTH_NAMES.get(r.get("depth"), r.get("depth"))
         return out
+
+    def note_report(self, rid, info) -> None:
+        """이 점검의 엑셀 보고서를 서버에 저장한 결과({"path", "bytes", "at"} 또는 {"err"})를 기록 곁에 적어 둔다.
+        (끝난 기록 자체는 고치지 않는다 — 곁 파일 하나를 따로 쓴다.)"""
+        if isinstance(rid, str) and ID_RE.match(rid) and os.path.isdir(os.path.join(self.base, rid)):
+            _write_json(os.path.join(self.base, rid, "report.json"), info)
+
+    def report_of(self, rid):
+        if not isinstance(rid, str) or not ID_RE.match(rid):
+            return None
+        return _read_json(os.path.join(self.base, rid, "report.json"))
 
     def status(self) -> dict:
         """지금 도는 것(없으면 마지막 기록)의 요약 — 화면이 주기적으로 묻는다."""

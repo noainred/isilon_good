@@ -1400,6 +1400,8 @@ class ScanController:
         self.finddry = finddrymod.Runner(audit=self._finddel_audit)   # 지우기 모의 실행(지우지 않음 — 2.6.0)
         self.findsave = findsavemod.Saver(audit=self._finddel_audit)   # 찾은 목록을 서버의 디스크에 저장(2.9.0)
         # 내용 점검(2.14.0) — 확장자와 실제 내용이 같은지. 한 번에 하나, 기록은 <data>/checks/ 에 파일로 남는다
+        self._check_finishing = 0               # 끝난 점검의 뒷일(보고서 저장 · 알림)을 하는 중인 수 — 그동안 자동 업그레이드를 미룬다(2.16.0)
+        self._check_fin_lock = threading.Lock()
         self.contentcheck = checkmod.Runner(os.path.join(self.data_dir, "checks"), audit=self._finddel_audit,
                                             on_end=self._check_ended)
         self._dry_gate = threading.Lock()   # 모의 실행 시작 ↔ 지우기 시작·이어하기가 엇갈리지 않게
@@ -1753,6 +1755,8 @@ class ScanController:
             return True, "찾은 파일을 지우는 중이라 자동 업그레이드를 보류합니다 — 지우기가 끝나거나 서면 진행합니다."
         if self.contentcheck.working():      # 내용 점검(2.14.0) — 멈춰 둔 것은 미루지 않는다(그때까지의 수는 남는다)
             return True, "내용 점검이 도는 중이라 자동 업그레이드를 보류합니다 — 점검이 끝나거나 멈추면 진행합니다."
+        if self._check_finishing > 0:        # 끝난 점검의 보고서를 저장하는 중(몇 초) — 쓰다 만 파일을 남기지 않게(2.16.0)
+            return True, "끝난 내용 점검의 보고서를 저장하는 중이라 자동 업그레이드를 보류합니다 — 곧 진행합니다."
         return False, None
 
     def _upgrade_watch_loop(self) -> None:
@@ -3362,7 +3366,11 @@ class ScanController:
                 "tools": sorted(checkmod.find_tools()), "tool_formats": sorted(checkmod._TOOLS),
                 "exclude_rules": len(self.settings.get("scan_exclude") or []),
                 "one_fs": bool(self.settings.get("default_one_file_system")),
-                "mount_bases": list(self.mount_bases or [])}
+                "mount_bases": list(self.mount_bases or []),
+                # 끝나면 엑셀 보고서를 어떻게 하는지(2.16.0 — 설정에서 바꾼다)
+                "report": {"save": bool(self.settings.get("check_report_save", True)), "dir": self.check_report_dir(),
+                           "mail": bool(self.settings.get("check_report_mail", True)),
+                           "mail_mb": int(self.settings.get("check_report_mail_mb") or 10), "keep": xlsxmod.SAVE_KEEP}}
 
     def check_start(self, body: dict, ip: str = "") -> dict:
         """내용 점검을 시작한다. 폴더는 스캔과 같은 규칙으로 받는다(path_allowed — 허용된 마운트 경로 안의 디렉터리).
@@ -3409,15 +3417,82 @@ class ScanController:
                                        kinds=kinds, unknown=_truthy(body.get("unknown", True)), exclude=rules,
                                        one_fs=bool(self.settings.get("default_one_file_system")), ip=ip)
 
+    def check_report_dir(self) -> str:
+        """끝난 점검의 엑셀 보고서를 저절로 저장하는 폴더 — 내보내기 폴더(find_export_dir) 아래 content_check/."""
+        return os.path.join(self.find_export_dir(), xlsxmod.SAVE_SUB)
+
     def _check_ended(self, res: dict) -> None:
-        """내용 점검이 끝났다 — 다 끝났거나 오류로 끝난 것만 알린다(사람이 그만둔 것은 알리지 않는다)."""
+        """내용 점검이 끝났다 — 다 끝났거나 오류로 끝난 것만 다룬다(사람이 그만둔 것은 저장도 알림도 하지 않는다).
+        보고서를 만드는 데 몇 초 걸릴 수 있어 따로 돈다(점검의 끝을 붙잡지 않는다)."""
         if res.get("state") not in ("done", "error"):
             return
-        threading.Thread(target=self._check_notify, args=(res,), name="check-notify", daemon=True).start()
+        with self._check_fin_lock:
+            self._check_finishing += 1
+        try:
+            threading.Thread(target=self._check_finish_run, args=(res,), name="check-finish", daemon=True).start()
+        except BaseException:               # 스레드를 못 띄웠다 — 센 것을 되돌린다(업그레이드를 붙잡아 두지 않게)
+            with self._check_fin_lock:
+                self._check_finishing -= 1
+            raise
 
-    def _check_notify(self, res: dict) -> None:
+    def _check_finish_run(self, res: dict) -> None:
+        try:
+            self._check_finish(res)
+        finally:
+            with self._check_fin_lock:
+                self._check_finishing -= 1
+
+    def _check_finish(self, res: dict) -> None:
+        """끝난 뒤의 일(2.16.0): ① 다 끝난 점검이면 엑셀 보고서를 서버에 저장(설정 check_report_save) ② 알림 — 메일에 그 보고서를
+        붙이거나(설정 check_report_mail, 상한 check_report_mail_mb) 저장한 곳을 적는다."""
+        report = None
+        try:
+            if res.get("state") == "done" and self.settings.get("check_report_save", True):
+                report = self._check_report_save(res.get("id"))
+        except Exception:  # noqa: BLE001 — 저장 실패가 알림까지 막지 않게
+            report = None
+        self._check_notify(res, report)
+
+    def _check_report_save(self, rid) -> dict:
+        """보고서를 내보내기 폴더에 저장하고 그 결과를 기록 곁에 적는다 → {"path", "bytes", "at"} 또는 {"err"}."""
+        try:
+            info = xlsxmod.save_report(self.contentcheck, rid, self.find_export_dir(), min_free=findmod.MIN_FREE_BYTES)
+            info["at"] = time.time()
+        except Exception as e:  # noqa: BLE001 — 쓸 곳이 없거나 찼다 · 만들다 실패 — 까닭을 남기고 넘어간다
+            info = {"err": (getattr(e, "strerror", None) or str(e) or type(e).__name__)[:300], "at": time.time()}
+        try:
+            self.contentcheck.note_report(rid, info)
+        except OSError:
+            pass
+        self._finddel_audit("content_check_report", "path" in info, info.get("path") or info.get("err") or "")
+        return info
+
+    def _check_report_attach(self, rid, report, cap):
+        """끝남 메일에 붙일 보고서 → (내용 또는 None, 크기 또는 None). 저장해 둔 파일이 있으면 그것을, 없으면 지금 만든다.
+        상한(cap 바이트)을 넘으면 붙이지 않는다(내용 None, 크기는 알림). 만들지 못하면 (None, None).
+        지금 만들 때는 임시 파일을 데이터 폴더에 쓴다 — 그 디스크의 빈 곳이 하한 아래면 만들지 않는다(저장할 때와 같은 하한)."""
+        try:
+            if isinstance(report, dict) and report.get("path"):
+                size = os.path.getsize(report["path"])
+                if size > cap:
+                    return None, size
+                with open(report["path"], "rb") as fh:
+                    return fh.read(), size
+            if findsavemod.low_space_why(findsavemod.free_bytes(self.contentcheck.base), findmod.MIN_FREE_BYTES):
+                return None, None
+            fh = xlsxmod.open_report(self.contentcheck, rid, tmp_dir=self.contentcheck.base)
+            try:
+                size = xlsxmod.size_of(fh)
+                return (fh.read() if size <= cap else None), size
+            finally:
+                fh.close()
+        except Exception:  # noqa: BLE001 — 붙이지 못해도 메일은 보낸다
+            return None, None
+
+    def _check_notify(self, res: dict, report=None) -> None:
         """알림 정책은 스캔과 같은 설정을 쓴다(웹훅 주소 · ‘작업 완료시’ · ‘장애 발생시’). 의심이 지난번보다 늘었으면
-        (처음 점검이면 의심이 하나라도 있으면) ‘확인 필요’로 — ‘장애 발생시’만 켜 둔 곳에도 간다."""
+        (처음 점검이면 의심이 하나라도 있으면) ‘확인 필요’로 — ‘장애 발생시’만 켜 둔 곳에도 간다.
+        report: 서버에 저장한 엑셀 보고서({"path", "bytes"} — 없으면 None). 메일에는 보고서를 붙인다(설정 · 크기 상한)."""
         try:
             from . import notify as notifymod
             n = res.get("n") or {}
@@ -3426,6 +3501,7 @@ class ScanController:
             done = res.get("state") == "done"
             grew = done and ((sus > 0) if d.get("first") else (d.get("delta") or 0) > 0)
             host = socket.gethostname()
+            saved = report.get("path") if isinstance(report, dict) else None
             webhook = self.settings.get("notify_webhook", "")
             if webhook:
                 try:
@@ -3441,6 +3517,7 @@ class ScanController:
                         "mismatch": int(n.get("mis") or 0), "damaged": int(n.get("dmg") or 0),
                         "locked": int(n.get("lock") or 0), "unreadable": int(n.get("unread") or 0),
                         "delta": None if d.get("first") else d.get("delta"), "increased": bool(grew),
+                        "report_path": saved, "report_bytes": (report or {}).get("bytes") if saved else None,
                         "error": str(res.get("err") or "")[:500]})
                 except Exception:  # noqa: BLE001 — 웹훅을 만들다 난 오류가 메일까지 막지 않게
                     pass
@@ -3464,10 +3541,28 @@ class ScanController:
                         "%s +%s" % (findextmod.label(e), fmt(k)) for e, k in d["up"])
             if res.get("err"):
                 body += "사유     : %s\n" % res["err"]
+            # 엑셀 보고서(2.16.0) — 다 끝난 점검이면 붙이고(설정 · 크기 상한), 서버에 저장했으면 그 자리를 적는다
+            attach = None
+            if saved:
+                body += "\n엑셀 보고서(서버에 저장): %s\n" % saved
+            elif isinstance(report, dict) and report.get("err"):
+                body += "\n엑셀 보고서를 서버에 저장하지 못했습니다 — %s\n" % report["err"]
+            if done and self.settings.get("check_report_mail", True) and res.get("id"):
+                cap = int(self.settings.get("check_report_mail_mb") or 10) << 20
+                data, size = self._check_report_attach(res["id"], report, cap)
+                if data is not None:
+                    attach = [(xlsxmod.file_name(res["id"]), data, "application",
+                               "vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+                    body += "엑셀 보고서를 붙였습니다(%s · %s).\n" % (xlsxmod.file_name(res["id"]), _human_bytes(size))
+                elif size is not None:
+                    body += ("엑셀 보고서가 %s 라 붙이지 않았습니다(상한 %d MB) — %s화면의 ‘엑셀 보고서 내려받기’로 받으세요.\n"
+                             % (_human_bytes(size), cap >> 20, "위 경로의 파일이나 " if saved else ""))
+                else:
+                    body += "엑셀 보고서를 붙이지 못했습니다 — 화면의 ‘엑셀 보고서 내려받기’로 받으세요.\n"
             body += ("\n의심은 ‘확장자가 말하는 형식과 내용이 다르다’는 뜻이며 감염의 확정이 아닙니다. 화면의 ‘내용 점검’에서 파일을 "
                      "확인하세요 — 그 화면의 ‘엑셀 보고서 내려받기’로 확장자별 수·의심 파일 목록·폴더별 묶음을 한 파일로 받습니다.\n")
             notifymod.send_email(self.settings, "[isilon_usage] %s: %s — 의심 %s개" % (label, res.get("root"), fmt(sus)),
-                                 body)
+                                 body, attachments=attach)
         except Exception:  # noqa: BLE001 — 알림 실패가 다른 일을 막지 않게
             pass
 
@@ -6275,7 +6370,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if res is None:
                 self._send_json({"ok": False, "reason": "그 기록이 없습니다."}, status=404)
                 return
-            res.update(ok=True)
+            # 끝난 직후: 보고서를 서버에 저장하는 중일 수 있다(몇 초) — 화면이 잠시 뒤 다시 묻는다. 뒷일이 도는 동안, 그리고
+            # 뒷일이 막 시작되기 전의 틈(끝난 지 10초 안)만 그렇게 본다(서버가 그 사이 다시 떴으면 기다리게 하지 않는다)
+            res.update(ok=True, report_pending=bool(
+                res.get("state") == "done" and res.get("report") is None and ctl.settings.get("check_report_save", True)
+                and (ctl._check_finishing > 0 or time.time() - float(res.get("ended") or 0) < 10)))
             self._send_json(res)
             return
         if cc.raw(rid) is None:

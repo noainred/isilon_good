@@ -522,7 +522,14 @@
     "엑셀": "Excel",
     "점검이 끝나면 엑셀 보고서로 내려받을 수 있습니다.": "When the check finishes you can download it as an Excel report.",
     "요약 · 확장자별 · 의심 파일 · 폴더별 · 까닭별 · 수정 시각 · 점검 기록을 시트로 나눠 담습니다.": "Summary, by extension, suspect files, by folder, by reason, modification times and check history, one sheet each.",
-    "보고서를 만드는 중…": "Building the report…"
+    "보고서를 만드는 중…": "Building the report…",
+    "내용 점검이 다 끝나면 — 엑셀 보고서(2.16)": "When a content check finishes — Excel report (2.16)",
+    "엑셀 보고서를 서버에 저장": "Save the Excel report on the server",
+    "끝남 메일에 붙임 — 크기": "Attach it to the completion mail — up to",
+    "MB 까지": "MB",
+    "저장하는 곳은 내보내기 폴더 아래의 content_check 폴더입니다(최근 60개만 남깁니다). 메일에 붙이는 보고서에는 의심 파일의 경로와 이름이 들어 있습니다.": "Reports are saved in the content_check folder under the export folder (only the latest 60 are kept). The attached report contains the paths and names of suspect files.",
+    "서버에 저장됨:": "Saved on the server:",
+    "엑셀 보고서를 서버에 저장하는 중입니다…": "Saving the Excel report on the server…"
   };
 
   var LANG = "ko";

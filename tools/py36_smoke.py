@@ -504,6 +504,39 @@ def check_checkxlsx():
         assert "xl/charts/chart1.xml" in z.namelist()
         fh = cx.open_report(r, res["id"], tmp_dir=d)
         assert b"".join(cx.chunks(fh))[:2] == b"PK" and fh.closed and sorted(os.listdir(d)) == ["runs", "tree"]
+        # 2.16.0 — 끝난 점검의 보고서를 서버에 저장(설정 check_report_save) · 끝남 메일에 붙이기(check_report_mail)
+        from isilon_usage import notify as nt
+        from isilon_usage import settings as stg
+        cfg = stg.sanitize({})
+        assert cfg["check_report_save"] is True and cfg["check_report_mail"] is True and cfg["check_report_mail_mb"] == 10
+        info = cx.save_report(r, res["id"], d + "/export")
+        name = cx.file_name(res["id"])
+        assert info["path"] == d + "/export/content_check/" + name and info["bytes"] > 5000, info
+        assert os.listdir(d + "/export/content_check") == [name]            # 쓰다 만 이름(.part)이 남지 않는다
+        with open(info["path"], "rb") as fh:
+            data = fh.read()
+        assert zipfile.ZipFile(io.BytesIO(data)).testzip() is None
+        got = []
+
+        class FakeSmtp:
+            def __init__(self, host, port, timeout=None):
+                pass
+
+            def send_message(self, msg):
+                got.append(msg)
+
+            def quit(self):
+                pass
+        smtp0 = nt.smtplib.SMTP
+        nt.smtplib.SMTP = FakeSmtp
+        try:
+            assert nt.send_email({"notify_email": "a@example.com", "smtp_host": "127.0.0.1", "smtp_port": 25, "smtp_tls": False},
+                                 "내용 점검 완료", "본문", attachments=[(name, data, "application", cx.MIME.split("/")[1])]) is True
+        finally:
+            nt.smtplib.SMTP = smtp0
+        att = list(got[0].iter_attachments())
+        assert len(att) == 1 and att[0].get_filename() == name and att[0].get_content_type() == cx.MIME
+        assert att[0].get_payload(decode=True) == data
     finally:
         shutil.rmtree(d)
 
