@@ -19,12 +19,15 @@
 
 압축해서 내려받기(2.8.0 — 사용자 요청 "검출 결과 파일 다운로드 할때 압축해서 다운로드 하는 기능 추가"): 위 형식 어느 것이든
 만들면서 바로 압축해 보낸다(디스크에 임시 파일을 만들지 않고, 메모리에 다 올리지도 않는다).
-  · zip — 윈도우 탐색기에서 바로 열린다. 안의 파일 하나를 1GiB(압축 전) 아래로 두고, 넘으면 _2, _3 … 으로 이어 담는다:
+  · zip — 윈도우·맥에서 흔히 쓰는 형식. 안의 파일 하나를 1GiB(압축 전) 아래로 두고, 넘으면 _2, _3 … 으로 이어 담는다:
     크기를 미리 알 수 없는 흐름에서 파일 하나가 4GiB 를 넘으려면 ZIP64 를 처음부터 켜야 하는데, 그러면 작은 목록까지
     오래된 압축 프로그램이 못 여는 형식이 된다. 나눠 담으면 어떤 크기든 보통 형식으로 남는다
   · gz — 크기와 상관없이 한 줄기(풀면 파일 하나). 리눅스의 gunzip·zcat 용
   · 끝까지 만들지 못하면(오류·연결 끊김) 끝 기록을 보내지 않는다 — 받은 파일은 열 때 오류가 난다(일부만 든 것을 온전한
     것으로 알지 않게. 압축하지 않은 내려받기는 끊긴 것을 구분할 수 없다)
+
+내려받기와 서버에 저장(2.9.0 — findsave)은 같은 준비 함수(plan · plan_deleted)를 쓴다: 인자 검사·거절 사유·파일 이름·내용이
+한 곳에서 정해지므로 두 길의 결과가 어긋나지 않는다.
 """
 
 import gzip
@@ -332,3 +335,81 @@ def pack(chunks, name: str, how, head: bytes = b""):
     if how == "gz":
         return name + PACK_SUFFIX["gz"], PACK_CTYPE["gz"], pack_gzip(chunks, name)
     return name, None, chunks
+
+
+# ---------------------------------------------------------------- 내보내기 준비(내려받기 · 서버에 저장이 같이 쓴다 — 2.9.0)
+
+NO_DIR_WHY = "찾은 목록이 저장 폴더에 없습니다(%s)."
+
+
+def _flag(v, default: bool) -> bool:
+    v = (v or "").strip().lower()
+    return default if v == "" else v in ("1", "true", "on", "yes")
+
+
+def pack_arg(v):
+    """compress 인자 → ("zip" / "gz" / None, 오류 글 또는 None). 비우면 압축하지 않는다."""
+    v = (v or "").strip().lower()
+    if v in ("", "0", "none"):
+        return None, None
+    if v not in PACKS:
+        return None, PACK_WHY
+    return v, None
+
+
+def plan(scan_id: int, root: str, found_dir: str, fi: dict, sub: str, pidx, get):
+    """찾은 목록 내보내기의 준비 → (계획, None) 또는 (None, (HTTP 상태, 사유)).
+
+    get(이름) → 인자 값(글자, 없으면 ""): fmt(csv·paths·paths0·sh) · todo · files · prefix · rm(f·rf) · guard · compress(zip·gz).
+      todo=1: 지우기 결과가 끝난 줄(지움·이미 없음·달라짐·경로 바뀜) 빼기 · files=1: 링크·특수 파일 빼기
+      (csv 는 둘 다 기본 끔, 나머지는 기본 켬) · prefix: 경로 앞부분(스캔 경로)을 바꿔 쓰기 · guard=1: 일반 파일일 때만 지우는 검사
+    계획: {"name": 파일 이름(압축 전), "ctype": 형식, "pack": "zip"/"gz"/None, "head": ZIP 안에서 이어 담는 파일의 첫머리,
+           "fmt", "open": 부르면 바이트 조각을 차례로 주는 함수(부를 때마다 처음부터 — 조각의 경계는 줄의 경계)}"""
+    fmt = (get("fmt") or "csv").strip()
+    if fmt not in FORMATS:
+        return None, (400, "fmt 는 %s 중 하나여야 합니다." % ", ".join(FORMATS))
+    todo, files_only = _flag(get("todo"), fmt != "csv"), _flag(get("files"), fmt != "csv")
+    prefix, perr = check_prefix(get("prefix"))
+    rm = (get("rm") or "f").strip()
+    if perr or rm not in RM:
+        return None, (400, perr or "rm 은 f 또는 rf 여야 합니다.")
+    how, perr = pack_arg(get("compress"))
+    if perr:
+        return None, (400, perr)
+    if fi.get("count_only"):                # 목록이 없다 — 머리말만 든 빈 파일을 만들지 않고 사유를 알린다
+        return None, (409, ff.COUNT_ONLY_WHY)
+    if fmt == "sh" and sub == root and fi.get("period_only"):
+        return None, (403, ff.BULK_ROOT_WHY)
+    if not os.path.isdir(found_dir):        # 목록 폴더가 없다(지워졌거나 마운트가 풀림) — 머리말만 든 빈 파일을 만들지 않는다
+        return None, (404, NO_DIR_WHY % ff.safe_text(found_dir))
+    title = ""
+    if fmt != "csv":                        # 스크립트의 머리말에 적는 글 — 표에는 쓰지 않는다
+        pats = fi.get("patterns") or []
+        title = "스캔 #%d %s%s%s" % (
+            int(scan_id), root,
+            (" · 이름 " + ff.pattern_label(pats[pidx])) if pidx is not None and pidx < len(pats) else "",
+            (" · " + ff.period_text(fi["period"])) if fi.get("period") else "")
+    guard = _flag(get("guard"), True)
+    if fmt == "csv":
+        def opener():
+            return csv_chunks(iter_csv(found_dir, root, sub, pidx, todo=todo, files_only=files_only, prefix=prefix))
+    else:
+        def opener():
+            return iter_bytes(found_dir, root, sub, pidx, fmt=fmt, todo=todo, files_only=files_only, prefix=prefix,
+                              rm=rm, guard=guard, title=title)
+    return {"name": "found_scan%d%s" % (int(scan_id), SUFFIX[fmt]), "ctype": CTYPE[fmt], "pack": how, "fmt": fmt,
+            "head": part_head(fmt, found_dir, title) if how == "zip" else b"", "open": opener}, None
+
+
+def plan_deleted(scan_id: int, found_dir: str, get):
+    """지운 기록(줄별 결과가 있는 항목의 CSV) 내보내기의 준비 — plan() 과 같은 모양. get 에서는 compress 만 본다."""
+    how, perr = pack_arg(get("compress"))
+    if perr:
+        return None, (400, perr)
+    if not os.path.isdir(found_dir):
+        return None, (404, NO_DIR_WHY % ff.safe_text(found_dir))
+
+    def opener():
+        return csv_chunks(fdel.iter_result_csv(found_dir))
+    return {"name": "deleted_scan%d.csv" % int(scan_id), "ctype": CTYPE["csv"], "pack": how, "fmt": "csv",
+            "head": fdel.RESULT_CSV_HEAD.encode("utf-8") if how == "zip" else b"", "open": opener}, None
