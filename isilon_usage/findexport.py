@@ -48,10 +48,12 @@ import zipfile
 from . import findfiles as ff
 from . import finddelete as fdel
 
-FORMATS = ("csv", "paths", "paths0", "sh")
-SUFFIX = {"csv": ".csv", "paths": "_paths.txt", "paths0": "_paths0.txt", "sh": "_rm.sh"}
+FORMATS = ("csv", "paths", "paths0", "sh", "rmlist")
+SUFFIX = {"csv": ".csv", "paths": "_paths.txt", "paths0": "_paths0.txt", "sh": "_rm.sh", "rmlist": "_rmlist.tsv"}
 CTYPE = {"csv": "text/csv; charset=utf-8", "paths": "text/plain; charset=utf-8",
-         "paths0": "application/octet-stream", "sh": "text/x-shellscript; charset=utf-8"}
+         "paths0": "application/octet-stream", "sh": "text/x-shellscript; charset=utf-8",
+         "rmlist": "text/tab-separated-values; charset=utf-8"}
+RMLIST_MAGIC = b"#rmlist 1"     # 콘솔 삭제 전용 목록의 첫 줄(판 번호 — 읽는 쪽 rmlist.py 가 이것으로 형식을 안다)
 RM = {"f": b"rm -f", "rf": b"rm -rf"}
 # 압축해서 내려받기(2.8.0)
 PACKS = ("zip", "gz")
@@ -117,6 +119,46 @@ def _comment(text: str) -> bytes:
     return ("# " + t + "\n").encode("utf-8", "replace")
 
 
+def tsv_path(b: bytes) -> bytes:
+    """콘솔 삭제 전용 목록의 경로 칸 — 역슬래시·줄바꿈만 바꿔 한 줄에 둔다(그 밖의 바이트는 이름 그대로)."""
+    if b"\\" in b or b"\n" in b or b"\r" in b:
+        return b.replace(b"\\", b"\\\\").replace(b"\n", b"\\n").replace(b"\r", b"\\r")
+    return b
+
+
+def rmlist_head(root_out: str, scope_out: str = "", title: str = "", every: int = 0, bulk: bool = False,
+                more: bool = False) -> bytes:
+    """콘솔 삭제 전용 목록의 머리말 — 형식 표시 · 지울 수 있는 범위(스캔 경로) · 쓰는 법. 나눈 파일마다 이것으로 시작한다.
+    root_out: 스캔 경로(경로 앞부분을 바꿨으면 바꾼 값). 읽는 쪽은 이 폴더를 기준으로 그 아래를 **링크를 따라가지 않고**
+    연다 — 고른 하위 폴더(scope)가 아니라 스캔 경로를 적는 까닭: 하위 폴더는 그 사이 링크로 바뀔 수 있다."""
+    def enc(t: str) -> bytes:
+        try:
+            return tsv_path(os.fsencode(t))
+        except (UnicodeError, TypeError, ValueError):
+            return b""
+    cmd = "python3 -m isilon_usage rmlist '<이 파일>'"
+    out = [RMLIST_MAGIC + b"\n", b"#root=" + enc(root_out) + b"\n"]
+    if scope_out:
+        out.append(b"#scope=" + enc(scope_out) + b"\n")
+    if bulk:
+        out.append(b"#bulk=1\n")
+    out += [_comment("isilon_usage — 콘솔 삭제 전용 목록%s. %s" % ("(이어지는 부분)" if more else "", title)),
+            _comment("만든 때 %s · 칸(탭으로 구분): 크기(바이트) · 수정 시각(1970년부터의 초) · 소유자(uid) · 경로"
+                     % time.strftime("%Y-%m-%d %H:%M:%S")),
+            _comment("쓰는 법 — 이 서버에 SSH 로 들어가, 프로그램 폴더에서:"),
+            _comment("  %s              (메뉴: 1 검증 → 3 먼저 100개만 → 4 전부 지우기)" % cmd),
+            _comment("  %s --dry-run    (지우지 않고 확인만)" % cmd),
+            _comment("  %s --delete     (지우기 — 검증을 먼저 해야 합니다)" % cmd),
+            _comment("  %s --stop       (긴급 중단 — 다른 터미널에서)" % cmd),
+            _comment("지우기 직전에 파일마다 크기·수정 시각·소유자가 이 목록과 같은지 다시 확인합니다(다르면 지우지 않음). "
+                     "압축(.gz · .zip)은 풀지 않고 그대로 줍니다.")]
+    if every > 0:
+        out.append(_comment("항목 %d개마다 파일을 나눠 담았습니다 — ZIP 을 풀지 말고 그대로 주면 번호 순서대로 이어 읽습니다." % every))
+    if bulk:
+        out.append(_comment("주의: 이름 없이 기간만으로 찾은 스캔 경로 전체의 목록입니다 — 그 기간의 거의 모든 파일일 수 있습니다."))
+    return b"".join(out)
+
+
 def iter_items(found_dir: str, path: str, pidx=None, todo: bool = True, files_only: bool = True, extra: bool = False):
     """내보낼 항목 → (폴더, 이름, 크기, 수정 시각, uid, 찾는 이름 번호, 종류, 지우기 결과 코드).
     extra 면 끝에 둘째 시각(생성·변경 시각 — 기간 조건의 기준에 따라, 없으면 None)을 하나 더 붙인다."""
@@ -162,12 +204,15 @@ def iter_csv(found_dir: str, root: str, path: str, pidx=None, *, todo=False, fil
 
 
 def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "paths", todo=True, files_only=True,
-               prefix=None, rm: str = "f", guard: bool = True, title: str = "", info=None, every: int = 0):
-    """경로 목록·지우기 스크립트 — 바이트 조각을 차례로(메모리에 다 올리지 않는다).
+               prefix=None, rm: str = "f", guard: bool = True, title: str = "", info=None, every: int = 0,
+               bulk: bool = False):
+    """경로 목록·지우기 스크립트·콘솔 삭제 전용 목록 — 바이트 조각을 차례로(메모리에 다 올리지 않는다).
+    rmlist(2.13.0): 줄마다 ``크기<탭>수정 시각(초)<탭>소유자<탭>경로`` — 명령줄의 rmlist 가 읽어, 지우기 직전에 그 셋을
+    다시 확인한다. 머리말(#)에 지울 수 있는 범위(스캔 경로)와 쓰는 법이 있다. bulk: 기간만으로 찾은 스캔 경로 전체.
     info(사전)를 주면 끝에 {"lines": 낸 줄 수, "skipped": 나타낼 수 없어 뺀 줄 수} 를 채운다.
     every > 0: 항목 every 개마다(다음 항목이 있을 때만) 조각을 끊고 NEXT 를 낸다 — 줄 수로 나눠 담기(2.10.0).
     paths(줄마다 하나)는 줄바꿈이 든 경로를 나타낼 수 없어 뺀다 — 그런 이름은 paths0(NUL 구분)이나 sh 로."""
-    if fmt not in ("paths", "paths0", "sh"):
+    if fmt not in ("paths", "paths0", "sh", "rmlist"):
         raise ValueError("fmt")
     cmd = RM.get(rm)
     if cmd is None:
@@ -192,6 +237,8 @@ def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "p
             head.append(_comment("명령 %d줄마다 파일을 나눠 담았습니다 — 번호가 이어지는 파일이 있으면 이름의 번호 순서대로 "
                                  "모두 실행해야 목록 전체입니다." % every))
         yield b"".join(head)
+    elif fmt == "rmlist":
+        yield rmlist_head(_swap(root, root, prefix), _swap(path, root, prefix), title, every, bulk)
     for d, nm, _size, _mt, _uid, _pi, _typ, _code in iter_items(found_dir, path, pidx, todo, files_only):
         if not (isinstance(d, str) and isinstance(nm, str)):
             skipped += 1
@@ -212,6 +259,11 @@ def iter_bytes(found_dir: str, root: str, path: str, pidx=None, *, fmt: str = "p
             line = b + b"\n"
         elif fmt == "paths0":
             line = b + b"\0"
+        elif fmt == "rmlist":
+            if not (type(_size) is int and type(_mt) is int and type(_uid) is int):    # 목록 줄이 깨짐 — 확인할 값이 없다
+                skipped += 1
+                continue
+            line = b"%d\t%d\t%d\t%s\n" % (_size, _mt, _uid, tsv_path(b))
         else:
             q = _q(b)
             line = ((b"[ -f " + q + b" ] && [ ! -h " + q + b" ] && ") if guard else b"") + cmd + b" -- " + q + b"\n"
@@ -258,8 +310,13 @@ def csv_chunks(lines, every: int = 0):
         yield "".join(buf).encode("utf-8")
 
 
-def part_head(fmt: str, found_dir: str, title: str = "") -> bytes:
-    """ZIP 안에서 이어 담는 파일(_2, _3 …)의 첫머리 — 그 파일만 열어도 쓸 수 있게(표의 머리줄 · 스크립트의 첫 줄)."""
+def part_head(fmt: str, found_dir: str, title: str = "", rmlist=None) -> bytes:
+    """ZIP 안에서 이어 담는 파일(_2, _3 …)의 첫머리 — 그 파일만 열어도 쓸 수 있게(표의 머리줄 · 스크립트의 첫 줄).
+    rmlist: 콘솔 삭제 전용 목록의 머리말에 넣을 값(root_out · scope_out · every · bulk) — 나눈 파일마다 범위가 적힌다."""
+    if fmt == "rmlist":
+        r = rmlist or {}
+        return rmlist_head(r.get("root_out") or "", r.get("scope_out") or "", title, int(r.get("every") or 0),
+                           bool(r.get("bulk")), more=True)
     if fmt == "csv":
         return csv_head(ff.read_spec(found_dir) or {"patterns": []}).encode("utf-8")
     if fmt == "sh":
@@ -531,15 +588,19 @@ def plan(scan_id: int, root: str, found_dir: str, fi: dict, sub: str, pidx, get)
         if why:
             return None, (400, why)
         split = {"most": most, "exact": exact, "parts": max(1, -(-most // every)), "left": cut}
+    # 콘솔 삭제 전용 목록(2.13.0)은 기간만으로 찾은 스캔 경로 전체도 내보낸다(지우기 스크립트와 달리) — 명령줄의 rmlist 는
+    # 검증을 먼저 하고 파일마다 다시 확인하며 수를 입력받는다. 그런 목록임은 머리말에 적어 그 화면이 알린다(bulk)
+    bulk = bool(fmt == "rmlist" and sub == root and fi.get("period_only"))
     if fmt == "csv":
         def opener():
             return csv_chunks(iter_csv(found_dir, root, sub, pidx, todo=todo, files_only=files_only, prefix=prefix), every)
     else:
         def opener():
             return iter_bytes(found_dir, root, sub, pidx, fmt=fmt, todo=todo, files_only=files_only, prefix=prefix,
-                              rm=rm, guard=guard, title=title, every=every)
+                              rm=rm, guard=guard, title=title, every=every, bulk=bulk)
+    rml = {"root_out": _swap(root, root, prefix), "scope_out": _swap(sub, root, prefix), "every": every, "bulk": bulk}
     return dict(split, name="found_scan%d%s" % (int(scan_id), SUFFIX[fmt]), ctype=CTYPE[fmt], pack=how, fmt=fmt, lines=every,
-                head=part_head(fmt, found_dir, title) if how == "zip" else b"", open=opener), None
+                head=part_head(fmt, found_dir, title, rml) if how == "zip" else b"", open=opener), None
 
 
 def pack_plan(p: dict, info=None):

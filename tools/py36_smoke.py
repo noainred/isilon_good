@@ -10,6 +10,8 @@
 멈춤→이어서 끝까지를 작은 트리에서 실제로 지워 본다.
 제외할 이름 · 확장자별 합(2.12.0) — 제외가 든 조건으로 실제로 찾고, 스캔이 적은 확장자별 합과 예전 목록을 뒤에서 세는 길
 (스레드·곁 파일)이 직접 센 값과 같은지 본다.
+콘솔 삭제 전용 목록 · rmlist(2.13.0) — 내보낸 목록(그대로·gzip·나눈 ZIP·표)을 읽는 길(ZIP 안의 파일을 글 흐름으로 감싸
+csv 로 읽기 등)과, 검증 → 긴급 중단 → 이어서 끝까지 지우기, 아스키 화면 그리기를 3.6 에서 실제로 돌린다.
 
 직접 실행: python3 tools/py36_smoke.py
 """
@@ -294,6 +296,122 @@ def check_exclude_ext():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def check_rmlist():
+    """콘솔 삭제 전용 목록과 rmlist(2.13.0) — 실제로 찾아 내보내고, 그 목록으로 검증·지우기(중간에 긴급 중단 → 이어 하기)."""
+    import argparse
+    import signal
+    from isilon_usage import rmlist as rm
+    from isilon_usage import rmlistui as ui
+    d = tempfile.mkdtemp(prefix="iu36rm_")
+    try:
+        root, fdir, out = d + "/tree", d + "/found", d + "/exp"
+        os.makedirs(out)
+        names = [b"plain.log", "한글 이름.txt".encode("utf-8"), b"tab\there.dat", b"new\nline.log", b"back\\slash.bak", b"latin-\xe9.bin"]
+        files = set()
+        for g in range(6):
+            dd = os.fsencode("%s/g%d/sub" % (root, g))
+            os.makedirs(dd)
+            for k in range(60):
+                nm = names[k] if k < len(names) else b"f%03d.dat" % k
+                with open(dd + b"/" + nm, "wb") as fh:
+                    fh.write(b"x" * (k + 1))
+                files.add(dd + b"/" + nm)
+        sp, err = ff.normalize_spec({"period": {"basis": "m", "start": 1}})
+        assert sp and not err, err
+        pscan.parallel_scan(root, processes=2, size_mode="apparent", find={"spec": sp, "dir": fdir})
+
+        def export(fmt, pack=None, every=0):
+            if fmt == "csv":
+                chunks, head = fx.csv_chunks(fx.iter_csv(fdir, root, root), every), fx.part_head("csv", fdir)
+            else:
+                chunks = fx.iter_bytes(fdir, root, root, fmt=fmt, every=every, title="t")
+                head = fx.part_head(fmt, fdir, "t", {"root_out": root, "scope_out": root, "every": every})
+            nm, _ct, ch = fx.pack(chunks, "found_scan1" + fx.SUFFIX[fmt], pack, head=head if pack == "zip" else b"", numbered=bool(every))
+            with open(os.path.join(out, nm), "wb") as fh:
+                for c in ch:
+                    fh.write(c)
+            return os.path.join(out, nm)
+
+        def entries(path):
+            _f, srcs = rm.expand([path])
+            return srcs, [e for s in srcs for ch in rm.iter_chunks(s) for e in ch]
+        # 읽기: 전용 목록(그대로·gzip·나눈 ZIP)과 표(나눈 ZIP — ZIP 안의 파일을 글 흐름으로 감싸 csv 로)
+        for pack, every in ((None, 0), ("gz", 0), ("zip", 70)):
+            srcs, ents = entries(export("rmlist", pack, every))
+            assert {rm.untsv(e.split(b"\t", 3)[3]) for e in ents} == files and all(s["root"] == root for s in srcs), (pack, len(ents))
+        srcs, ents = entries(export("csv", "zip", 70))
+        assert len(ents) == len(files) and len(srcs) == -(-len(files) // 70) and all(len(e) >= 4 for e in ents)
+        srcs, ents = entries(export("paths0", "gz"))
+        assert set(ents) == files
+        # 검증 → 지우기(100번째에서 긴급 중단) → 이어서 끝까지: 줄마다 한 번만 지운다
+        p = argparse.ArgumentParser()
+        rm.add_arguments(p)
+        lst = export("rmlist", "zip", 70)
+        args = p.parse_args([lst, "--workers", "3", "--lang", "ko"])
+        sd = rm._state_dir(args)
+        os.makedirs(sd)
+        ui.set_lang("ko")
+        ctx = rm._prepare(args, sd)
+        assert ctx.root == root
+        old = dict((s, signal.getsignal(s)) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP))
+
+        def run(mode, hook=None):
+            eng = rm.Engine(sd, rm.make_job(ctx, mode))
+            if hook:
+                hook(eng)
+            try:
+                return eng.run(), eng
+            finally:
+                for s, h in old.items():
+                    signal.signal(s, h)
+        rc, _e = run("dry")
+        assert rc == 0 and rm.read_json(sd + "/dry.json")["c"]["ok"] == len(files), rm.read_json(sd + "/dry.json")
+        calls, box, lock, orig = {}, [], threading.Lock(), fd.unlink_one
+
+        def counting(dfd, name):
+            r = orig(dfd, name)
+            with lock:
+                calls[(dfd, name)] = calls.get((dfd, name), 0) + 1
+                if len(calls) == 100 and box:
+                    box[0].why = "user"
+                    box[0].stop.set()
+            return r
+        fd.unlink_one = counting
+        try:
+            rc, _e = run("del", box.append)
+            rec = rm.read_json(sd + "/del.json")
+            done = sum(rec["c"].values())
+            assert rc == 3 and rec["status"] == "stopped" and 100 <= done <= 103, (rc, rec)
+            assert rec["pos"] + sum(b - a for a, b in rec["ranges"]) == done
+            del box[:]
+            rc, _e = run("del")
+        finally:
+            fd.unlink_one = orig
+        rec = rm.read_json(sd + "/del.json")
+        assert rc == 0 and rec["status"] == "done" and rec["c"]["deleted"] == len(files) and rec["c"]["gone"] == 0, rec
+        left = [os.path.join(dp, n) for dp, _d, ns in os.walk(os.fsencode(root)) for n in ns]
+        assert not left, left[:3]
+        # 화면: 한글·영어, 줄마다 제 폭
+        v = rm.build_view(ctx)
+        for lang in ("ko", "en"):
+            ui.set_lang(lang)
+            for lines in (ui.menu_lines(v, 96, 40), ui.monitor_lines(v, 96, 40, True, True), ui.confirm_lines(v, 5, "x", "12", 80),
+                          ui.text_lines("t", rm.report_lines({"lists": [lst], "sources": ctx.sources}, v["count"], v["del"], sd), 100, 30)):
+                for ln in lines:
+                    plain = ln
+                    while "\x1b[" in plain:
+                        i = plain.index("\x1b[")
+                        j = i + 2
+                        while plain[j] in "0123456789;?":
+                            j += 1
+                        plain = plain[:i] + plain[j + 1:]
+                    assert ui.width(plain) in (96, 80, 100), (lang, ui.width(plain), plain)
+        ui.set_lang("ko")
+        assert ui.parse_keys("9900\r\x1b[Aㄴ") == ["9", "9", "0", "0", "enter", "s"]
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     src = [b"".join(b"/mnt/nas01/p/file%07d.log,123\r\n" % (i * 10 + k) for k in range(10)) for i in range(400)]
     raw = b"".join(src)
@@ -353,12 +471,13 @@ def main():
     check_split()
     check_rounds()
     check_exclude_ext()
+    check_rmlist()
 
     # 받은 ZIP 을 파일로 남긴다(인자로 경로를 주면) — 밖의 압축 도구로 열어 보는 데 쓴다
     if len(sys.argv) > 1:
         with open(sys.argv[1], "wb") as fh:
             fh.write(b"".join(fx.pack_zip(iter(src), "found_scan1.csv", head=head, part_bytes=30000)))
-    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 · 회차로 나눠 지우기 · 제외할 이름·확장자별 합 확인" % (
+    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 · 회차로 나눠 지우기 · 제외할 이름·확장자별 합 · 콘솔 삭제 전용 목록과 rmlist 확인" % (
         sys.version.split()[0], len(raw), len(z), len(g)))
     return 0
 

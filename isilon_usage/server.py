@@ -3108,7 +3108,9 @@ class ScanController:
         why = self.find_export_why(base)
         return {"save": self.findsave.status(fdir), "save_other": self.findsave.other(fdir),
                 "save_dir": findmod.safe_text(findsavemod.sub_dir(base, fdir, int(row["id"]))),
-                "save_free": findsavemod.free_bytes(base), "save_can": why is None, "save_why": why[1] if why else None}
+                "save_free": findsavemod.free_bytes(base), "save_can": why is None, "save_why": why[1] if why else None,
+                # 콘솔 삭제 전용 목록(2.13.0)을 저장한 뒤 화면이 보여 줄 명령의 'cd <프로그램 폴더>' — 이 서버의 설치 위치
+                "app_dir": findmod.safe_text(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}
 
     # ----- 찾은 파일 지우기(2.2.0) -----
     def _finddel_audit(self, action: str, ok: bool, detail: str = "", ip: str = "") -> None:
@@ -6070,6 +6072,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/find/export":
             # 여러 형식(2.2.0): fmt=csv(표, 기본) · paths(경로 줄마다 하나) · paths0(NUL 구분, xargs -0 용) · sh(rm 스크립트)
+            # · rmlist(콘솔 삭제 전용 — 명령줄의 rmlist 가 읽는다. 줄마다 크기·수정 시각·소유자·경로 — 2.13.0)
             # compress=zip|gz: 만들면서 바로 압축해 보낸다(2.8.0). 인자 검사·거절 사유·이름·내용은 findexport.plan 한 곳에서
             # 정한다 — 서버에 저장(2.9.0, POST /api/find/export/save)이 같은 준비를 쓴다
             # lines=N: 항목 N개마다 파일을 나눠 ZIP 하나에 담는다(2.10.0) · check=1: 파일을 만들지 않고 이 요청이 되는지만

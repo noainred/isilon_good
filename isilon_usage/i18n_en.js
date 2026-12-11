@@ -270,6 +270,33 @@
     "저장을 그만뒀습니다": "Save cancelled", "— 쓰던 파일은 지웠습니다.": "— the partial file was removed.",
     "서버에 저장하지 못했습니다": "Could not save on server",
     "서버에 저장을 시작하지 못했습니다": "Could not start saving on server",
+    // --- 콘솔 삭제 전용 목록(2.13.0) — 내보낸 파일을 서버에서 rmlist 명령으로 지운다 ---
+    "콘솔 삭제 전용": "Console delete (rmlist)",
+    "— 이 서버에 SSH 로 들어가 명령으로 지울 때. 크기·수정 시각·소유자가 함께 들어 있어 지우기 직전에 파일마다 다시 확인합니다":
+      "— for deleting with a command over SSH on this server. Carries size, mtime and owner, so each file is re-checked right before it is deleted",
+    "콘솔에서 지우는 순서": "Deleting from the console — steps",
+    "아래 ‘서버에 저장’을 누릅니다.": "Press ‘Save on server’ below.",
+    "목록이 크면 압축을 고르세요 — 압축하지 않으면 1억 개에 10GB 를 넘습니다. gzip 은 크기와 상관없이 파일 하나, ‘나눠 담기’는 ZIP 하나로 저장됩니다(어느 쪽이든 풀지 않고 그대로 씁니다).":
+      "Choose a compression for big lists — uncompressed, 100 million files exceed 10 GB. gzip is always one file whatever the size, ‘Split’ makes one ZIP (use either as is, without unpacking).",
+    "이 서버에 SSH 로 들어가 아래 명령을 실행합니다.": "Log in to this server over SSH and run the command below.",
+    "저장이 끝나면 파일 경로까지 들어간 명령이 아래에 나옵니다. root 가 아니면 python3 앞에 sudo 를 붙입니다.":
+      "When the save finishes, the command with the file path appears below. If you are not root, put sudo before python3.",
+    "메뉴가 열리면 1 검증(지우지 않고 확인) → 3 먼저 100개만 지우기 → 4 전부 지우기 순서로 합니다.":
+      "In the menu: 1 dry run (check, delete nothing) → 3 delete the first 100 → 4 delete everything.",
+    "지우기는 화면에 나온 줄 수를 직접 입력해야 시작합니다. 지우는 동안 S 또는 Ctrl-C 가 긴급 중단, P 가 일시정지입니다. 화면을 닫거나 SSH 가 끊겨도 작업은 계속 돌고, 같은 명령으로 다시 볼 수 있습니다.":
+      "Deleting starts only after you type the number of lines shown. While deleting, S or Ctrl-C is the emergency stop and P pauses. The job keeps running if you close the screen or the SSH session drops; run the same command to watch it again.",
+    "지우기 직전에 파일마다 일반 파일인지, 크기·수정 시각·소유자가 이 목록과 같은지 다시 확인합니다 — 이 화면의 ‘지우기’와 같은 확인입니다. 폴더는 지우지 않습니다. 이 화면의 목록에는 지운 결과가 반영되지 않습니다(다음 스캔에서 반영).":
+      "Right before deleting, each file is re-checked: a regular file whose size, mtime and owner match this list — the same check as ‘Delete’ on this screen. Folders are not deleted. The list on this screen does not show what was deleted (the next scan does).",
+    "콘솔에서 지우기": "Delete from the console",
+    "— 이 서버에 SSH 로 들어가 아래 명령을 실행합니다. root 가 아니면 python3 앞에 sudo 를 붙입니다.":
+      "— log in to this server over SSH and run the command below. If you are not root, put sudo before python3.",
+    "메뉴가 열리면 1 검증(지우지 않고 확인) → 3 먼저 100개만 지우기 → 4 전부 지우기 순서로 합니다. S 또는 Ctrl-C 가 긴급 중단입니다.":
+      "In the menu: 1 dry run (check, delete nothing) → 3 delete the first 100 → 4 delete everything. S or Ctrl-C is the emergency stop.",
+    "명령 복사": "Copy command",
+    "‘경로 앞부분 바꾸기’를 적으면 목록의 경로와 지울 수 있는 범위가 그 값으로 바뀝니다 — 그 경로로 마운트한 서버에서 실행할 때만 적으세요. 이 서버에서 지울 것이면 비워 두세요.":
+      "With ‘Replace path prefix’ filled in, the paths in the list and the deletable root change to that value — use it only when you will run the command on a server that mounts that path. Leave it empty to delete on this server.",
+    "<프로그램 폴더>": "<program folder>", "<저장한 파일>": "<saved file>",
+    "복사하지 못했습니다 — 위 명령을 눌러 골라 복사하세요.": "Could not copy — click the command above to select it, then copy.",
     "이 파일은 지금 그 자리에 없습니다 — 저장한 뒤 옮겼거나 지웠습니다.":
       "This file is no longer there — it was moved or deleted after saving.",
     "다른 스캔의 목록을 서버에 저장하는 중입니다": "Another scan's list is being saved on the server",

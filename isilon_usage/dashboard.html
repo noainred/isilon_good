@@ -5855,6 +5855,7 @@ if ($("foundCard")) $("foundCard").addEventListener("click", (e) => {
     else if (c.dataset.fexp === "save-deleted") { e.preventDefault(); foundSaveStart("deleted"); return; }
     else if (c.dataset.fexp === "save-cancel") { foundSaveCancel(); return; }
     else if (c.dataset.fexp === "save-copy") { foundSaveCopy(); return; }
+    else if (c.dataset.fexp === "save-copycmd") { foundSaveCopyCmd(); return; }
     else return;                                  // 내려받기 링크 — 브라우저가 처리
     foundRenderHead();
     foundExpRender();
@@ -6072,8 +6073,19 @@ function foundExpRender() {
       ${radio("csv", "표(CSV)", "— 엑셀에서 엽니다. 경로·크기·수정한 날·소유자·찾는 이름·종류·지우기 결과")}
       ${radio("paths", "경로만 — 한 줄에 하나", "— 다른 도구에 넘길 때. 줄바꿈이 든 이름은 나타낼 수 없어 빠집니다")}
       ${radio("paths0", "경로만 — NUL 구분", "— <span class=\"mono\">xargs -0</span> 용. 어떤 이름도 정확히")}
+      ${radio("rmlist", "콘솔 삭제 전용", "— 이 서버에 SSH 로 들어가 명령으로 지울 때. 크기·수정 시각·소유자가 함께 들어 있어 지우기 직전에 파일마다 다시 확인합니다")}
       ${radio("sh", "지우기 스크립트(rm)", "— 줄마다 <span class=\"mono\">rm -f -- '경로'</span>. sh 로 실행")}
     </div>
+    ${x.fmt === "rmlist" ? `<div style="margin:6px 0 0 24px; border-left:3px solid var(--accent); padding:6px 12px;">
+      <div><b>콘솔에서 지우는 순서</b></div>
+      <ol style="margin:6px 0 0 18px; padding:0; display:grid; gap:6px;">
+        <li><span>아래 ‘서버에 저장’을 누릅니다.</span> <span class="sub">목록이 크면 압축을 고르세요 — 압축하지 않으면 1억 개에 10GB 를 넘습니다. gzip 은 크기와 상관없이 파일 하나, ‘나눠 담기’는 ZIP 하나로 저장됩니다(어느 쪽이든 풀지 않고 그대로 씁니다).</span></li>
+        <li><span>이 서버에 SSH 로 들어가 아래 명령을 실행합니다.</span> <span class="sub">저장이 끝나면 파일 경로까지 들어간 명령이 아래에 나옵니다. root 가 아니면 python3 앞에 sudo 를 붙입니다.</span>
+          <div class="mono" style="overflow-wrap:anywhere; margin-top:2px;">${_foundRmCmdHtml()}</div></li>
+        <li><span>메뉴가 열리면 1 검증(지우지 않고 확인) → 3 먼저 100개만 지우기 → 4 전부 지우기 순서로 합니다.</span> <span class="sub">지우기는 화면에 나온 줄 수를 직접 입력해야 시작합니다. 지우는 동안 S 또는 Ctrl-C 가 긴급 중단, P 가 일시정지입니다. 화면을 닫거나 SSH 가 끊겨도 작업은 계속 돌고, 같은 명령으로 다시 볼 수 있습니다.</span></li>
+      </ol>
+      <div class="sub" style="margin-top:6px;">지우기 직전에 파일마다 일반 파일인지, 크기·수정 시각·소유자가 이 목록과 같은지 다시 확인합니다 — 이 화면의 ‘지우기’와 같은 확인입니다. 폴더는 지우지 않습니다. 이 화면의 목록에는 지운 결과가 반영되지 않습니다(다음 스캔에서 반영).</div>
+      ${(x.prefix || "").trim() ? `<div class="note" style="margin-top:6px;">‘경로 앞부분 바꾸기’를 적으면 목록의 경로와 지울 수 있는 범위가 그 값으로 바뀝니다 — 그 경로로 마운트한 서버에서 실행할 때만 적으세요. 이 서버에서 지울 것이면 비워 두세요.</div>` : ""}</div>` : ""}
     ${sh ? `<div style="margin:6px 0 0 24px;">
       <label style="display:flex; align-items:center; gap:6px; min-height:32px;">명령
         <select data-fexpk="rm" class="optsel" style="width:auto;">
@@ -6172,7 +6184,13 @@ function foundSaveRender() {
         <div class="mono" translate="no" style="overflow-wrap:anywhere; margin-top:4px; user-select:all;${v.gone ? " text-decoration:line-through; color:var(--muted);" : ""}">${escHtml(v.file || "")}</div>
         ${v.gone ? `<div class="note" style="margin-top:4px;">이 파일은 지금 그 자리에 없습니다 — 저장한 뒤 옮겼거나 지웠습니다.</div>`
           : `<div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:6px;"><button type="button" data-fexp="save-copy">경로 복사</button>
-          <span class="sub" id="foundSaveCopyMsg" role="status"></span></div>`}`, v.gone ? "--line-strong" : "--ok");
+          <span class="sub" id="foundSaveCopyMsg" role="status"></span></div>`
+          + (v.fmt === "rmlist" && v.what !== "deleted" ? `<div style="margin-top:10px; border-top:1px solid var(--line); padding-top:8px;">
+            <div><b>콘솔에서 지우기</b> <span class="sub">— 이 서버에 SSH 로 들어가 아래 명령을 실행합니다. root 가 아니면 python3 앞에 sudo 를 붙입니다.</span></div>
+            <div class="mono" translate="no" style="overflow-wrap:anywhere; margin-top:4px; user-select:all;">${escHtml(_foundRmCmd(v.file))}</div>
+            <div class="sub" style="margin-top:4px;">메뉴가 열리면 1 검증(지우지 않고 확인) → 3 먼저 100개만 지우기 → 4 전부 지우기 순서로 합니다. S 또는 Ctrl-C 가 긴급 중단입니다.</div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:6px;"><button type="button" data-fexp="save-copycmd">명령 복사</button>
+            <span class="sub" id="foundSaveCmdMsg" role="status"></span></div></div>` : "")}`, v.gone ? "--line-strong" : "--ok");
     } else if (v.state === "cancelled") {
       h += box(`<b>저장을 그만뒀습니다</b> <span class="sub">— 쓰던 파일은 지웠습니다.</span>`, "--line-strong");
     } else {
@@ -6215,6 +6233,24 @@ async function foundSaveCancel() {
   const v = _fd.save && _fd.save.save;
   try { await fetch("/api/find/export/save/cancel", {method: "POST", body: JSON.stringify(v ? {job: v.id} : {})}); } catch (e) { /* 상태를 다시 읽는다 */ }
   foundSaveLoad();
+}
+// 콘솔 삭제 전용 목록(2.13.0)을 지우는 명령 — 저장한 파일의 경로가 있으면 넣고, 없으면 자리 표시로. 따옴표가 든 경로도 그대로
+function _shq(t) { return "'" + String(t).replace(/'/g, "'\\''") + "'"; }
+function _foundRmCmd(file) {
+  const dir = (_fd.save && _fd.save.app_dir) || "";
+  return "cd " + _shq(dir || ".") + " && python3 -m isilon_usage rmlist " + _shq(file);
+}
+function _foundRmCmdHtml() {             // 저장하기 전의 보기 — 아직 모르는 자리는 글로(영어 화면에서는 그 글만 옮겨진다)
+  const dir = (_fd.save && _fd.save.app_dir) || "";
+  return `<span translate="no">cd </span>${dir ? `<span translate="no">${escHtml(_shq(dir))}</span>` : `<span>&lt;프로그램 폴더&gt;</span>`}`
+    + `<span translate="no"> &amp;&amp; python3 -m isilon_usage rmlist </span><span>&lt;저장한 파일&gt;</span>`;
+}
+async function foundSaveCopyCmd() {
+  const v = _fd.save && _fd.save.save, m = $("foundSaveCmdMsg");
+  if (!v || !v.file) return;
+  let ok = false;
+  try { await navigator.clipboard.writeText(_foundRmCmd(v.file)); ok = true; } catch (e) { ok = false; }
+  if (m) m.textContent = ok ? "복사했습니다." : "복사하지 못했습니다 — 위 명령을 눌러 골라 복사하세요.";
 }
 async function foundSaveCopy() {
   const v = _fd.save && _fd.save.save, m = $("foundSaveCopyMsg");
