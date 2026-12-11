@@ -1940,7 +1940,10 @@ const FO_STATE={deleting:"지우기", finding:"찾는 중", stopped:"멈춤·오
 const FO_BADGE={deleting:"error", finding:"sizing", stopped:"paused", done:"done", offline:"b-offline"};
 const FO_FILTERS=[["","전체"],["finding","찾는 중"],["deleting","지우기"],["done","끝남"],["stopped","멈춤·오류"],
   ["none","찾기 안 함"],["offline","연결 끊김"]];
-const FO_DEL={counting:"지울 파일 세는 중", ready:"지우기 확인 기다림", running:"지우는 중", pausing:"멈추는 중", paused:"지우기 멈춤"};
+const FO_DEL={counting:"지울 파일 세는 중", ready:"지우기 확인 기다림", running:"지우는 중", pausing:"멈추는 중", paused:"지우기 멈춤",
+  waiting:"지우기 기다림(다음 시간대)"};
+const FO_HOLD={trip:"스스로 멈춤 — 확인 필요", error:"오류로 멈춤 — 확인 필요", round:"회차 한도를 채움", off:"설정에서 끔",
+  shutdown:"서버를 내릴 때 멈춤", restart:"서버가 다시 시작됨"};
 function _foGroup(st){ return (st==="off"||st==="never") ? "offline" : st; }
 function findsStart(){ if(_foTimer) return; loadFinds(); _foTimer=setInterval(loadFinds, 5000); }
 function findsStop(){ if(_foTimer){ clearInterval(_foTimer); _foTimer=null; } }
@@ -1966,11 +1969,14 @@ function _foStateCell(r){
   let txt=FO_STATE[r.state]||_he(r.state), sub="";
   if(r.state==="deleting" && fd){
     txt=Object.prototype.hasOwnProperty.call(FO_DEL, fd.state) ? FO_DEL[fd.state] : _he(fd.state);
-    if(fd.count && ["running","pausing","paused"].includes(fd.state)) txt+=" "+Math.min(100, Math.floor(100*(fd.done||0)/fd.count))+"%";
+    if(fd.count && ["running","pausing","paused","waiting"].includes(fd.state)) txt+=" "+Math.min(100, Math.floor(100*(fd.done||0)/fd.count))+"%";
     const bits=[];
     if(fd.count) bits.push(fmtNum(fd.done||0)+" / "+fmtNum(fd.count)+"개");
     if(fd.deleted) bits.push("이번 작업 지움 "+fmtNum(fd.deleted));
     if(fd.state==="running" && fd.rate) bits.push("초당 "+fmtNum(Math.round(fd.rate)));
+    if(fd.round>1) bits.push("회차 "+fmtNum(fd.round));                       // 회차로 나눠 지우기(엣지 2.11.0 이상)
+    if(fd.state==="waiting" && fd.next_at) bits.push("다음 시작 "+fmtClock(fd.next_at));
+    if(fd.state==="paused" && Object.prototype.hasOwnProperty.call(FO_HOLD, fd.hold||"")) bits.push(FO_HOLD[fd.hold]);
     sub=bits.join(" · ");
   } else if(r.state==="finding"){
     if(r.pct!=null) txt+=" "+Math.floor(r.pct)+"%";

@@ -6,6 +6,8 @@
 되감을 수 없는 흐름에 쓰는 방식이 판마다 조금씩 다르다(3.6 은 끝 기록에 서명을 붙이지 않는다). 그리고 서버에 저장(2.9.0)
 — 임시 이름으로 쓰고 제 이름으로 내놓는 길(새 파일로만 만들기 · 하드 링크 · 그만두기)을 실제 디스크에 써서 본다.
 줄 수로 나눠 담기(2.10.0) — 경계 표시(빈 바이트의 하위 클래스)와 번호 붙인 이름으로 ZIP 하나에 담는 길도 여기서 돌린다.
+회차로 나눠 지우기(2.11.0) — 서버 시각으로 시간대를 계산하는 길(time.localtime·mktime)과, 찾기→준비→회차 한도에서
+멈춤→이어서 끝까지를 작은 트리에서 실제로 지워 본다.
 
 직접 실행: python3 tools/py36_smoke.py
 """
@@ -23,6 +25,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from isilon_usage import findexport as fx  # noqa: E402
 from isilon_usage import findsave as fs  # noqa: E402
+from isilon_usage import finddelete as fd  # noqa: E402
+from isilon_usage import findfiles as ff  # noqa: E402
+from isilon_usage import pscan  # noqa: E402
 
 
 def check_save(src, raw):
@@ -136,6 +141,90 @@ def check_split():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def check_rounds():
+    """회차로 나눠 지우기(2.11.0) — 계획 정리·허용 시간대 계산, 그리고 실제로: 회차 한도에서 멈추고 이어서 끝까지."""
+    pl, err = fd.normalize_plan({"win": "22:00-06:00", "per": 7, "rate": 500, "auto": True})
+    assert err is None and pl == {"win": [1320, 360], "per": 7, "secs": None, "rate": 500, "auto": True}, (pl, err)
+    assert fd.normalize_plan({"win": "22:00-22:00"})[0] is None
+    t23 = time.mktime((2026, 3, 10, 23, 0, 0, 0, 0, -1))
+    t12 = time.mktime((2026, 3, 10, 12, 0, 0, 0, 0, -1))
+    assert fd.in_window(pl["win"], t23) is True and fd.in_window(pl["win"], t12) is False
+    assert fd.next_open(pl["win"], t12) == time.mktime((2026, 3, 10, 22, 0, 0, 0, 0, -1))
+    assert fd.next_close(pl["win"], t23) == time.mktime((2026, 3, 11, 6, 0, 0, 0, 0, -1))
+    d = tempfile.mkdtemp(prefix="iu36rounds_")
+    try:
+        root, fdir = d + "/tree", d + "/found"
+        for a in range(3):
+            os.makedirs("%s/g%d" % (root, a))
+            for k in range(6):
+                with open("%s/g%d/n%d.tmp" % (root, a, k), "wb") as fh:
+                    fh.write(b"xx")
+            with open("%s/g%d/keep.dat" % (root, a), "wb") as fh:
+                fh.write(b"k")
+        spec, err = ff.normalize_spec({"patterns": ["*.tmp"]})
+        assert err is None, err
+        r = pscan.parallel_scan(root, processes=2, find={"spec": spec, "dir": fdir})
+        assert r["find"]["ok"], r["find"]
+        mgr = fd.Manager()
+
+        def wait(states):
+            end = time.time() + 60
+            while time.time() < end:
+                j = mgr.status(fdir)["job"]
+                if j and j["state"] in states:
+                    return j
+                time.sleep(0.02)
+            raise AssertionError("회차 시간 초과: %r" % (mgr.status(fdir)["job"],))
+
+        def left():
+            return sum(1 for _dp, _dn, fn in os.walk(root) for f in fn if f.endswith(".tmp"))
+
+        res = mgr.prepare(scan_id=1, root=root, found_dir=fdir, path=root, workers=2)
+        assert res["ok"], res
+        j = wait(("ready", "empty", "error"))
+        assert j["state"] == "ready" and j["count"] == 18, j
+        res = mgr.start(j["id"], 18, plan=fd.normalize_plan({"per": 7})[0])
+        assert res["ok"], res
+        p = wait(("paused", "done", "error"))
+        assert p["state"] == "paused" and p["hold"] == "round" and p["done"] == 7 and left() == 11, p
+        res = mgr.resume(j["id"], found_dir=fdir, scan_id=1, root=root, plan=dict(fd.NO_PLAN))
+        assert res["ok"], res
+        p = wait(("paused", "done", "error"))
+        assert p["state"] == "done" and p["deleted"] == 18 and p["round"] == 2 and left() == 0, p
+        assert sum(1 for _dp, _dn, fn in os.walk(root) for f in fn if f == "keep.dat") == 3
+        # 예전 작업이 지우지 못한 줄 — 회차로 나눠도 뒤 회차에서 다시 시도한다(첫 회차만이 아니라)
+        for a in range(3):
+            for k in range(6):
+                with open("%s/g%d/n%d.tmp" % (root, a, k), "wb") as fh:
+                    fh.write(b"xx")
+        shutil.rmtree(fdir)
+        r = pscan.parallel_scan(root, processes=2, find={"spec": spec, "dir": fdir})
+        assert r["find"]["ok"], r["find"]
+        for f, i, _d, _name, _sz, _mt, _uid, typ, _code in list(fd.scope_items(fdir, root, None, None)):
+            if typ == "f":
+                h = os.open(fd.status_path(fdir, f), os.O_RDWR | os.O_CREAT, 0o600)
+                try:
+                    os.pwrite(h, bytes((fd.FAILED,)), i)
+                finally:
+                    os.close(h)
+        mgr = fd.Manager()
+        res = mgr.prepare(scan_id=1, root=root, found_dir=fdir, path=root, workers=2)
+        assert res["ok"], res
+        j = wait(("ready", "empty", "error"))
+        assert j["state"] == "ready" and j["count"] == 18, j
+        assert mgr.start(j["id"], 18, plan=fd.normalize_plan({"per": 7})[0])["ok"]
+        p = wait(("paused", "done", "error"))
+        assert p["state"] == "paused" and p["done"] == 7 and left() == 11, p
+        assert mgr.resume(j["id"], plan=fd.normalize_plan({"per": 7})[0])["ok"]
+        p = wait(("paused", "done", "error"))
+        assert p["state"] == "paused" and p["done"] == 14 and left() == 4, p
+        assert mgr.resume(j["id"], plan=dict(fd.NO_PLAN))["ok"]
+        p = wait(("paused", "done", "error"))
+        assert p["state"] == "done" and p["deleted"] == 18 and p["failed"] == 0 and left() == 0, p
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     src = [b"".join(b"/mnt/nas01/p/file%07d.log,123\r\n" % (i * 10 + k) for k in range(10)) for i in range(400)]
     raw = b"".join(src)
@@ -193,12 +282,13 @@ def main():
 
     check_save(src, raw)
     check_split()
+    check_rounds()
 
     # 받은 ZIP 을 파일로 남긴다(인자로 경로를 주면) — 밖의 압축 도구로 열어 보는 데 쓴다
     if len(sys.argv) > 1:
         with open(sys.argv[1], "wb") as fh:
             fh.write(b"".join(fx.pack_zip(iter(src), "found_scan1.csv", head=head, part_bytes=30000)))
-    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 확인" % (
+    print("py36 smoke OK — Python %s · zip %d → %d바이트 · gzip %d바이트 · 서버에 저장 · 줄 수로 나눠 담기 · 회차로 나눠 지우기 확인" % (
         sys.version.split()[0], len(raw), len(z), len(g)))
     return 0
 
