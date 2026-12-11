@@ -404,24 +404,51 @@ class _Walker:
         self._last = None
 
 
-def check_one(dfd: int, name: str, size: int, mtime: int, uid: int):
-    """폴더 fd 안의 파일 하나가 목록과 같은지 다시 확인한다(지우지 않는다) → (결과 코드, 오류 글 또는 None).
-    결과 코드 0(UNTOUCHED) = 지울 수 있음: 일반 파일이고 크기·수정 시각·소유자가 목록과 같다(링크는 따라가지 않는다).
-    지우기(remove_one)와 모의 실행(finddry)이 같은 확인을 쓴다."""
-    if not isinstance(name, str) or not name or "/" in name or "\0" in name or name in (".", ".."):
-        return UNSAFE, "이름이 올바르지 않음"
-    if not all(type(v) is int for v in (size, mtime, uid)):     # 목록 줄이 깨짐(bool 도 아니어야)
-        return UNSAFE, "목록의 값이 올바르지 않음"
+def _bad_name(name) -> bool:
+    """폴더 안의 이름 하나로 쓸 수 없는 값인가(글이 아님 · 빈 값 · 구분자 · NUL · '.' · '..')."""
+    return not isinstance(name, str) or not name or "/" in name or "\0" in name or name in (".", "..")
+
+
+def lstat_one(dfd: int, name: str):
+    """폴더 fd 안의 이름 하나를 **링크를 따라가지 않고** 본다 → (stat 결과, 0, None) 또는 (None, 결과 코드, 오류 글).
+    이름 검사와 보기를 한 곳에서 한다 — 지우기(check_one) · 모의 실행(finddry) · 목록으로 지우기(rmlist)가 같은 것을 쓴다."""
+    if _bad_name(name):
+        return None, UNSAFE, "이름이 올바르지 않음"
     try:
         os.fsencode(name)                 # 파일 시스템 이름으로 바꿀 수 없는 글자(짝 없는 서로게이트 등)
     except (UnicodeError, TypeError):
-        return UNSAFE, "이름이 올바르지 않음"
+        return None, UNSAFE, "이름이 올바르지 않음"
     try:
         st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+    except FileNotFoundError:
+        return None, GONE, None
+    except OSError as e:
+        return None, FAILED, "%s: %s" % (type(e).__name__, e.strerror or e)
+    return st, UNTOUCHED, None
+
+
+def unlink_one(dfd: int, name: str):
+    """폴더 fd 안의 이름 하나를 지운다(확인은 부르는 쪽이 먼저 한다) → (결과 코드, 오류 글 또는 None)."""
+    try:
+        os.unlink(name, dir_fd=dfd)
     except FileNotFoundError:
         return GONE, None
     except OSError as e:
         return FAILED, "%s: %s" % (type(e).__name__, e.strerror or e)
+    return DELETED, None
+
+
+def check_one(dfd: int, name: str, size: int, mtime: int, uid: int):
+    """폴더 fd 안의 파일 하나가 목록과 같은지 다시 확인한다(지우지 않는다) → (결과 코드, 오류 글 또는 None).
+    결과 코드 0(UNTOUCHED) = 지울 수 있음: 일반 파일이고 크기·수정 시각·소유자가 목록과 같다(링크는 따라가지 않는다).
+    지우기(remove_one)와 모의 실행(finddry)이 같은 확인을 쓴다."""
+    if _bad_name(name):
+        return UNSAFE, "이름이 올바르지 않음"
+    if not all(type(v) is int for v in (size, mtime, uid)):     # 목록 줄이 깨짐(bool 도 아니어야)
+        return UNSAFE, "목록의 값이 올바르지 않음"
+    st, code, emsg = lstat_one(dfd, name)
+    if st is None:
+        return code, emsg
     if (not _stat.S_ISREG(st.st_mode) or st.st_size != size or int(st.st_mtime) != mtime or st.st_uid != uid):
         return CHANGED, None
     return UNTOUCHED, None
@@ -433,13 +460,7 @@ def remove_one(dfd: int, name: str, size: int, mtime: int, uid: int):
     code, emsg = check_one(dfd, name, size, mtime, uid)
     if code != UNTOUCHED:
         return code, emsg
-    try:
-        os.unlink(name, dir_fd=dfd)
-    except FileNotFoundError:
-        return GONE, None
-    except OSError as e:
-        return FAILED, "%s: %s" % (type(e).__name__, e.strerror or e)
-    return DELETED, None
+    return unlink_one(dfd, name)
 
 
 # ---------------------------------------------------------------- 작업

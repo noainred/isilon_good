@@ -949,7 +949,7 @@ def check_h_ui_docs() -> None:
         assert '"%s":' % k in en, k
     for _key, nm in list(FX.KIND_NAMES.items()):
         assert '"%s":' % nm in en, nm                                                 # 종류 이름은 영어 화면에서도 읽힌다
-    assert __version__ == "2.12.0", __version__
+    assert tuple(int(x) for x in __version__.split(".")[:2]) >= (2, 12), __version__    # 그 뒤의 판에서도 돈다
     guide, log = _read("docs/USER_GUIDE.md", REPO), _read("CHANGELOG.md", REPO)
     assert "제외할 이름" in guide and "확장자별" in guide and "2.12.0" in guide
     assert "## 2.12.0" in log.replace("[", "").replace("]", "") and "제외할 이름" in log and "확장자별" in log
