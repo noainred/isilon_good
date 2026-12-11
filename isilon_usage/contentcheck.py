@@ -1885,6 +1885,8 @@ def add_arguments(p) -> None:
     p.add_argument("--one-file-system", "-x", action="store_true", help="다른 파일 시스템으로 넘어가지 않는다")
     p.add_argument("--list", metavar="파일.csv", help="의심 파일 목록을 이 CSV 로 쓴다")
     p.add_argument("--all-verdicts", action="store_true", help="--list 에 암호 걸림·못 읽음·암호문처럼 보임도 넣는다")
+    p.add_argument("--xlsx", metavar="파일.xlsx",
+                   help="엑셀 보고서를 이 파일로 쓴다(요약 · 확장자별 · 의심 파일 · 폴더별 · 까닭별 · 수정 시각 · 판정 규칙)")
     # (--json 은 다른 명령에서 ‘표준출력에 JSON 만’이라는 뜻의 스위치라 이름을 달리한다)
     p.add_argument("--save-json", metavar="파일.json", help="확장자별 결과를 이 JSON 파일로 쓴다")
     p.add_argument("--quiet", "-q", action="store_true", help="진행 줄을 찍지 않는다")
@@ -1905,12 +1907,12 @@ def cli_main(args) -> int:
     if why:
         sys.stderr.write(why + "\n")
         return 2
-    for out_path in (args.list, args.save_json):            # 다 돌고 나서 못 쓰는 일이 없게 먼저 열어 본다
+    for out_path in (args.list, args.save_json, args.xlsx):  # 다 돌고 나서 못 쓰는 일이 없게 먼저 본다(빈 파일은 남기지 않는다)
         if out_path:
-            try:
-                open(out_path, "a").close()
-            except OSError as e:
-                sys.stderr.write("쓸 수 없습니다: %s — %s\n" % (out_path, _oserr(e)))
+            where = os.path.dirname(os.path.abspath(out_path))
+            if os.path.isdir(out_path) or not os.path.isdir(where) or not os.access(
+                    out_path if os.path.exists(out_path) else where, os.W_OK):
+                sys.stderr.write("쓸 수 없습니다: %s\n" % out_path)
                 return 2
     base = tempfile.mkdtemp(prefix="iu_check_")
     try:
@@ -1968,6 +1970,17 @@ def cli_main(args) -> int:
             if args.save_json:
                 _write_json(args.save_json, r)
                 out("결과: %s\n" % args.save_json)
+            if args.xlsx:
+                from . import checkxlsx                    # (여기서 불러온다 — checkxlsx 가 이 모듈을 쓴다)
+                part = args.xlsx + ".part"                  # 다 쓴 뒤에 바꿔 놓는다(만들다 실패해도 반쪽 파일이 남지 않게)
+                try:
+                    with open(part, "wb") as fh:
+                        checkxlsx.build(runner, res["id"], fh)
+                    os.replace(part, args.xlsx)
+                finally:
+                    if os.path.exists(part):
+                        os.remove(part)
+                out("엑셀 보고서: %s\n" % args.xlsx)
         except OSError as e:
             sys.stderr.write("결과를 쓰지 못했습니다 — %s\n" % _oserr(e))
             return 2

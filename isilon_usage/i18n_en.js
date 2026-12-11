@@ -517,7 +517,12 @@
     "이름은 .log 이지만 원래 이진인 파일(오라클 리두 로그, 카프카 세그먼트 등)은 손상으로 나옵니다. 그런 폴더는 스캔 제외 규칙에 넣으세요.": "Files named .log that are binary by design (Oracle redo logs, Kafka segments, etc.) show as damaged. Add such folders to the scan exclude rules.",
     "rar 는 표지만 봅니다. zstd·lz4·7z 를 끝까지 풀어 보려면 그 명령이 이 서버에 있어야 합니다(없으면 표지와 구조만 봅니다).": "For rar only the signature is checked. Fully testing zstd, lz4 and 7z needs that command on this server (otherwise only the signature and structure are checked).",
     "옛 오피스(doc·xls)·한글(hwp) 문서 자체의 암호는 알아내지 못합니다. 새 오피스(docx·xlsx·pptx)·PDF·zip·7z 의 암호는 알아냅니다.": "Passwords on old Office (doc, xls) and HWP documents are not detected. Passwords on new Office (docx, xlsx, pptx), PDF, zip and 7z are.",
-    "판단하지 않음(원래 암호문·압축)": "Not judged (ciphertext or compressed by design)"
+    "판단하지 않음(원래 암호문·압축)": "Not judged (ciphertext or compressed by design)",
+    "엑셀 보고서 내려받기(.xlsx)": "Download Excel report (.xlsx)",
+    "엑셀": "Excel",
+    "점검이 끝나면 엑셀 보고서로 내려받을 수 있습니다.": "When the check finishes you can download it as an Excel report.",
+    "요약 · 확장자별 · 의심 파일 · 폴더별 · 까닭별 · 수정 시각 · 점검 기록을 시트로 나눠 담습니다.": "Summary, by extension, suspect files, by folder, by reason, modification times and check history, one sheet each.",
+    "보고서를 만드는 중…": "Building the report…"
   };
 
   var LANG = "ko";

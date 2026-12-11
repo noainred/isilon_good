@@ -470,6 +470,44 @@ def check_contentcheck():
         shutil.rmtree(d)
 
 
+def check_checkxlsx():
+    """내용 점검의 엑셀 보고서(2.15.0) — 표준 라이브러리만으로 xlsx 를 쓰고(zip 항목에 흘려 쓰기), 다시 열어 짜임을 본다."""
+    import xml.etree.ElementTree as ET
+    from isilon_usage import checkxlsx as cx
+    from isilon_usage import contentcheck as cc
+    d = tempfile.mkdtemp(prefix="iu36cx_")
+    try:
+        root = d + "/tree"
+        os.makedirs(root + "/sub")
+        rnd = os.urandom(6000)
+        for nm, data in (("ok.txt", b"hello\n" * 50), ("enc.txt", rnd), ("sub/dmg.gz", gzip.compress(b"x" * 9000)[:40]),
+                         ("sub/report.xlsx.lck3", rnd), ("sub/=sum(1).log", b"\0" * 4000)):
+            with open(os.path.join(root, nm), "wb") as fh:
+                fh.write(data)
+        with open(os.fsencode(root) + b"/sub/bad\xe9\x01.csv", "wb") as fh:
+            fh.write(rnd)
+        r = cc.Runner(d + "/runs")
+        res = r.start(root=root, depth=cc.DEEP, tools={})
+        assert res.get("ok") and r.active().join(60), res
+        b = io.BytesIO()
+        st = cx.build(r, res["id"], b)
+        assert st["sheets"] == 11 and st["files"] == 5, st
+        z = zipfile.ZipFile(io.BytesIO(b.getvalue()))
+        assert z.testzip() is None
+        for n in z.namelist():
+            ET.fromstring(z.read(n))
+        ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        assert [s.get("name") for s in wb.find("m:sheets", ns)][:4] == ["요약", "확장자별", "종류별", "의심 파일"]
+        files = z.read("xl/worksheets/sheet4.xml").decode("utf-8")
+        assert "=sum(1).log" in files and "<f>" not in files and "bad\ufffd\ufffd.csv" in files
+        assert "xl/charts/chart1.xml" in z.namelist()
+        fh = cx.open_report(r, res["id"], tmp_dir=d)
+        assert b"".join(cx.chunks(fh))[:2] == b"PK" and fh.closed and sorted(os.listdir(d)) == ["runs", "tree"]
+    finally:
+        shutil.rmtree(d)
+
+
 def main():
     src = [b"".join(b"/mnt/nas01/p/file%07d.log,123\r\n" % (i * 10 + k) for k in range(10)) for i in range(400)]
     raw = b"".join(src)
@@ -531,6 +569,7 @@ def main():
     check_exclude_ext()
     check_rmlist()
     check_contentcheck()
+    check_checkxlsx()
 
     # 받은 ZIP 을 파일로 남긴다(인자로 경로를 주면) — 밖의 압축 도구로 열어 보는 데 쓴다
     if len(sys.argv) > 1:
