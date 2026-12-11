@@ -5535,7 +5535,7 @@ function renderOverview(j) {
 // 폴더별 묶음은 서버가 장부만 읽어 만들고, 목록은 100줄씩 가져온다(찾은 파일이 아주 많아도 한 번에 다 받지 않는다).
 const _fd = {scan: null, path: null, pi: null, off: 0, sum: null, total: -1, seq: 0, bseq: 0,
              del: null, dseq: 0, dtimer: null, sel: new Map(), form: null, rows: [], acting: false, exp: null,
-             save: null, sseq: 0, stimer: null, saving: false, saveMsg: ""};
+             save: null, sseq: 0, stimer: null, saving: false, saveMsg: "", chkSeq: 0, chkTimer: null};
 function _foundVisible() { const v = $("view-found"); return !!v && v.style.display !== "none"; }
 function _setHtml(el, html) { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } }   // 같으면 다시 그리지 않는다(누르는 중 사라짐 방지)
 function foundTick() {
@@ -5689,7 +5689,7 @@ if ($("foundCard")) $("foundCard").addEventListener("click", (e) => {
   if (!c) return;
   if (c.dataset.fdel != null) { foundDelAct(c.dataset.fdel); return; }
   if (c.dataset.fexp != null) {
-    if (c.dataset.fexp === "open") _fd.exp = Object.assign({fmt: "csv", rm: "f", guard: true, todo: false, files: false, prefix: "", pack: _foundPackSaved()}, _fd.expLast || {});
+    if (c.dataset.fexp === "open") _fd.exp = Object.assign({fmt: "csv", rm: "f", guard: true, todo: false, files: false, prefix: "", lines: "", pack: _foundPackSaved()}, _fd.expLast || {}, {chk: null});
     else if (c.dataset.fexp === "close") { _fd.expLast = _fd.exp; _fd.exp = null; }
     else if (c.dataset.fexp === "save") { foundSaveStart("list"); return; }                // 서버에 저장(2.9.0)
     else if (c.dataset.fexp === "save-deleted") { e.preventDefault(); foundSaveStart("deleted"); return; }
@@ -5724,7 +5724,7 @@ if ($("foundCard")) $("foundCard").addEventListener("change", (e) => {
     const k = c.dataset.fexpk;
     _fd.exp[k] = (c.type === "checkbox") ? !!c.checked : c.value;
     // 글자 칸은 다시 그리지 않는다 — 칸을 떠나며 생기는 change 가 판을 새로 그리면, 곧바로 누른 '내려받기'가 사라진다
-    if (k === "prefix") { _foundExpLink(); return; }
+    if (k === "prefix" || k === "lines") { _foundExpLink(); return; }
     if (k === "fmt") {                     // 형식마다 알맞은 기본값(표는 전부, 경로·스크립트는 지울 수 있는 파일만)
       const keep = c.value !== "csv";
       _fd.exp.todo = keep; _fd.exp.files = keep;
@@ -5750,8 +5750,8 @@ if ($("foundCard")) $("foundCard").addEventListener("change", (e) => {
 
 if ($("foundCard")) $("foundCard").addEventListener("input", (e) => {
   const c = e.target;
-  if (!c || !c.dataset || c.dataset.fexpk !== "prefix" || !_fd.exp) return;
-  _fd.exp.prefix = c.value;
+  if (!c || !c.dataset || !_fd.exp || (c.dataset.fexpk !== "prefix" && c.dataset.fexpk !== "lines")) return;
+  _fd.exp[c.dataset.fexpk] = c.value;
   _foundExpLink();                        // 글자를 칠 때마다 판을 다시 그리지 않는다(입력 중 커서가 튀지 않게)
 });
 
@@ -5772,22 +5772,81 @@ function _foundPackOk(v) { return typeof v === "string" && Object.prototype.hasO
 function _foundPackSaved() {
   try { const v = localStorage.getItem("iu_foundPack"); return _foundPackOk(v) ? v : ""; } catch (e) { return ""; }
 }
+// 줄 수로 나눠 담기(2.10.0) — 항목 N개마다 번호 붙인 파일(_0001, _0002 …)로 나눠, 전부를 ZIP 하나에 담는다.
+// 내려받기·서버에 저장이 같은 값을 쓴다. 되는지(파일 수 상한)·몇 개로 나뉘는지는 서버가 답한다(check=1 — 같은 준비 함수).
+function _foundExpLines() {            // 양식의 '줄마다' 값 → 수(비었으면 0 = 나누지 않음, 잘못된 값이면 -1)
+  const v = String((_fd.exp && _fd.exp.lines) || "").replace(/[\s,]/g, "");
+  if (v === "" || /^0+$/.test(v)) return 0;
+  const max = (_fd.sum && _fd.sum.split && _fd.sum.split.max_lines) || 1e9;
+  return (/^[0-9]{1,10}$/.test(v) && Number(v) <= max) ? Number(v) : -1;
+}
+function _foundExpPack() {             // 실제로 쓰는 압축 — 줄 수로 나누면 ZIP 이다(나눈 파일 여럿을 하나에 담는 형식)
+  const x = _fd.exp;
+  return _foundExpLines() > 0 ? "zip" : (x && _foundPackOk(x.pack) ? x.pack : "");
+}
 function _foundExpHref() {
   const x = _fd.exp;
   let q = "/api/find/export?" + _foundQuery() + "&fmt=" + x.fmt + "&todo=" + (x.todo ? 1 : 0) + "&files=" + (x.files ? 1 : 0);
   if (x.fmt === "sh") q += "&rm=" + x.rm + "&guard=" + (x.guard ? 1 : 0);
   const p = (x.prefix || "").trim();
   if (p) q += "&prefix=" + encodeURIComponent(p);
-  if (_foundPackOk(x.pack)) q += "&compress=" + x.pack;
+  const pk = _foundExpPack(), n = _foundExpLines();
+  if (pk) q += "&compress=" + pk;
+  if (n > 0) q += "&lines=" + n;
   return q;
 }
-function _foundExpErr() {              // 지금 양식으로는 내보낼 수 없는 사유(없으면 빈 글) — 내려받기와 서버에 저장이 같이 본다
+function _foundExpBaseErr() {          // 양식만 보고 아는 사유(경로 앞부분 · 스캔 경로 전체의 지우기 스크립트)
   if (!_fd.exp) return "";
   let err = _foundExpPrefixErr((_fd.exp.prefix || "").trim());
   // 기간만으로 찾은 목록은 스캔 경로 전체를 지우기 스크립트로 내려받지 않는다(서버도 거절 — 사유는 서버가 준 문장)
   if (!err && _fd.exp.fmt === "sh" && _foundAtRoot() && _fd.sum && _fd.sum.root_why) err = _fd.sum.root_why;
   return err || "";
 }
+function _foundExpCheck() {            // 줄 수로 나눌 때의 서버 확인 → {state: "wait"·"ok"·"bad"·"fail", …} (나누지 않으면 null)
+  const x = _fd.exp;
+  if (!x || _foundExpLines() <= 0 || _foundExpBaseErr()) { clearTimeout(_fd.chkTimer); _fd.chkSeq++; if (x) x.chk = null; return null; }
+  const href = _foundExpHref();
+  if (x.chk && x.chk.href === href) return x.chk;
+  x.chk = {href, state: "wait"};
+  clearTimeout(_fd.chkTimer);
+  const seq = ++_fd.chkSeq;
+  _fd.chkTimer = setTimeout(async () => {     // 글자를 치는 동안은 묻지 않는다(멈춘 뒤 한 번)
+    let j = null;
+    // 답이 오지 않는 서버에서 '확인하는 중'에 머물지 않게 시간을 둔다(넘으면 실패로 보고 조금 뒤 다시 묻는다)
+    const ac = (typeof AbortController === "function") ? new AbortController() : null;
+    const tmo = ac ? setTimeout(() => ac.abort(), 30000) : null;
+    try { j = await (await fetch(href + "&check=1", ac ? {signal: ac.signal} : undefined)).json(); } catch (e) { j = null; }
+    clearTimeout(tmo);
+    if (seq !== _fd.chkSeq || !_fd.exp || !_fd.exp.chk || _fd.exp.chk.href !== href) return;
+    _fd.exp.chk = (j && typeof j.ok === "boolean") ? Object.assign({}, j, {href, state: j.ok ? "ok" : "bad"}) : {href, state: "fail"};
+    if (_fd.exp.chk.state === "fail") _fd.chkTimer = setTimeout(() => {   // 확인하지 못했다 — 조금 뒤 한 번 더 묻는다
+      if (seq === _fd.chkSeq && _fd.exp && _fd.exp.chk && _fd.exp.chk.href === href) { _fd.exp.chk = null; _foundExpLink(); }
+    }, 5000);
+    _foundExpLink();
+  }, 350);
+  return x.chk;
+}
+function _foundExpSplitErr() {         // 줄 수로 나눠 담기의 사유(없으면 빈 글) — 서버가 거절하면 서버가 준 문장 그대로
+  const n = _foundExpLines();
+  if (n < 0) return "나눌 줄 수는 1 이상의 정수여야 합니다.";
+  const c = _foundExpCheck();
+  if (c && c.state === "bad") return c.reason || "이 줄 수로는 나눌 수 없습니다.";
+  if (c && c.state === "fail") return "나눌 수 있는지 서버에 확인하지 못했습니다 — 잠시 뒤 다시 확인합니다.";
+  return "";
+}
+function _foundExpErr() {              // 지금 양식으로는 내보낼 수 없는 사유(없으면 빈 글) — 내려받기와 서버에 저장이 같이 본다
+  if (!_fd.exp) return "";
+  return _foundExpBaseErr() || _foundExpSplitErr();
+}
+function _foundExpWait() {             // 서버의 확인을 기다리는 중 — 답이 올 때까지 내려받기·저장을 누를 수 없다
+  const c = _fd.exp ? _foundExpCheck() : null;
+  return !!(c && c.state === "wait");
+}
+const _FOUND_PACK_HINT = {
+  split: "줄 수로 나누면 ZIP 으로 묶습니다 — 나눈 파일 여럿을 하나에 담는 형식입니다.",
+  zip: "윈도우·맥에서 흔히 쓰는 형식입니다. 안의 파일이 1GiB(압축 전)를 넘으면 _2, _3 … 으로 나눠 담습니다.",
+  gz: "리눅스에서 gunzip·zcat 으로 풉니다. 크기와 상관없이 파일 하나입니다.",
+  "": "목록이 크면 압축해서 받으세요 — 경로가 비슷해 크기가 많이 줄어듭니다."};
 function _foundSaveBlock() {           // 서버에 저장을 지금 누를 수 없는 사유(없으면 빈 글)
   const s = _fd.save;
   if (!s) return "";
@@ -5796,14 +5855,33 @@ function _foundSaveBlock() {           // 서버에 저장을 지금 누를 수 
   if (s.save_other) return "다른 스캔의 목록을 저장하는 중입니다 — 끝난 뒤 다시 할 수 있습니다.";
   return "";
 }
-function _foundExpLink() {
+function _foundExpLink() {              // 양식의 값에서 따라 나오는 것(링크 · 단추 · 압축 칸 · 안내)을 한 곳에서 맞춘다
   const a = $("foundExpGo"), m = $("foundExpPrefixMsg"), b = $("foundExpSave");
   if (!a || !_fd.exp) return;
-  const err = _foundExpErr();
-  if (m) m.textContent = err;
-  if (err) { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); a.style.opacity = "0.5"; }
+  const x = _fd.exp, base = _foundExpBaseErr(), split = base ? "" : _foundExpSplitErr();
+  const err = base || split, wait = !err && _foundExpWait(), n = _foundExpLines(), pk = _foundExpPack();
+  if (m) m.textContent = base;
+  if (err || wait) { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); a.style.opacity = "0.5"; }
   else { a.href = _foundExpHref(); a.removeAttribute("aria-disabled"); a.style.opacity = ""; }
-  if (b) { const why = _foundSaveBlock(); b.disabled = !!(err || why); b.title = why; }
+  a.textContent = pk ? "압축해서 내려받기" : "내려받기";
+  if (b) { const why = _foundSaveBlock(); b.disabled = !!(err || wait || why); b.title = why; }
+  // 압축 칸 — 줄 수로 나누는 동안은 ZIP 으로 고정한다(고른 값은 그대로 두었다가, 나누기를 지우면 되돌린다)
+  const sel = $("foundExpPack"), hint = $("foundExpPackHint");
+  if (sel) { sel.value = pk; sel.disabled = n > 0; }
+  if (hint) hint.textContent = _FOUND_PACK_HINT[n > 0 ? "split" : pk];
+  const sm = $("foundExpSplitMsg");
+  if (sm) {
+    const c = x.chk;
+    let h = "";
+    if (split) h = `<span style="color:var(--danger);">${escHtml(split)}</span>`;
+    else if (wait) h = `<span>나눌 수 있는지 확인하는 중…</span>`;
+    else if (!base && n > 0 && c && c.state === "ok") {
+      h = `<span>${c.left ? "끝난 줄을 뺀 항목 수" : "이 범위의 항목 수"}</span> <b style="color:var(--text)">${fmtNum(c.most || 0)}</b> · <span>나눌 파일 수</span> <b style="color:var(--text)">${fmtNum(c.parts || 1)}</b> — <span>전부를 ZIP 하나에 담습니다.</span>`
+        + ((x.todo || x.files) ? ` <span>빼는 줄이 있으면 더 적습니다.</span>` : "")
+        + (c.exact === false ? ` <span>항목 수는 넉넉히 잡은 값입니다.</span>` : "");
+    }
+    _setHtml(sm, h);
+  }
 }
 function foundExpRender() {
   const el = $("foundExp");
@@ -5818,6 +5896,10 @@ function foundExpRender() {
       <input type="checkbox" data-fexpk="${k}"${x[k] ? " checked" : ""} style="margin-top:3px;" />
       <span>${label}${hint ? ` <span class="sub">${hint}</span>` : ""}</span></label>`;
   const sh = x.fmt === "sh";
+  // 글자 칸에 치는 동안 판이 다시 그려져도(서버에 저장의 진행을 읽을 때마다 그린다) 커서를 잃지 않게 — 그리기 전의 자리를 기억한다
+  const act = document.activeElement;
+  const keep = (act && el.contains(act) && act.tagName === "INPUT" && act.dataset && (act.dataset.fexpk === "prefix" || act.dataset.fexpk === "lines"))
+    ? {k: act.dataset.fexpk, a: act.selectionStart, b: act.selectionEnd} : null;
   _setHtml(el, `<div style="border:1px solid var(--line); border-left:4px solid var(--line-strong); border-radius:8px; padding:12px 14px; margin-top:14px;">
     <div><b>목록 내려받기</b> <span class="sub">— 범위: <span class="mono" style="overflow-wrap:anywhere;">${escHtml(_fd.path || "")}</span> 아래 전부${_fd.pi != null ? ` · 이름 <span class="mono">${escHtml(findPatLabel(pats[_fd.pi] || ""))}</span>` : ""}</span></div>
     <div role="radiogroup" aria-label="형식" style="margin-top:8px;">
@@ -5841,23 +5923,30 @@ function foundExpRender() {
     </div>
     <label style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px;">경로 앞부분 바꾸기
       <input class="setinput mono" data-fexpk="prefix" value="${escHtml(x.prefix || "")}" placeholder="비우면 그대로" style="width:260px;" autocomplete="off" spellcheck="false" />
-      <span class="sub">스캔 경로 <span class="mono">${escHtml(s.root_path || "")}</span> 를 이 경로로 바꿔 씁니다(다른 서버에서 쓸 때).</span></label>
+      <span class="sub">스캔 경로 <span class="mono" style="overflow-wrap:anywhere;">${escHtml(s.root_path || "")}</span> 를 이 경로로 바꿔 씁니다(다른 서버에서 쓸 때).</span></label>
     <div class="sub" id="foundExpPrefixMsg" style="color:var(--danger); margin-top:4px;" role="alert"></div>
+    <label style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px;">나눠 담기
+      <input class="setinput mono" data-fexpk="lines" id="foundExpLines" value="${escHtml(x.lines || "")}" placeholder="나누지 않음" inputmode="numeric" style="width:130px;" autocomplete="off" spellcheck="false" />
+      <span>줄마다</span>
+      <span class="sub">항목(표의 행 · 경로 · 명령)을 이 수만큼씩 번호 붙인 파일(_0001, _0002 …)로 나눠, 전부를 ZIP 하나에 담습니다. 머리줄·주석은 세지 않습니다.</span></label>
+    <div class="sub" id="foundExpSplitMsg" style="margin-top:4px;" role="status"></div>
     <label style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px;">압축
-      <select data-fexpk="pack" class="optsel" style="width:auto;">
-        <option value=""${!_foundPackOk(x.pack) ? " selected" : ""}>압축 안 함</option>
-        <option value="zip"${x.pack === "zip" ? " selected" : ""}>ZIP (.zip)</option>
-        <option value="gz"${x.pack === "gz" ? " selected" : ""}>gzip (.gz)</option></select>
-      <span class="sub">${x.pack === "zip" ? "윈도우·맥에서 흔히 쓰는 형식입니다. 안의 파일이 1GiB(압축 전)를 넘으면 _2, _3 … 으로 나눠 담습니다."
-        : x.pack === "gz" ? "리눅스에서 gunzip·zcat 으로 풉니다. 크기와 상관없이 파일 하나입니다."
-        : "목록이 크면 압축해서 받으세요 — 경로가 비슷해 크기가 많이 줄어듭니다."}</span></label>
+      <select data-fexpk="pack" id="foundExpPack" class="optsel" style="width:auto;">
+        <option value="">압축 안 함</option>
+        <option value="zip">ZIP (.zip)</option>
+        <option value="gz">gzip (.gz)</option></select>
+      <span class="sub" id="foundExpPackHint"></span></label>
     <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;">
-      <a id="foundExpGo" style="display:inline-flex; align-items:center; min-height:36px; padding:0 16px; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600;" download>${_foundPackOk(x.pack) ? "압축해서 내려받기" : "내려받기"}</a>
+      <a id="foundExpGo" style="display:inline-flex; align-items:center; min-height:36px; padding:0 16px; border-radius:6px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600;" download>내려받기</a>
       <button type="button" data-fexp="save" id="foundExpSave">서버에 저장</button>
       <button type="button" data-fexp="close">닫기</button>
       <span class="sub">파일을 만들면서 바로 내려받습니다(목록이 커도 메모리에 다 올리지 않습니다).</span></div>
     ${_foundSaveHint()}
   </div>`);
+  if (keep) {
+    const n = el.querySelector(`input[data-fexpk="${keep.k}"]`);
+    if (n && n !== document.activeElement) { n.focus(); try { n.setSelectionRange(keep.a, keep.b); } catch (e) { /* 자리를 못 되돌려도 입력은 이어진다 */ } }
+  }
   _foundExpLink();
 }
 
@@ -5903,7 +5992,9 @@ function foundSaveRender() {
   let h = "";
   if (_fd.saveMsg) h += box(`<b style="color:var(--danger);">서버에 저장을 시작하지 못했습니다</b> <span class="sub">— ${escHtml(_fd.saveMsg)}</span>`, "--danger");
   if (v) {
-    const kind = `<span class="sub"> — </span><span class="sub">${v.what === "deleted" ? "지운 기록" : "찾은 목록"}</span><span class="sub"> · ${escHtml((v.fmt || "").toUpperCase())}${v.pack ? " · " + (v.pack === "zip" ? "ZIP" : "gzip") : ""}</span>`;
+    const kind = `<span class="sub"> — </span><span class="sub">${v.what === "deleted" ? "지운 기록" : "찾은 목록"}</span><span class="sub"> · ${escHtml((v.fmt || "").toUpperCase())}${v.pack ? " · " + (v.pack === "zip" ? "ZIP" : "gzip") : ""}</span>`
+      + (v.lines ? `<span class="sub"> · </span><span class="sub">파일마다 줄 수</span><span class="sub"> ${fmtNum(v.lines)}</span>`
+        + (v.parts ? `<span class="sub"> · </span><span class="sub">나눈 파일 수</span><span class="sub"> ${fmtNum(v.parts)}</span>` : "") : "");
     const size = `<span class="sub"> · ${fmtBytes(v.bytes || 0)} · ${fmtDurFine(v.secs || 0)}</span>`;
     if (v.state === "running") {
       h += box(`<div style="display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center;"><div><b>서버에 저장하는 중</b>${kind}${size}</div>
@@ -5932,13 +6023,14 @@ async function foundSaveStart(what) {
   let pack = _foundPackSaved();                   // 지운 기록은 목록 내려받기에서 고른 압축을 따른다
   if (what === "list") {
     const x = _fd.exp;
-    if (!x || _foundExpErr()) return;             // 내려받기 링크가 꺼진 상태면 저장도 하지 않는다(같은 검사)
+    if (!x || _foundExpErr() || _foundExpWait()) return;   // 내려받기 링크가 꺼진 상태면 저장도 하지 않는다(같은 검사)
     Object.assign(body, {path: _fd.path || "", fmt: x.fmt, todo: !!x.todo, files: !!x.files});
     if (_fd.pi != null) body.pi = _fd.pi;
     if (x.fmt === "sh") { body.rm = x.rm; body.guard = !!x.guard; }
     const p = (x.prefix || "").trim();
     if (p) body.prefix = p;
-    pack = x.pack;
+    pack = _foundExpPack();                       // 줄 수로 나누면 ZIP(내려받기와 같은 값)
+    if (_foundExpLines() > 0) body.lines = _foundExpLines();
   }
   if (_foundPackOk(pack)) body.compress = pack;
   const sid = _fd.scan;

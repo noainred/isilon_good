@@ -2,7 +2,8 @@
 
 내려받기(findexport)와 **같은 내용**을 브라우저로 보내지 않고 서버의 폴더에 파일로 쓴다. 목록이 아주 크거나 회선이 느릴 때,
 지우기 스크립트를 그 서버에서 바로 돌릴 때, 다른 도구가 서버에서 목록을 읽을 때 쓴다. 내용·형식·압축·거절 사유는 내려받기와
-한 곳(findexport.plan)에서 정한다 — 두 길의 결과가 어긋나지 않는다.
+한 곳(findexport.plan)에서 정하고 포장도 한 함수(findexport.pack_plan)가 한다 — 두 길의 결과가 어긋나지 않는다.
+줄 수로 나눠 담기(2.10.0, lines=N)도 그대로 된다: 항목 N개마다 나눈 파일 전부가 ZIP 하나로 저장된다.
 
 어디에: 설정의 내보내기 폴더(find_export_dir, 비우면 <데이터 폴더>/export) 아래 **스캔마다의 하위 폴더**(목록 폴더와 같은
 이름). 고른 폴더 바로 아래에 두지 않는 까닭 — 그 폴더의 ``*.sh`` 를 저절로 읽어 들이는 곳(로그인 때 읽는 폴더 등)을 실수로
@@ -147,13 +148,15 @@ def _why(e) -> str:
         if e.errno == getattr(errno, "EDQUOT", None):
             return "디스크 할당량을 넘었습니다 — 쓰던 파일은 지웠습니다."
         return "파일을 쓰지 못했습니다: %s" % (e.strerror or e)
+    if isinstance(e, fx.TooManyParts):      # 줄 수로 나눠 담기(2.10.0) — 준비 단계의 검사를 지나친 드문 경우
+        return "%s 쓰던 파일은 지웠습니다." % e
     return "목록을 읽다 실패했습니다: %s: %s" % (type(e).__name__, e)
 
 
 class SaveRun:
     """서버에 저장 하나: 쓰는 중(running) → 끝(done). 끝 상태: done · cancelled · error."""
 
-    KEEP = ("id", "scan_id", "what", "fmt", "pack", "scope", "dir", "file", "state", "bytes", "err",
+    KEEP = ("id", "scan_id", "what", "fmt", "pack", "lines", "parts", "scope", "dir", "file", "state", "bytes", "err",
             "created_at", "finished_at", "secs")
 
     def __init__(self, owner, found_dir: str, *, id: str, scan_id, what: str, plan: dict, out_dir: str,  # noqa: A002
@@ -165,6 +168,8 @@ class SaveRun:
         self.what = what
         self.fmt = plan["fmt"]
         self.pack = plan["pack"]
+        self.lines = int(plan.get("lines") or 0)    # 줄 수로 나눠 담기(2.10.0): 한 파일의 항목 수(0 = 나누지 않음)
+        self.parts = None                   # ZIP 안에 담은 파일 수(끝까지 쓴 뒤에만 안다)
         self.scope = scope
         self.dir = out_dir
         self.file = None                    # 끝까지 쓴 파일의 경로(끝난 뒤에만)
@@ -199,11 +204,12 @@ class SaveRun:
     def stop(self) -> None:
         self._stop.set()
 
-    def _end(self, state: str, err=None, file=None) -> None:
+    def _end(self, state: str, err=None, file=None, parts=None) -> None:
         with self._lock:
             if self.state not in ACTIVE:    # 이미 끝난 작업 — 처음 끝낸 상태를 바꾸지 않는다
                 return
             self.state = state
+            self.parts = parts
             self.finished_at = time.time()
             self.secs = self.finished_at - self.created_at
             self.file = file
@@ -222,12 +228,14 @@ class SaveRun:
     def _main(self) -> None:
         tmp = None
         fd = -1
+        end = ("error", "저장 작업이 끝까지 돌지 못했습니다.", None, None)
         try:
             os.makedirs(self.dir, exist_ok=True)
             self._check_free()
             p = self._plan
             final, tmp, fd = _create(self.dir, p["name"], p["pack"], time.strftime("%Y%m%d-%H%M%S"))
-            _name, _ctype, chunks = fx.pack(p["open"](), p["name"], p["pack"], p["head"])
+            info: dict = {}
+            _name, _ctype, chunks = fx.pack_plan(p, info)   # 내려받기와 같은 포장(압축 · 줄 수로 나눠 담기)
             since = 0
             for b in chunks:
                 if self._stop.is_set():
@@ -248,11 +256,11 @@ class SaveRun:
             _publish(tmp, final)
             tmp = None
             _fsync_dir(self.dir)
-            self._end("done", file=final)
+            end = ("done", None, final, info.get("parts"))
         except _Stopped:
-            self._end("cancelled")
+            end = ("cancelled", None, None, None)
         except Exception as e:  # noqa: BLE001 — 어떤 오류든 상태로 남긴다(작업 스레드가 조용히 죽지 않게)
-            self._end("error", err=_why(e))
+            end = ("error", _why(e), None, None)
         finally:
             if fd >= 0:
                 try:
@@ -264,6 +272,9 @@ class SaveRun:
                     os.unlink(tmp)
                 except OSError:
                     pass
+            # 쓰던 파일을 치운 **뒤에** 끝났다고 알린다 — 먼저 알리면 '실패·그만둠'으로 보인 직후 잠깐 .part 가 남아 있었다
+            # (2.9.0 의 순서. 사유의 '쓰던 파일은 지웠습니다' 가 그 순간에는 참이 아니었다)
+            self._end(end[0], err=end[1], file=end[2], parts=end[3])
 
 
 class Saver:
@@ -300,8 +311,9 @@ class Saver:
                         what=what, plan=plan, out_dir=out_dir, scope=scope, ip=ip, min_free=min_free)
             self._cur = r
             self._last.pop(found_dir, None)
-        self._note("find_export_save", True, "scan=%s %s · %s%s → %s" % (
-            scan_id, "지운 기록" if what == "deleted" else scope, r.fmt, (" · " + r.pack) if r.pack else "", out_dir), ip)
+        self._note("find_export_save", True, "scan=%s %s · %s%s%s → %s" % (
+            scan_id, "지운 기록" if what == "deleted" else scope, r.fmt, (" · " + r.pack) if r.pack else "",
+            (" · %d줄마다 나눔" % r.lines) if r.lines else "", out_dir), ip)
         try:
             r.start()
         except Exception as e:  # noqa: BLE001 — 작업 스레드를 못 띄웠다(자원 부족). '도는 중'으로 남으면 다음 저장을 모두 막는다
@@ -358,6 +370,8 @@ class Saver:
             self._last.move_to_end(r.found_dir)
             while len(self._last) > KEEP_LAST:
                 self._last.popitem(last=False)
-        self._note("find_export_save_" + d["state"], d["state"] != "error", "scan=%s %s · %d바이트 · %.1f초%s" % (
-            r.scan_id, d["file"] or d["dir"], d["bytes"], d["secs"], (" · " + str(d["err"])[:200]) if d["err"] else ""),
+        self._note("find_export_save_" + d["state"], d["state"] != "error", "scan=%s %s · %d바이트 · %.1f초%s%s" % (
+            r.scan_id, d["file"] or d["dir"], d["bytes"], d["secs"],
+            (" · %d줄마다 나눠 파일 %d개" % (d["lines"], d["parts"])) if (d["lines"] and d["parts"]) else "",
+            (" · " + str(d["err"])[:200]) if d["err"] else ""),
             r.ip or "")
