@@ -48,6 +48,7 @@ from . import isilon_api as isilonmod
 from . import powerstore_api as powerstoremod
 from . import storage_status as storagemod
 from . import auth as authmod
+from . import checkxlsx as xlsxmod
 from . import contentcheck as checkmod
 from . import excludes as exclmod
 from . import mounts as mountsmod
@@ -3463,7 +3464,8 @@ class ScanController:
                         "%s +%s" % (findextmod.label(e), fmt(k)) for e, k in d["up"])
             if res.get("err"):
                 body += "사유     : %s\n" % res["err"]
-            body += "\n의심은 ‘확장자가 말하는 형식과 내용이 다르다’는 뜻이며 감염의 확정이 아닙니다. 화면의 ‘내용 점검’에서 파일을 확인하세요.\n"
+            body += ("\n의심은 ‘확장자가 말하는 형식과 내용이 다르다’는 뜻이며 감염의 확정이 아닙니다. 화면의 ‘내용 점검’에서 파일을 "
+                     "확인하세요 — 그 화면의 ‘엑셀 보고서 내려받기’로 확장자별 수·의심 파일 목록·폴더별 묶음을 한 파일로 받습니다.\n")
             notifymod.send_email(self.settings, "[isilon_usage] %s: %s — 의심 %s개" % (label, res.get("root"), fmt(sus)),
                                  body)
         except Exception:  # noqa: BLE001 — 알림 실패가 다른 일을 막지 않게
@@ -6286,7 +6288,29 @@ class DashboardHandler(BaseHTTPRequestHandler):
             out.update(ok=True, limit=lim)
             self._send_json(out)
             return
+        if path == "/api/check/export" and _s("fmt") == "xlsx":
+            # 엑셀 보고서(2.15.0) — 끝난 점검 하나를 통째로(거르기 값은 쓰지 않는다). 다 만든 뒤에 보낸다
+            try:
+                fh = xlsxmod.open_report(cc, rid, tmp_dir=cc.base)
+            except ValueError as e:
+                self._send_json({"ok": False, "reason": str(e)}, status=409)
+                return
+            except KeyError:
+                self._send_json({"ok": False, "reason": "그 기록이 없습니다."}, status=404)
+                return
+            except xlsxmod.Busy as e:
+                self._send_json({"ok": False, "reason": str(e)}, status=503)
+                return
+            except OSError as e:
+                self._send_json({"ok": False, "reason": "보고서를 만들 수 없습니다 — %s" % (e.strerror or e)}, status=500)
+                return
+            self._send_bytes_stream(xlsxmod.file_name(rid), xlsxmod.MIME, xlsxmod.chunks(fh), length=xlsxmod.size_of(fh))
+            return
         if path == "/api/check/export":
+            if _s("fmt") not in (None, "csv"):
+                self._send_json({"ok": False, "reason": "fmt 는 csv · xlsx 가운데 하나여야 합니다."}, status=400)
+                return
+
             def _chunks():
                 buf, size = [], 0
                 for line in cc.iter_csv(rid, verdict, ext, under):
@@ -6308,12 +6332,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
         하고, 압축하면 이름 끝에 .zip / .gz 가 붙는다."""
         self._send_bytes_stream(*findexpmod.pack_plan(plan))
 
-    def _send_bytes_stream(self, filename: str, ctype: str, chunks) -> None:
+    def _send_bytes_stream(self, filename: str, ctype: str, chunks, length=None) -> None:
         """바이트 조각을 차례로 내려보낸다(파일 내려받기). 이름은 서버가 만든 ASCII 이름만 쓴다.
-        Content-Encoding 은 쓰지 않는다(압축한 것을 브라우저가 풀어서 저장하면 압축한 뜻이 없다)."""
+        Content-Encoding 은 쓰지 않는다(압축한 것을 브라우저가 풀어서 저장하면 압축한 뜻이 없다).
+        length: 전체 크기를 미리 알 때(다 만든 뒤 보내는 것) — 받는 쪽이 진행을 보이고, 끊긴 것을 다 받은 것으로 알지 않는다."""
         try:
             self.send_response(200)
             self.send_header("Content-Type", ctype)
+            if length is not None:
+                self.send_header("Content-Length", str(int(length)))
             self.send_header("Content-Disposition", 'attachment; filename="%s"' % filename)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")

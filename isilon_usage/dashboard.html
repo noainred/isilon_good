@@ -8219,7 +8219,11 @@ function _ckResRender() {
   $("ckResHead").innerHTML = `<div style="display:flex; flex-wrap:wrap; gap:6px 12px; align-items:baseline;">
       <b class="mono" translate="no" style="font-size:15px; overflow-wrap:anywhere;">${escHtml(r.root)}</b>
       <span class="badge ${r.state === "done" ? "done" : (r.state === "error" || r.state === "interrupted" ? "error" : "paused")}">${escHtml(CK_STATE[r.state] || r.state)}</span></div>
-    <div class="sub" style="margin-top:4px;">${_ckWhen(r.started)} 시작 · ${escHtml(fmtDur(r.secs || 0))} · ${escHtml(_ckHow(r))}${r.err ? ' · <span class="err">' + escHtml(r.err) + "</span>" : ""}</div>`;
+    <div class="sub" style="margin-top:4px;">${_ckWhen(r.started)} 시작 · ${escHtml(fmtDur(r.secs || 0))} · ${escHtml(_ckHow(r))}${r.err ? ' · <span class="err">' + escHtml(r.err) + "</span>" : ""}</div>
+    <div style="margin-top:12px; display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center;">${live
+      ? '<span class="sub">점검이 끝나면 엑셀 보고서로 내려받을 수 있습니다.</span>'
+      : `<a id="ckXlsx" data-ckxlsx="1" href="/api/check/export?id=${encodeURIComponent(r.id)}&fmt=xlsx" style="display:inline-flex; align-items:center; min-height:40px; padding:0 16px; border-radius:10px; background:var(--accent); color:#fff; font-weight:600; font-size:13.5px; text-decoration:none;">엑셀 보고서 내려받기(.xlsx)</a>
+         <span class="sub">요약 · 확장자별 · 의심 파일 · 폴더별 · 까닭별 · 수정 시각 · 점검 기록을 시트로 나눠 담습니다.</span>`}</div>`;
   const dtxt = d.first ? "이 폴더의 첫 점검" : (d.delta == null ? "" : "지난번보다 " + (d.delta > 0 ? "+" : "") + fmtNum(d.delta) + (d.same ? "" : " (방식이 다름)"));
   $("ckTiles").innerHTML =
     _ckTile("점검함", fmtNum(n.checked), "본 파일 " + fmtNum(n.seen) + "개 가운데" + (n.empty ? " · 빈 파일 " + fmtNum(n.empty) : ""))
@@ -8323,7 +8327,8 @@ async function _ckRunsLoad() {
       <td class="num" style="white-space:nowrap;${d && d.delta > 0 ? " color:var(--danger); font-weight:600;" : ""}"${d && !d.first && !d.same ? ' title="지난번과 점검 방식이 달라 그대로 견주기 어렵습니다"' : ""}>${delta}</td>
       <td class="num">${fmtNum(r.lock)}</td><td>${up}</td>
       <td style="white-space:nowrap;"><button type="button" data-ckshow="${escHtml(r.id)}" style="min-height:32px; padding:0 10px;">보기</button>
-        ${live ? "" : `<button type="button" data-ckdel="${escHtml(r.id)}" class="stopbtn" style="min-height:32px; padding:0 10px;" title="이 기록 지우기(파일은 건드리지 않습니다)">지우기</button>`}</td></tr>`; }).join("")
+        ${live ? "" : `<a data-ckxlsx="1" href="/api/check/export?id=${encodeURIComponent(r.id)}&fmt=xlsx" title="엑셀 보고서 내려받기(.xlsx)" style="display:inline-flex; align-items:center; min-height:32px; padding:0 10px; border:1px solid var(--line-strong); border-radius:10px; color:var(--text); font-weight:600; font-size:13.5px; text-decoration:none;">엑셀</a>
+        <button type="button" data-ckdel="${escHtml(r.id)}" class="stopbtn" style="min-height:32px; padding:0 10px;" title="이 기록 지우기(파일은 건드리지 않습니다)">지우기</button>`}</td></tr>`; }).join("")
     : '<tr><td colspan="9" class="sub">아직 점검한 기록이 없습니다. 위에서 폴더를 골라 시작하세요.</td></tr>';
 }
 async function _ckRulesLoad() {
@@ -8334,6 +8339,29 @@ async function _ckRulesLoad() {
   $("ckRuleRows").innerHTML = j.rules.map(r => `<tr><td>${escHtml(r.name)}</td><td class="mono" translate="no" style="overflow-wrap:anywhere;">${escHtml(r.exts.join(" "))}</td>
       <td style="white-space:nowrap;">${r.real ? '<span class="badge done">실물 확인</span>' : '<span class="badge">형식 문서</span>'}</td></tr>`).join("")
     + `<tr><td>판단하지 않음(원래 암호문·압축)</td><td class="mono" translate="no" style="overflow-wrap:anywhere;">${escHtml((j.nojudge || []).join(" "))}</td><td></td></tr>`;
+}
+// 엑셀 보고서(2.15.0) — 큰 점검은 만드는 데 몇 초 걸린다. 그동안 단추에 알리고, 실패하면(기록이 지워짐 · 다른 보고서를 만드는 중)
+// 화면을 떠나지 않고 까닭을 보인다. 받은 파일의 이름은 서버가 정한 것을 쓴다.
+async function checkXlsx(a) {
+  if (a.dataset.busy) return;
+  const label = a.textContent;
+  a.dataset.busy = "1"; a.textContent = "보고서를 만드는 중…"; a.style.opacity = ".6";
+  try {
+    const r = await fetch(a.getAttribute("href"));
+    if (!r.ok) {
+      let j = null;
+      try { j = await r.json(); } catch (e) {}
+      showToast(escHtml((j && (j.reason || j.error)) || "보고서를 받지 못했습니다."), 4000);
+      return;
+    }
+    const blob = await r.blob();
+    const m = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
+    const url = URL.createObjectURL(blob), t = document.createElement("a");
+    t.href = url; t.download = m ? m[1] : "content_check.xlsx";
+    document.body.appendChild(t); t.click(); t.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (e) { showToast("보고서를 받지 못했습니다: " + escHtml(String(e)), 4000); }
+  finally { delete a.dataset.busy; a.textContent = label; a.style.opacity = ""; }
 }
 async function checkLoad(first) {
   const st = await _ckGet("/api/check/status");
@@ -8363,10 +8391,11 @@ function checkLeave() { if (_ck.timer) { clearInterval(_ck.timer); _ck.timer = n
 document.addEventListener("click", async (e) => {
   const view = $("view-check");
   if (!view || !e.target.closest || !view.contains(e.target)) return;
-  const t = e.target.closest("[data-ckdepth],[data-ckamount],[data-ckkind],[data-ckop],[data-ckext],[data-ckunder],[data-ckv],[data-ckclear],[data-ckshow],[data-ckdel],#ckStart,#ckPrev,#ckNext,#ckExtMore");
+  const t = e.target.closest("[data-ckxlsx],[data-ckdepth],[data-ckamount],[data-ckkind],[data-ckop],[data-ckext],[data-ckunder],[data-ckv],[data-ckclear],[data-ckshow],[data-ckdel],#ckStart,#ckPrev,#ckNext,#ckExtMore");
   if (!t) return;
   const ds = t.dataset;
-  if (ds.ckdepth) { _ck.depth = ds.ckdepth; _ckFormSync(); }
+  if (ds.ckxlsx) { e.preventDefault(); await checkXlsx(t); }       // (기다리기 전에 막는다 — 링크로 떠나지 않게)
+  else if (ds.ckdepth) { _ck.depth = ds.ckdepth; _ckFormSync(); }
   else if (ds.ckamount) { _ck.amount = ds.ckamount; _ckFormSync(); }
   else if (ds.ckkind) { if (_ck.kinds.has(ds.ckkind)) _ck.kinds.delete(ds.ckkind); else _ck.kinds.add(ds.ckkind);
     t.classList.toggle("on", _ck.kinds.has(ds.ckkind)); t.setAttribute("aria-pressed", _ck.kinds.has(ds.ckkind)); }
