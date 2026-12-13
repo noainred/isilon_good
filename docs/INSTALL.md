@@ -18,9 +18,11 @@
 
 **가장 빠른 길 — 한 줄 설치(권장).** 엣지(스캐너)를 `curl … | bash` **한 줄**로:
 최신본 내려받기 → 검증 → `/opt/isilon_edge` 설치 → systemd 서비스(`isilon-edge`) 등록·기동까지
-끝냅니다(같은 줄을 다시 실행하면 업그레이드). 비공개 저장소라 **GitHub 토큰(PAT)** 이 필요하고,
-`--hq http://<HQ>:8800` 을 붙이면 **포탈에 자동 등록(enroll)** 까지 됩니다. 토큰·`wget`·공개·`--hq`·
-**포탈 한 줄**·**오프라인 업그레이드** 등 정확한 명령은 한곳에 모아 두었습니다 →
+끝냅니다(같은 줄을 다시 실행하면 업그레이드). 어디서 받을지를 **`--base-url`**(또는 환경변수
+`IU_MIRROR_ROOT`)로 꼭 줘야 합니다 — 사내 미러면 토큰이 필요 없고, 이 저장소(GitHub)에서 받으면
+비공개 저장소라 **GitHub 토큰(PAT)** 이 필요합니다. `--hq http://<HQ>:8800` 을 붙이면 **포탈에 자동
+등록(enroll)** 까지 됩니다. 미러·토큰·`wget`·`--hq`·**포탈 한 줄**·**오프라인 업그레이드** 등 정확한 명령은
+한곳에 모아 두었습니다 →
 **[download/README.md](../download/README.md)**.
 
 직접 코드를 받아 실행해도 됩니다:
@@ -121,17 +123,20 @@ python3 tools/build_synology_spk.py      # → download/synology/isilon_usage-<�
 Package Center → **수동 설치**로 올리면 포트 8765에서 뜹니다(noarch, run-as package 샌드박스).
 공유폴더 읽기 권한 부여 등 자세히: **[docs/SYNOLOGY.md](SYNOLOGY.md)**.
 
-> **폐쇄망 자동 설치(엣지/포탈)**: `tools/install_edge.sh`·`install_portal.sh` 의 다운로드 소스는
-> 사내 미러가 기본입니다 — `IU_MIRROR_ROOT=<미러> sudo -E bash install_edge.sh …` 또는
-> `--base-url <미러>`(토큰 불필요). 공개 GitHub 경로를 쓸 때만 PAT 이 필요합니다.
+> **폐쇄망 자동 설치(엣지/포탈)**: `tools/install_edge.sh`·`install_portal.sh` 는 다운로드 소스를
+> **꼭 알려 줘야** 합니다(없으면 “다운로드 베이스가 없습니다”로 끝납니다) —
+> `IU_MIRROR_ROOT=<미러> sudo -E bash install_edge.sh …` 또는 `--base-url <미러>/<브랜치>`(토큰 불필요).
+> 이 저장소(GitHub — 비공개)에서 받을 때는 `--base-url https://github.com/noainred/isilon_good/raw/<브랜치>`
+> 와 `GITHUB_TOKEN`(PAT)을 함께 줍니다. 명령은 [download/README.md](../download/README.md).
 
 ---
 
 ## 5. 설치 확인
 
 ```bash
-python3 -m isilon_usage --version        # isilon_usage 1.99.48 (schema 13)
+python3 -m isilon_usage --version        # 예: isilon_usage 2.17.0 (schema 17)
 python3 -m isilon_usage version          # 상세 환경(파이썬·psutil 유무 등)
+# 아래 둘은 git 으로 받은 저장소에서만(릴리스 압축본·한 줄 설치에는 tests/ 가 없습니다)
 python3 tests/test_scanner.py            # "모든 테스트 통과 ✅"
 python3 tests/test_autotune.py           # 오토튜닝 측정 코어 확인
 ```
@@ -155,8 +160,9 @@ python3 -m isilon_usage serve \
         --host 0.0.0.0 --port 8765
 ```
 
-브라우저 **http://<서버주소>:8765/** → 「새 스캔 시작」에서 폴더 선택 → 엔진을 고르고(또는 **🔬 오토튜닝**
-체크 — 기본 꺼짐) **스캔 시작**. 오토튜닝을 켜면 프로그램이 가장 빠른 방법을 자동으로 찾아 스캔합니다.
+브라우저 **http://<서버주소>:8765/** → 왼쪽 메뉴 **스캔 → 새 스캔·진행**의 「새 스캔」 카드에서 **찾아보기**로
+폴더 선택 → 방식(**자동 추천** · 빠르게 · 꼼꼼하게)을 고르고 **▶ 이 디렉터리 스캔 시작**. ‘자동 추천’(오토튜닝)을
+고르면 프로그램이 가장 빠른 방법을 자동으로 찾아 스캔합니다.
 
 > 원격에서 안전하게: `ssh -L 8765:127.0.0.1:8765 사용자@서버` 후 `--host 127.0.0.1` 로 실행.
 
@@ -177,7 +183,7 @@ python3 -m isilon_usage portal --data-dir /var/lib/isilon_portal --port 8800
 ```
 
 ### 7-2. 포탈에서 엣지 자동 배포 (대상 서버에 수동 설치 불필요)
-포탈 웹 **「노드 설정 → 🚀 설치·구성」** 에서 대상 서버 정보를 넣으면 두 방식으로 배포합니다:
+포탈 웹 **「노드·설정 → 📋 노드 관리 → 🚀 원격 자동 구성」** 에서 대상 서버 정보를 넣으면 두 방식으로 배포합니다:
 
 - **A) 설치 스크립트 생성 (권장·무의존)** — 버튼으로 스크립트를 만들어 **엣지 서버에서 1회
   복붙 실행**. 스캐너를 설치·기동하고 **포탈에 자동 등록**까지 됩니다(아무 의존성도 필요 없음).
@@ -185,19 +191,19 @@ python3 -m isilon_usage portal --data-dir /var/lib/isilon_portal --port 8800
   (신뢰망·키 인증 권장). 여러 대를 한 번에 올릴 때 편리합니다.
 - **C) 엣지에서 한 줄 자기등록 (`--hq`)** — 엣지 서버에서 설치 한 줄에 `--hq http://<HQ>:8800`
   을 붙이면, 설치 직후 엣지가 자기 주소·`api_token` 을 포탈에 보내 **스스로 등록**됩니다(포탈에
-  로그인 비밀번호가 있으면 '보안·감사' 탭의 enroll 토큰을 `--enroll` 로 함께). 명령은
+  로그인 비밀번호가 있으면 **노드·설정 → 🔑 계정 · 보안**의 ‘엣지 자기등록 토큰’을 `--enroll` 로 함께). 명령은
   [download/README.md](../download/README.md).
-- **여러 대를 CSV로 한 번에 등록** — 포탈 **「노드 설정 → 🗂 노드 관리 → 📋 CSV로 여러 서버
+- **여러 대를 CSV로 한 번에 등록** — 포탈 **「노드·설정 → 📋 노드 관리 → CSV로 여러 서버 한 번에
   가져오기」** 에 `id,url,region,token,…` 형식 CSV 를 붙여넣거나 `.csv` 파일을 올리면 **한 번에
   등록**됩니다(첫 줄 헤더, `id`·`url` 필수, 같은 id 는 수정, 토큰 빈값은 기존 유지). 등록 후 위
   자동 배포/업그레이드로 일괄 운영하세요.
 
-> 등록이 끝나면 포탈 **글로벌 대시보드**에 각 DC의 용량·스캔 상태가 모입니다.
+> 등록이 끝나면 포탈 **현황**(글로벌 대시보드)에 각 DC의 용량·스캔 상태가 모입니다.
 
 ### 7-3. 이후 버전도 자동 배포 (업그레이드)
 포탈 설정의 **감시 폴더**에 새 버전 패키지(`isilon_usage-*.tar.gz`)를 두면, 포탈이 자기 자신을
 업그레이드하면서 **등록된 모든 엣지에도 새 코드를 푸시**합니다(엣지 토큰 인증, SSH 불필요).
-포탈 **「노드 설정 → 🔁 자동 업그레이드」** 에서 감시 폴더 지정과 **전 노드 지금 업그레이드**도
+포탈 **「노드·설정 → ⬆ 자동 업그레이드」** 에서 감시 폴더 지정과 **전 노드 지금 업그레이드**도
 수동으로 실행할 수 있습니다.
 
 > **요약:** 포탈 한 번 설치 → 엣지 자동 배포 → 이후 버전도 자동 전파. 자세한 운영(노드 등록
@@ -207,8 +213,9 @@ python3 -m isilon_usage portal --data-dir /var/lib/isilon_portal --port 8800
 
 ## 8. 서비스로 상시 운영 (systemd)
 
-실제 배포 유닛은 저장소의 **`packaging/isilon-edge.service`**(설치 스크립트가 그대로 사용)를 기준으로 하세요.
-아래는 그와 같은 값의 개념 예시입니다 — `/etc/systemd/system/isilon-edge.service`:
+설치 스크립트(`tools/install_edge.sh`)로 설치했다면 유닛(`/etc/systemd/system/isilon-edge.service`)은 스크립트가
+직접 만들어 둡니다(기본 데이터 폴더 `/data/isilon_edge_data`) — 따로 할 일이 없습니다. 손으로 등록하려면 저장소의
+**`packaging/isilon-edge.service`**(템플릿 — 경로·마운트를 환경에 맞게 고칩니다)를 복사하세요. 아래는 개념 예시입니다:
 ```ini
 [Unit]
 Description=Isilon 디렉터리 사용량 스캐너 대시보드
@@ -248,7 +255,7 @@ journalctl -u isilon-edge -f          # 로그 보기
 | `Address already in use` | 다른 `--port` 사용 |
 | 대시보드에 `/proc 폴백` 표시 | 정상(psutil 미설치). 원하면 `pip install psutil` |
 | 실행 후 `df` 에 마운트가 잔뜩 | **정상**(아이실론 자동 서브마운트). ⚠ `한 파일시스템(-x)` 은 켜지 마세요 |
-| "새 스캔 시작" 거부 | `--mount-base` 안쪽 경로를 고르세요 |
+| 스캔 시작이 거부됨 | `--mount-base` 안쪽 경로를 고르세요 |
 
 ---
 
