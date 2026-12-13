@@ -1348,6 +1348,9 @@ def check_g_ui() -> None:
         assert os.WIFEXITED(st) and os.WEXITSTATUS(st) == 0 and b"\x1b[?25h" in buf[0], st
         assert not _left(root)
         os.close(fd)
+        # 지운 작업 프로세스가 마무리(기록 · 보고서)를 끝내고 잠금을 놓을 때까지 — 아직 돌면 다음 화면은 메뉴 대신 그 모니터를
+        # 연다(rmlist.tui — 의도한 동작). 기다리지 않아 바쁜 CI 러너에서 가끔 실패했다(2.18.0 때 CI)
+        _wait(lambda: not any(RM.is_running(os.path.join(d, "exp", nm)) for nm in os.listdir(d + "/exp") if nm.endswith(".rmlist")))
         # 끝내라는 신호를 받아도 화면과 터미널을 되돌려 놓고 끝난다
         pid, fd = pty.fork()
         if pid == 0:

@@ -460,7 +460,10 @@ def check_d_server() -> None:
         try:
             data, size = ctl._check_report_attach(rid3, None, 10 << 20)       # 저장한 것이 없으면 그때 만든다
             assert data[:2] == b"PK" and size == len(data) > 10000
-            assert ctl._check_report_attach(rid3, {"err": "쓸 수 없는 폴더"}, 100) == (None, size)   # 만들어 보니 상한을 넘는다
+            # 만들어 보니 상한을 넘는다 — 붙이지 않고 만든 크기만 알려 준다. 보고서에는 만든 시각이 들어가 다시 만들면 크기가
+            # 몇 바이트 다를 수 있다(시각을 60가지로 바꿔 재 보니 35,879~35,884바이트) — 같은 크기를 바라지 않는다(CI 에서 가끔 실패했다)
+            d2, s2 = ctl._check_report_attach(rid3, {"err": "쓸 수 없는 폴더"}, 100)
+            assert d2 is None and s2 > 100 and abs(s2 - size) < 512, (s2, size)
         finally:
             SV.xlsxmod.open_report = open0
         assert len(opened) == 2 and all(f.closed for f in opened)             # 임시 파일은 닫는다(닫으면 사라진다)
