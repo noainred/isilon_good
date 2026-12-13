@@ -14,7 +14,7 @@
 #                 http://<사내-미러-호스트>/repository/manager-upgrade/isilon_good/raw/<branch>
 #   --hq URL    : HQ 포탈 주소(예: http://10.0.0.5:8800). 주면 설치 후 이 엣지를
 #                 포탈에 자동 등록(enroll)한다. --region/--node-id/--enroll/--advertise-host 동반 가능.
-#   --enroll T  : 포탈 enroll 공유 토큰(포탈 설정 → 설치·구성에서 정한 값 — 자기등록에 필요).
+#   --enroll T  : 포탈 enroll 공유 토큰(포탈 노드·설정 → 계정 · 보안 → 엣지 자기등록 토큰에서 정한 값 — 자기등록에 필요).
 # =============================================================================
 set -euo pipefail
 

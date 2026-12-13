@@ -258,8 +258,8 @@ def write_info_md(info_dir: str, data_dir: str, password: str, *, temp: bool = F
         "> (새 임시 비밀번호를 만들어 이 파일에 다시 기록합니다.)\n"
     ) % ("포탈" if portal else "엣지",
          __version__, os.path.abspath(data_dir), os.path.abspath(info_dir), kind, password, ts,
-         (("\n> 임시 비밀번호입니다 — 로그인 후 **설정 → 보안·감사 → 접속 보안**에서 새 비밀번호로 바꾸세요."
-           if portal else "\n> 임시 비밀번호입니다 — 로그인 후 **설정 → 작업 보호**에서 새 비밀번호로 바꾸세요.")
+         (("\n> 임시 비밀번호입니다 — 로그인 후 **노드·설정 → 계정 · 보안 → 접속 보안**에서 새 비밀번호로 바꾸세요."
+           if portal else "\n> 임시 비밀번호입니다 — 로그인 후 **설정 → 보안·연동 → 작업 보호**에서 새 비밀번호로 바꾸세요.")
           if temp else ""),
          "--portal " if portal else "", os.path.abspath(data_dir))
     try:

@@ -399,7 +399,7 @@ def cmd_reset_password(args: argparse.Namespace) -> int:
         print(f"  임시 비밀번호: {res['password']}")
     print("  실행 중인 서버는 다음 요청부터 새 비밀번호를 씁니다(기존 로그인은 만료).")
     print("  로그인 후 '%s'에서 새 비밀번호로 바꾸세요."
-          % ("설정 → 보안·감사 → 접속 보안" if portal else "설정 → 작업 보호"))
+          % ("노드·설정 → 계정 · 보안 → 접속 보안" if portal else "설정 → 보안·연동 → 작업 보호"))
     return 0
 
 

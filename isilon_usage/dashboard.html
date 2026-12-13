@@ -1102,7 +1102,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <div class="sub" style="margin-bottom:6px;">예약 스캔(반복) — 기존에 스캔한 루트를 골라 “시작 + 반복주기”로 자동 스캔</div>
         <div id="schedLockMsg" style="display:none; margin-bottom:8px; padding:9px 12px; border-radius:8px; border:1px solid #7A3030; background:#F3E6E6; color:#8A0F0F; font-weight:700;">
           🔁 <b>반복 스캔이 켜져 있습니다</b> — 완료 후 자동 재시작이 도는 동안에는 예약 스캔을 설정할 수 없습니다.
-          <span style="font-weight:400;">반복을 끄려면 위 ‘전체 용량 관리 개요’에서 해당 스캔을 <b>‘중지’</b>하세요.</span>
+          <span style="font-weight:400;">반복을 끄려면 홈의 ‘진행 중인 스캔’(또는 ‘저장소별 현황’)에서 해당 스캔을 <b>‘중지’</b>하세요.</span>
         </div>
         <div id="schedFormWrap">
         <table><thead><tr><th>경로</th><th>반복주기</th><th>백엔드</th><th>켜짐</th><th></th></tr></thead>
@@ -1466,6 +1466,8 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding-top:16px; border-top:1px solid var(--line);">
           <button id="startBtn" class="primary" style="min-height:46px; padding:0 22px; font-size:15px;">▶ 이 디렉터리 스캔 시작</button>
         </div>
+        <!-- 스캔이 돌고 있어도 다른 경로는 함께 시작할 수 있다(2.18.0) — 그때의 안내(_startRunNote 가 채운다) -->
+        <div class="sub" id="startRunNote" role="status" style="display:none; margin-top:-8px;"></div>
       </div><!-- /scanInputs -->
       <div id="startMsg" class="sub" style="margin-top:10px;"></div>
       <div id="lastScanNote" class="sub" style="margin-top:4px; opacity:.85;"></div>
@@ -1484,6 +1486,8 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <div id="autotuneResult" class="sub" style="margin-top:10px;"></div>
   </div>
 
+  <!-- 진행 패널이 따를 스캔(2.18.0) — 도는 스캔이 둘 이상일 때만 보인다(renderProgPick) -->
+  <div id="progPick" role="group" aria-label="진행 상황에 보일 스캔" style="display:none; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px;"></div>
   <!-- 진행 상태 -->
   <div class="grid cols-2" id="progressRow" style="margin-bottom:14px;">
     <div class="card">
@@ -1750,7 +1754,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <b>스캔이 도는 동안</b>에만 표시됩니다. 그래서 지금은 아래 <b>진단 이력(로그)</b>만 보입니다.
     <div class="sub" style="margin-top:6px;">· 지난 <b>시간당 처리량(TB/GB·파일·디렉터리)</b> 차트는 스캔이 없어도 볼 수 있습니다 →</div>
     <div style="margin-top:8px;"><button id="tsGoThroughput">📈 처리량 추이 보기</button>
-      <span class="sub" style="margin-left:8px;">새 스캔은 <b>Summary</b>의 '새 스캔 시작'에서.</span></div>
+      <span class="sub" style="margin-left:8px;"><span>새 스캔은</span> <b>스캔 → 새 스캔·진행</b><span>에서.</span></span></div>
   </div>
 
   <div id="tsResult" style="display:none;">
@@ -2254,7 +2258,7 @@ function showTempPasswordNotice(force) {
     + '<div style="font-size:13.5px;line-height:1.6;">설정과 되돌릴 수 없는 작업(삭제·정리·업그레이드 설치)에는 비밀번호가 필요합니다.<br>'
     + '서버의 아래 파일에서 임시 비밀번호를 확인하세요:<br>'
     + '<code style="display:inline-block;margin:6px 0;padding:4px 8px;background:#F0EEE6;border-radius:6px;word-break:break-all;">' + escHtml(_opInfoPath || "실행 폴더/info.MD") + '</code><br>'
-    + '로그인 후 <b>설정 → 작업 보호</b>에서 새 비밀번호로 바꾸면 이 안내가 사라집니다.<br>'
+    + '로그인 후 <b>설정 → 보안·연동 → 작업 보호</b>에서 새 비밀번호로 바꾸면 이 안내가 사라집니다.<br>'
     + '<span class="sub">잊었을 때(서버에서): <code>python3 -m isilon_usage reset-password --data-dir &lt;데이터 폴더&gt;</code></span></div>'
     + '<div style="margin-top:12px;text-align:right;"><button type="button" id="opTempNoticeOk">확인</button></div></div>';
   // 키보드로도 쓸 수 있게: 대화상자 역할·포커스를 확인 버튼으로·Tab 은 안에서만·Esc 로 닫기(2026-11 사용 흐름 점검 —
@@ -3634,28 +3638,36 @@ async function doBrowse(path, _confirmed) {
 function updateStartButton(runningCount) {
   const btn = $("startBtn");
   if (!btn) return;
-  const scanning = runningCount > 0;
-  if (scanning) {
-    btn.textContent = runningCount > 1 ? `● 스캔 중… (${runningCount})` : "● 스캔 중…";
-    btn.classList.add("scanning");
-    btn.disabled = true;
-  } else {
-    btn.textContent = "▶ 이 디렉터리 스캔 시작";
-    btn.classList.remove("scanning");
-    btn.disabled = !canScan || _startBusy;   // 시작 요청 중엔 1.5초 갱신이 버튼을 다시 켜지 않게(28회차 점검: 두 번 시작)
-  }
-  // 스캔 진행 중에는 「새 스캔 시작」 카드 전체를 숨긴다.
+  // 2.18.0 — 스캔이 돌고 있어도 다른 경로는 함께 시작할 수 있다. 서버는 원래 같은 경로만 막았고(예약 스캔도 그렇게 함께
+  // 돌았다), 한 번에 하나로 묶은 것은 이 화면뿐이었다 — 스캔이 하나라도 돌면 이 카드를 숨기고 단추를 '● 스캔 중…'으로 막았다.
+  // 같은 경로는 시작할 때 막는다(_scanRunningOn · 서버도 거부).
+  btn.textContent = "▶ 이 디렉터리 스캔 시작";
+  btn.classList.remove("scanning");
+  btn.disabled = !canScan || _startBusy;   // 시작 요청 중엔 1.5초 갱신이 버튼을 다시 켜지 않게(28회차 점검: 두 번 시작)
   const card = $("startCard");
-  if (card) card.style.display = scanning ? "none" : "block";
-  const bs = $("browseSection");
-  if (bs) bs.style.display = scanning ? "none" : "block";
-  const si = $("scanInputs");
-  if (si) si.style.display = scanning ? "none" : "flex";   // (세로 배치 — flex-direction:column 은 인라인 스타일)
+  if (card) card.style.display = "block";
   // '디렉터리 분석' 화면의 스캔 선택기는 스캔 중에도 항상 보이게 — 과거 회차(#번호)를 불러와 분석.
   const ssc = $("scanSelectCard");
   if (ssc) ssc.style.display = "flex";
   const tdr = $("trendDiffRow");
-  if (tdr) tdr.style.display = scanning ? "none" : "grid";
+  if (tdr) tdr.style.display = runningCount > 0 ? "none" : "grid";
+  _startRunNote();
+}
+// 도는 스캔이 있을 때 새 스캔 카드에 보이는 안내 — 함께 돌리면 어떻게 되는지(측정한 사실)와 같은 경로는 안 된다는 것
+function _startRunNote() {
+  const el = $("startRunNote");
+  if (!el) return;
+  const n = runningSet ? runningSet.size : 0;
+  const auto = $("optAutotune") && $("optAutotune").checked;
+  const sig = n + "|" + (auto ? 1 : 0);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  if (!n) { el.style.display = "none"; el.innerHTML = ""; return; }
+  el.style.display = "";
+  el.innerHTML = `<span>지금 도는 스캔:</span> <b style="color:var(--text)">${n}</b> — `
+    + `<span>다른 경로는 함께 시작할 수 있습니다(같은 경로는 그 스캔이 끝나거나 멈춘 뒤에).</span> `
+    + `<span>같은 서버에서 함께 돌리면 서버의 CPU 를 나눠 써서 스캔마다 느려지고, 모두 끝나는 시간도 차례로 돌릴 때보다 빠르지 않을 수 있습니다.</span>`
+    + (auto ? ` <span style="color:var(--warn)">‘자동 추천’의 측정도 도는 스캔과 섞여 정확하지 않습니다 — ‘빠르게’나 ‘꼼꼼하게’를 직접 고르길 권합니다.</span>` : "");
 }
 
 // ── 새 스캔 '방식' 선택(자동 추천/빠르게/꼼꼼하게) — 실제 값은 세부 옵션(엔진·오토튜닝)이 단일 소스 ──
@@ -3678,6 +3690,7 @@ function syncScanMethod() {
       + ($("optOFS") && $("optOFS").checked ? " · 한 파일시스템만" : "")
       + ($("optAutoRestart") && $("optAutoRestart").checked ? " · 완료 후 반복" : "");
   }
+  _startRunNote();
 }
 document.querySelectorAll("#scanMethods .method").forEach(b => b.addEventListener("click", () => {
   const m = b.dataset.method;
@@ -4026,6 +4039,10 @@ function confirmScanStart(path, useAuto) {
       "ℹ pscan(멀티프로세스)은 1단계 폴더까지 결과를 보여 줍니다. 중지하면 끝난 작업 단위의 용량·소요 시간이 남고,",
       "   재개하면 남은 단위만 이어서 훑습니다.");
   }
+  if (runningSet && runningSet.size) {
+    lines.push("", "ℹ 지금 도는 스캔 " + runningSet.size + "개와 함께 돕니다 — 같은 서버의 CPU 를 나눠 써서 스캔마다 느려집니다.");
+    if (useAuto) lines.push("   ‘자동 추천’의 측정도 도는 스캔과 섞여 정확하지 않습니다.");
+  }
   lines.push("", "시작할까요?");
   return confirm(lines.join("\n"));
 }
@@ -4106,7 +4123,7 @@ async function _startScanImpl() {
             : ' · <span style="color:var(--warn)">✏ 쓰기가능(rw)</span>');
         $("startMsg").innerHTML = `<span style="color:var(--ok)">✓ 스캔 #${j.scan_id} 시작됨: ${escHtml(j.root_path)}</span>${roTxt}${mountsStartNote(j)}${findStartNote(j)}`;
         selectedScan = j.scan_id; userPicked = true;
-        updateStartButton(1);   // 즉시 빨간 "스캔 중…"
+        _progPick = j.scan_id;  // 진행 패널은 방금 시작한 스캔을 따른다(다른 스캔이 함께 돌아도)
       } else {
         $("startMsg").innerHTML = '<span class="err">시작 실패: ' + escHtml(j.reason || j.error || "") + '</span>';
       }
@@ -5271,10 +5288,38 @@ function renderMountCard() {
   $("mountCardBody").innerHTML = html;
 }
 // ── 하위 폴더별 작업 분배(2.4.0) ──
-// 진행 패널(현재 진행 상황·요약)과 작업 분배 카드가 따르는 스캔 — 도는 스캔 중 가장 최근 것(한 곳에서 정한다)
+// 진행 패널(현재 진행 상황·요약)과 작업 분배 카드가 따르는 스캔 — 한 곳에서 정한다. 도는 스캔이 여럿이면(2.18.0)
+// 진행 패널 위에서 고른 것, 고르지 않았거나 그 스캔이 끝났으면 가장 최근 것.
+let _progPick = null;
 function runningProgressScan() {
-  return (runningSet && runningSet.size > 0) ? Math.max(...runningSet) : null;
+  if (!runningSet || runningSet.size === 0) return null;
+  if (_progPick != null && runningSet.has(_progPick)) return _progPick;
+  return Math.max(...runningSet);
 }
+// 도는 스캔이 둘 이상이면 진행 패널 위에 고르는 줄을 보인다(하나면 숨긴다 — 예전과 같은 화면)
+function renderProgPick() {
+  const el = $("progPick");
+  if (!el) return;
+  const ids = runningSet ? [...runningSet].sort((a, b) => b - a) : [];
+  const cur = runningProgressScan();
+  const rows = ids.map(id => [id, ((allScans || []).find(x => x.id === id) || {}).root_path || ""]);
+  const sig = JSON.stringify([rows, cur]);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  if (ids.length < 2) { el.style.display = "none"; el.innerHTML = ""; return; }
+  el.style.display = "flex";
+  el.innerHTML = `<span class="sub">진행 상황에 보일 스캔:</span>` + rows.map(([id, rp]) =>
+    `<button type="button" class="chip${id === cur ? " on" : ""}" data-progpick="${id}" aria-pressed="${id === cur}">#${id}`
+    + (rp ? ` <span class="mono" translate="no" style="margin-left:6px; overflow-wrap:anywhere;">${escHtml(rp)}</span>` : "") + `</button>`).join("");
+}
+if ($("progPick")) $("progPick").addEventListener("click", e => {
+  const b = e.target.closest("button[data-progpick]");
+  if (!b) return;
+  _progPick = parseInt(b.dataset.progpick, 10);
+  renderProgPick();
+  renderDistCard();
+  poll();                               // 진행 패널을 바로 그 스캔으로(다음 1.5초 갱신을 기다리지 않게)
+});
 const _distSt = {sid: null, at: 0, busy: false, data: null};
 function renderDistCard() {
   const card = $("distCard");
@@ -5609,7 +5654,8 @@ function renderOverview(j) {
   mountBases = j.mount_bases || [];
   $("scanDisabledMsg").style.display = canScan ? "none" : "block";
   $("startForm").style.display = (canScan && canMutate()) ? "block" : "none";
-  updateStartButton(runningSet.size);   // 스캔 중이면 빨간 "스캔 중…" 버튼
+  updateStartButton(runningSet.size);   // 시작 카드 · 도는 스캔이 있을 때의 안내(2.18.0 — 스캔 중에도 다른 경로를 시작할 수 있다)
+  renderProgPick();                     // 도는 스캔이 둘 이상이면 진행 패널이 따를 스캔을 고르는 줄
 
   // 홈은 같은 응답으로 runningSet·_opTemp 를 갱신한 '뒤'에 그린다(예전엔 앞에서 불러 한 주기씩 늦었다)
   try { renderHome(o, j); } catch (e) { console.warn("renderHome", e); }

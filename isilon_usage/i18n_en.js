@@ -530,6 +530,16 @@
     "저장하는 곳은 내보내기 폴더 아래의 content_check 폴더입니다(최근 60개만 남깁니다). 메일에 붙이는 보고서에는 의심 파일의 경로와 이름이 들어 있습니다.": "Reports are saved in the content_check folder under the export folder (only the latest 60 are kept). The attached report contains the paths and names of suspect files.",
     "서버에 저장됨:": "Saved on the server:",
     "엑셀 보고서를 서버에 저장하는 중입니다…": "Saving the Excel report on the server…",
+    // 스캔 여러 개 동시에(2.18.0)
+    "지금 도는 스캔:": "Scans running now:",
+    "다른 경로는 함께 시작할 수 있습니다(같은 경로는 그 스캔이 끝나거나 멈춘 뒤에).": "You can start another path alongside them (the same path only after that scan finishes or stops).",
+    "같은 서버에서 함께 돌리면 서버의 CPU 를 나눠 써서 스캔마다 느려지고, 모두 끝나는 시간도 차례로 돌릴 때보다 빠르지 않을 수 있습니다.": "Scans running together on the same server share its CPU, so each one is slower, and finishing them all may take no less time than running them one after another.",
+    "‘자동 추천’의 측정도 도는 스캔과 섞여 정확하지 않습니다 — ‘빠르게’나 ‘꼼꼼하게’를 직접 고르길 권합니다.": "‘Auto’ also measures while other scans are running, so its result is not reliable — pick ‘Fast’ or ‘Detailed’ yourself.",
+    "진행 상황에 보일 스캔:": "Scan shown in progress:",
+    "빠르게": "Fast", "꼼꼼하게": "Detailed",
+    "새 스캔은": "Start a new scan from", "스캔 → 새 스캔·진행": "Scan → New scan & progress", "에서.": ".",
+    "그 경로를 스캔 중인 노드:": "Nodes already scanning that path:",
+    "건너뜀": "Skip",
     // 개수로 나눠 담기 · 노드별 지우기 스크립트(2.17.0)
     "또는": "or",
     "개로": "parts",
