@@ -5,13 +5,16 @@ Dockerfile 이 아주 단순하고, **인터넷 없이(폐쇄망)** 도 빌드/�
 `/proc` 폴백으로 동작합니다(리눅스 컨테이너면 충분).
 
 ## 가장 간단 — docker compose
-`docker-compose.yml` 의 `/mnt/isilon` 을 실제 스캔 대상 경로로 바꾼 뒤:
+`docker-compose.yml` 의 `volumes:` 에서 **콜론 앞의 호스트 경로**(`/mnt/isilon:/mnt/isilon:ro` 의 첫 번째)만 실제
+NAS 마운트 경로로 바꾼 뒤(콜론 뒤의 컨테이너 안 경로와 `--mount-base` 는 그대로 둡니다):
 ```bash
 docker compose up -d        # 시작
 docker compose logs -f      # 로그
 # 접속: http://<호스트-IP>:8765
 docker compose down         # 중지
 ```
+> `docker-compose.yml` 은 저장소(git)에 있고 **릴리스 압축본에는 들어 있지 않습니다**(압축본에는 `Dockerfile` 만).
+> 압축본만 있으면 아래 ‘폐쇄망 배포’의 `docker build` · `docker run` 을 쓰거나 이 파일을 따로 가져오세요.
 
 ## docker 명령으로 직접
 ```bash
@@ -34,10 +37,11 @@ docker run -d --name isilon-usage -p 8765:8765 \
 ## 폐쇄망(에어갭) 배포
 인터넷 되는 곳에서 이미지를 만들어 파일로 옮깁니다:
 ```bash
-docker build -t isilon-usage:1.99.48 .
-docker save isilon-usage:1.99.48 | gzip > isilon-usage-docker-1.99.48.tar.gz
+# (버전은 예시입니다 — `python3 -m isilon_usage --version` 의 값에 맞추세요)
+docker build -t isilon-usage:2.17.0 .
+docker save isilon-usage:2.17.0 | gzip > isilon-usage-docker-2.17.0.tar.gz
 # → USB 등으로 옮긴 뒤, 대상 호스트에서:
-docker load < isilon-usage-docker-1.99.48.tar.gz
+docker load < isilon-usage-docker-2.17.0.tar.gz
 ```
 사내 레지스트리의 파이썬 베이스만 쓸 수 있다면 빌드 시 지정:
 ```bash
@@ -60,3 +64,5 @@ docker rm -f isilon-usage && docker run -d ... isilon-usage:<새버전> ...
 - **자원 모니터 정밀도**를 높이려면(선택) 이미지에 psutil 을 추가할 수 있습니다:
   `RUN pip install --no-cache-dir psutil` (인터넷 필요). 없어도 `/proc` 폴백으로 정상 동작합니다.
 - **방화벽**: 호스트에서 8765/TCP 를 허용하세요.
+- **‘찾은 파일 지우기’를 쓸 때**: 위 예시는 NAS 를 읽기 전용(`:ro`)으로 붙입니다 — 지우기(기본 꺼짐)를 쓰려면
+  읽기 전용을 빼야 합니다. 용량 조사와 내용 점검만 한다면 `:ro` 를 그대로 두세요.

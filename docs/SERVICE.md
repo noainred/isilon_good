@@ -8,6 +8,11 @@
 
 ---
 
+> 참고: `tools/install_edge.sh` / `tools/install_portal.sh` 로 설치했다면 유닛을 스크립트가 직접 만들고
+> 갱신합니다 — 이 문서의 손 설치를 따로 할 필요가 없습니다. 그때의 기본 위치는 이 문서와 다릅니다
+> (엣지 데이터 `/data/isilon_edge_data`, 포탈 `/opt/isilon_portal` · `/data/isilon_portal_data`).
+> 두 방식을 섞지 말고 한쪽을 고르세요.
+
 ## 1. 코드 배치
 
 폐쇄망이면 압축본을 풀어 **패키지 디렉터리만** 고정 위치에 둡니다.
@@ -27,6 +32,9 @@ python3 -m isilon_usage --version                  # 동작 확인(해당 폴더
 
 루트로 돌려도 되지만, 보안상 **읽기 권한만 가진 전용 계정**을 권장합니다.
 단, 그 계정이 **대상 NFS 마운트를 읽을 수 있어야** 합니다(NFS 권한/uid 매핑 확인).
+데이터 폴더에는 **쓰기** 권한이 있어야 합니다:
+`sudo mkdir -p /data/isilon_usage && sudo chown isilon:isilon /data/isilon_usage`.
+(‘찾은 파일 지우기’를 쓸 엣지라면 그 계정이 대상 파일을 지울 수 있어야 합니다 — 기본은 꺼져 있습니다.)
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin isilon
@@ -53,7 +61,8 @@ sudo systemctl status isilon-edge            # 상태 확인
 journalctl -u isilon-edge -f                 # 실시간 로그
 ```
 
-브라우저로 `http://<서버IP>:8765/` 접속 → 대시보드. 스캔은 웹의 **'새 스캔 시작'** 에서.
+브라우저로 `http://<서버IP>:8765/` 접속 → 대시보드. 스캔은 왼쪽 메뉴 **스캔 → 새 스캔·진행**에서 경로를
+고르고 **▶ 이 디렉터리 스캔 시작**을 눌러 시작합니다.
 
 ---
 
@@ -69,13 +78,15 @@ journalctl -u isilon-edge -f                 # 실시간 로그
 ## 코드 업데이트
 
 ```bash
-# 새 버전 패키지로 교체 후 재시작(스캔은 프론티어가 DB에 있어 '재개'로 이어감)
+# 새 버전 패키지로 교체 후 재시작. 돌던 스캔은 종료 신호(SIGTERM) 때 '재개 대상'으로 표시되어,
+# 새 프로세스가 뜨면 자동으로 이어서 스캔한다(pscan 은 끝난 작업 단위 이후만 다시 훑는다).
 sudo cp -r isilon_usage-<새버전>/isilon_usage /opt/isilon_edge/
 sudo systemctl restart isilon-edge
 ```
 
-> 대시보드 화면만 바꾸는 경우(프론트 전용 변경)는 `isilon_usage/dashboard.html` 만
-> 덮어쓰고 브라우저 하드 리프레시(Ctrl+Shift+R)로도 적용됩니다.
+> **같은 버전 안에서** 화면만 고친 경우에 한해 `isilon_usage/dashboard.html` 만 덮어쓰고 브라우저
+> 하드 리프레시(Ctrl+Shift+R)로 적용할 수 있습니다. 버전이 다르면 `isilon_usage/` 폴더 전체를
+> 교체하세요(화면은 같은 버전의 서버 API 와 `theme.css` · `i18n_en.js` 에 맞물려 있습니다).
 
 ## 안전장치 설정 (min-free-gb / db-max-gb / fold-depth)
 
@@ -141,6 +152,9 @@ sudo systemctl restart isilon-portal                          # 포탈만 재시
 `--host 0.0.0.0` 은 모든 NIC에 노출됩니다. 신뢰망(사내 LAN)이 아니면:
 - `--host 127.0.0.1` + nginx/Caddy 리버스 프록시(HTTPS + 인증), 또는 SSH 터널
 - 대시보드 **작업 보호 비밀번호**(설정), `--lock-settings`(설정 편집 잠금)
+- 처음 기동하면 임시 관리 비밀번호가 유닛의 `WorkingDirectory`(예: `/opt/isilon_edge`)의 `info.MD` 에
+  만들어집니다(그 폴더에 쓸 수 없으면 데이터 폴더에). 확인한 뒤 설정 화면에서 바꾸세요. 잃어버렸으면
+  `python3 -m isilon_usage reset-password --data-dir /data/isilon_usage`(포탈은 `--portal` 을 붙입니다).
 
 자세한 내용: [SECURITY.md](../SECURITY.md)
 

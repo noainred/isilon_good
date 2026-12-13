@@ -8,7 +8,8 @@ The Davinci NAS Management 를 시놀로지 DSM 7.x 에 설치하는 **noarch SP
 python3 tools/build_synology_spk.py
 # → download/synology/isilon_usage-<version>.spk
 ```
-결정적 빌드입니다(같은 소스 → 같은 결과). 아이콘은 PIL 있으면 파란 라운드+N, 없으면 단색으로 폴백합니다.
+같은 소스로 만들면 **담기는 내용은 같지만**, 패키지 압축(gzip) 머리에 빌드 시각이 들어가 `.spk` 파일의 바이트와
+체크섬은 빌드마다 다릅니다. 아이콘은 PIL 있으면 파란 라운드+N, 없으면 단색으로 폴백합니다.
 
 ## 요구사항
 - **DSM 7.0 이상**
@@ -37,6 +38,11 @@ python3 tools/build_synology_spk.py
   - 또는 스캔 대상 공유폴더 권한에 **`users` 그룹 읽기** 를 허용하면, 패키지 사용자도 읽게 됩니다.
   - 권한이 없는 경로는 스캔 시 '접근 불가(error dirs)'로 표시되고 건너뜁니다(크래시 없음).
 - **방화벽**을 켜두셨다면 제어판 → 보안 → 방화벽에서 **8765/TCP** 를 허용하세요.
+
+## 처음 띄운 뒤 — 관리 비밀번호
+처음 띄우면 임시 관리 비밀번호가 `info.MD` 파일에 만들어집니다(실행 폴더에 쓸 수 없으면 데이터 폴더
+`/var/packages/isilon_usage/var/data/` 에 — DSM 에서 실제로 어디에 생기는지는 장비가 없어 확인하지 못했습니다).
+확인한 뒤 설정 화면에서 바꾸세요.
 
 ## 실기기 확인 포인트 (정직하게 — DSM 장비 없이 만든 빌드)
 SPK 구조/INFO/checksum/스크립트 문법은 검증했지만, 실제 DSM 에 설치해 다음을 확인하시길 권합니다:

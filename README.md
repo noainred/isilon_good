@@ -41,7 +41,7 @@
 - **엔진·🔬 오토튜닝** — **2단 병렬 엔진(pscan)**: 프로세스(GIL 우회)×스레드(NFS 왕복 지연 은닉)
   + 적응형 깊이 분할. **오토튜닝**: 새 스캔 시 단일/멀티프로세스/2단 병렬을 **실측**해 가장 빠른
   방법으로 **자동 시작**(첫 화면 실시간 표시). 실 NAS 측정 도구 `tools/bench_walk.py`.
-- **분산 마운트(2.0)** — 같은 저장소를 노드마다 따로 마운트해 등록하면(설정 → 스캔) pscan 이 작업을 그 마운트들에
+- **분산 마운트(2.0)** — 같은 저장소를 노드마다 따로 마운트해 등록하면(설정 → 스캔·성능의 ‘분산 마운트’) pscan 이 작업을 그 마운트들에
   나눠 훑는다. 스캔 경로와 **같은 폴더로 확인된 마운트만** 쓰고 합계는 마운트 수와 무관하게 같다. 스캔마다 마운트별
   처리량을 기록해 실제 효과를 확인한다(현장 측정 1건: 노드 8개 마운트로 약 2.5배 — 향상 폭은 폴더 모양·서버에 따라
   다르다, `docs/DESIGN-fast-rewrite.md` 3절).
@@ -99,7 +99,7 @@
     종류별 · 의심 파일(까닭 · 크기 · 수정한 때 · 경로) · 폴더별 · 상위 폴더별 · 까닭별 · 수정 시각 · 점검 기록 · 판정 규칙.
     표준 라이브러리만으로 쓴다(엣지에 따로 깔 것이 없다). 명령줄은 `check <폴더> --xlsx 보고서.xlsx`.
   - **끝나면 저절로 저장 · 메일에 붙임(2.16)** — 점검이 다 끝나면 그 보고서를 내보내기 폴더의 `content_check/` 에 저장하고(최근
-    60개) 끝남 메일에 붙인다(상한 10MB, 1~25). 둘 다 기본 켬 — 설정 → 알림에서 끈다. 붙는 보고서에는 의심 파일의 경로와
+    60개) 끝남 메일에 붙인다(상한 10MB, 1~25). 둘 다 기본 켬 — 설정 → 알림·예약에서 끈다. 붙는 보고서에는 의심 파일의 경로와
     이름이 들어 있다.
 - **노드별 지우기 스크립트(2.17)** — NFS 권한 때문에 마운트한 곳에서 지울 수 없을 때: 찾은 목록을 **경로 앞부분을 클러스터의
   경로(`/ifs/…`)로 바꾸고 정한 개수(노드 수)의 조각으로 고르게 나눈** 지우기 스크립트로 받아, 스토리지에 SSH 로 들어가
@@ -172,14 +172,15 @@
 
 **가장 빠른 길 — 한 줄 설치(권장).** 엣지(스캐너)·포탈(HQ)을 각각 `curl … | bash` **한 줄**로
 내려받기·검증·설치·systemd 서비스(`isilon-edge`/`isilon-portal`) 등록·기동까지 끝냅니다(같은 줄을
-다시 실행하면 업그레이드). 다운로드 소스는 **사내 미러가 기본**(`IU_MIRROR_ROOT=<미러> …` 또는
-`--base-url <미러>`, **토큰 불필요**)이고, **공개 GitHub 경로를 쓸 때만** GitHub 토큰(PAT)이 필요합니다.
-엣지에 `--hq http://<HQ>:8800` 을 붙이면 **포탈에 자동 등록(enroll)** 까지 됩니다. 명령 전체(미러·토큰·`wget`·
-공개·`--hq`·오프라인 업그레이드)는 **[download/README.md](download/README.md)** 에 모아 두었습니다.
+다시 실행하면 업그레이드). 어디서 받을지(다운로드 베이스)는 **꼭 알려 줘야 합니다** — `--base-url <주소>`
+또는 환경변수 `IU_MIRROR_ROOT`(사내 미러 — **토큰 불필요**). 이 저장소(GitHub)에서 받을 때는 저장소가
+**비공개라 GitHub 토큰(PAT)** 이 필요하고 `--base-url https://github.com/noainred/isilon_good/raw/<브랜치>` 를
+함께 줍니다. 엣지에 `--hq http://<HQ>:8800` 을 붙이면 **포탈에 자동 등록(enroll)** 까지 됩니다. 명령 전체
+(미러·토큰·`wget`·`--hq`·오프라인 업그레이드)는 **[download/README.md](download/README.md)** 에 모아 두었습니다.
 
-직접 코드를 받아 실행하려면:
+직접 코드를 받아 실행하려면(비공개 저장소 — 접근 권한이 있는 계정으로):
 ```bash
-git clone <repo>
+git clone https://github.com/noainred/isilon_good.git
 cd isilon_good
 python3 -m isilon_usage --help
 ```
@@ -243,11 +244,15 @@ Package Center → **수동 설치**로 올리면 포트 8765에서 뜹니다. �
 python3 -m isilon_usage serve --data-dir /var/lib/isilon_usage --mount-base /mnt/isilon
 ```
 
-- 대시보드의 **「새 스캔 시작」** 카드에서:
-  - **마운트 빠른 선택**: 서버에 붙은 마운트(NFS/SMB 등)를 버튼으로 바로 선택
-  - **폴더 탐색**: 디렉터리를 클릭해 들어가며 원하는 위치를 찾고 “이 디렉터리 선택”
-  - 백엔드(native/du)·용량 기준·한 파일시스템 옵션을 고른 뒤 **“스캔 시작”**
-- 시작한 스캔은 관리 개요에 바로 나타나고, **진행 중 스캔은 “중지” 버튼**으로 멈출 수 있습니다.
+- 대시보드의 **스캔 → 새 스캔·진행**의 **「새 스캔」** 카드에서:
+  - **① 어디를 조사할까요?** — 경로를 적거나 **찾아보기**로 고릅니다(창 안에 서버에 붙은 마운트의
+    빠른 선택과 폴더 탐색이 있습니다)
+  - **② 어떤 방식으로 할까요?** — **자동 추천(권장)**(잠깐 시험해 가장 빠른 방식을 고름) · **빠르게**
+    (pscan) · **꼼꼼하게**(threads — 전체 깊이). 세부 옵션에서 백엔드(native/du)·용량 기준·한 파일시스템·
+    파일 이름 찾기를 정합니다
+  - **▶ 이 디렉터리 스캔 시작**
+- 시작한 스캔은 같은 화면과 홈에 바로 나타나고, **진행 중 스캔은 “중지” 버튼**으로 멈출 수 있습니다
+  (pscan 도 중지·재개가 됩니다 — 끝난 작업 단위까지 남고 나머지만 이어서 훑습니다).
 - `--mount-base` 로 **웹에서 스캔 가능한 경로를 제한**합니다(여러 번 지정 가능).
   지정하지 않으면 어떤 경로든 허용되므로, 신뢰망이 아니면 반드시 제한하세요.
 
@@ -297,7 +302,7 @@ python3 -m isilon_usage prune --data-dir DIR --keep-per-root 5  # 오래된 스�
 python3 -m isilon_usage portal   # 글로벌 통합 포탈(HQ) — 기본 data-dir /data/isilon_usage
 ```
 
-전체 서브커맨드: `run · scan · serve · status · resume · prune · analyze · tunecheck · tune · pscan · autotune · gentest · stats · portal · version`
+전체 서브커맨드: `run · scan · serve · status · reset-password · prune · partial · resume · analyze · tunecheck · pscan · autotune · rmlist · check · version · tune · gentest · stats · portal`
 (자세한 옵션은 [USER_GUIDE](docs/USER_GUIDE.md) 6장 CLI 레퍼런스).
 
 ```bash
@@ -341,8 +346,8 @@ python3 -m isilon_usage pscan    /mnt/isilon/data -P 8 -T 8   # 2단 병렬 빠�
 
 ## 대시보드에 표시되는 것
 
-- **새 스캔 시작(상단)** — 마운트 빠른 선택 + 폴더 탐색으로 조사할 디렉터리를
-  웹에서 고르고, 백엔드/용량기준/옵션을 선택해 바로 스캔을 시작·중지합니다.
+- **새 스캔(스캔 → 새 스캔·진행)** — 찾아보기(마운트 빠른 선택 + 폴더 탐색)로 조사할 디렉터리를
+  웹에서 고르고, 방식(자동 추천 · 빠르게 · 꼼꼼하게)과 옵션을 정해 바로 스캔을 시작·중지합니다.
 - **설정(⚙ 카드)** — 기본 백엔드/용량기준, 배치 크기, 샘플링 주기, 허용 경로
   (mount_bases), 상위 N, 새로고침 주기 등 **모든 런타임 설정을 웹에서 보고 수정**
   (`<data-dir>/settings.json` 에 저장되어 재시작에도 유지). `--lock-settings` 로 잠금 가능.
@@ -368,12 +373,14 @@ python3 -m isilon_usage pscan    /mnt/isilon/data -P 8 -T 8   # 2단 병렬 빠�
   XtremIO/VPLEX 의 용량·노드·이벤트 상태(미설정이면 카드 숨김).
 - **🔒 설정 보호** — 설정·되돌릴 수 없는 작업(삭제·정리·업그레이드 설치)만 비밀번호. 없으면 기동 시 임시 비밀번호를 실행 폴더 `info.MD` 에 만들고 경로를 팝업으로 안내, 분실 시 `reset-password` 명령. 스캔 작업·보기는 자유.
 
-상단 탭으로 화면을 전환합니다(총 11개):
-**🏠 Summary**(진행/요약/자원) · **🧭 대상 분석**(fold-depth 사전 측정) · **🔧 트러블슈팅**(구간 프로파일) ·
-**📈 처리량 추이** · **📉 추세·비교**(diff) · **📊 분석 리포트**(나이/소유자/확장자/최대 파일/예측/변화) ·
-**📁 디렉터리 분석**(드릴다운·검색·상위 디렉터리) · **📋 스캔 이력** · **⚙ 설정** ·
-**🧩 추가 기능**(자연어 질의·중복 찾기·콜드데이터·atime) · **🧪 테스트 데이터**.
-> **📖 버전 기록·자동 업그레이드**는 이제 최상단 탭이 아니라 **⚙ 설정 안의 서브탭**입니다.
+왼쪽 메뉴로 화면을 전환합니다(메뉴 6개 · 화면 15개):
+- **홈** — 진행/요약/자원 · 저장소별 현황
+- **스캔** — 새 스캔·진행 · 지난 스캔 · 처리량
+- **디렉터리 분석** — 디렉터리 분석(드릴다운·검색·상위 디렉터리) · 찾은 파일 · 내용 점검
+- **리포트** — 분석 리포트(나이/소유자/확장자/최대 파일/예측/변화) · 추세·비교(diff)
+- **도구** — 대상 분석(fold-depth 사전 측정) · 트러블슈팅(구간 프로파일) · 튜닝 점검 ·
+  추가 기능(자연어 질의·중복 찾기·콜드데이터·atime) · 테스트 데이터
+- **설정** — 스캔·성능 · 스토리지 · 보안·연동 · 알림·예약 · 일반 · 소개 · **버전 기록**(자동 업그레이드 포함)
 
 > 대시보드 서버가 스캐너와 **같은 호스트**에서 돌고 스캔이 진행 중이면, 헤드라인
 > 게이지(시스템 메모리/CPU/스캐너 RSS)는 매 폴링마다 실시간으로 갱신됩니다.
@@ -390,6 +397,12 @@ isilon_usage/
 ├── monitor.py       자원 모니터 + 시스템 사양/권장 스레드 계산
 ├── scanner.py       스캐너 (탐색 + 상향식 집계, native/du, 안전장치, 집계 리포트)
 ├── pscan.py         멀티프로세스 병렬 엔진(프로세스×스레드 2단 병렬, 분산 마운트)
+├── excludes.py      스캔 제외 디렉터리 규칙(두 엔진·CLI·서버가 같이 쓰는 단일 소스)
+├── livesnap.py      진행 중 스캔의 ‘지금까지 결과’ 스냅샷(스캔을 멈추지 않고 보기)
+├── findfiles.py     스캔하면서 파일 찾기(이름 · 기간 · 제외할 이름 · 확장자별 합계) · 찾은 목록 저장·읽기
+├── finddelete.py    찾은 파일 지우기(파일마다 다시 확인 · 회차로 나눠 지우기 · 줄별 결과)
+├── findexport.py    찾은 목록 내려받기(표 · 경로 목록 · 지우기 스크립트 · 압축 · 나눠 담기 · 노드별 지우기 스크립트)
+├── findsave.py      찾은 목록을 이 서버의 디스크에 저장
 ├── ftimes.py        파일의 생성된 시각 읽기(statx) — 파일 찾기의 기간 조건
 ├── finddry.py       지우기 모의 실행(지우지 않고 같은 확인만) — 지울 수 있는 수와 전부 지우는 데 걸리는 시간 추정
 ├── findext.py       찾은 파일의 확장자별 합(종류 표 · 예전 목록을 뒤에서 한 번 세기) — ‘찾은 파일’의 확장자별 보기
@@ -417,11 +430,12 @@ isilon_usage/
 ├── powerstore_api.py Dell PowerStore REST 상태
 ├── storage_status.py 어레이 상태 디스패처(Isilon/PowerStore/Unity/PowerMax/VMAX/XtremIO/VPLEX)
 ├── portal.py        글로벌 통합 포탈(HQ) — DB 복제 + Cross-DC 조망 + 네트워크 모니터링
+├── netutil.py       HTTP 공용 헬퍼(외부·노드 호출의 단일 소스) · pkgfiles.py 패키지에 실리는 파일 목록
 ├── server.py        대시보드 HTTP 서버 + JSON API + /metrics(Prometheus) + /i18n.js
 ├── dashboard.html   엣지 단일 페이지 대시보드(외부 CDN 없음, vanilla JS)
 ├── portal.html      포탈(HQ) 단일 페이지 대시보드
 ├── i18n_en.js       한↔영 UI 토글(단일 소스, 엣지·포탈 공유)
-└── cli.py           명령행 인터페이스 (run/scan/serve/status/resume/prune/analyze/tunecheck/tune/pscan/autotune/gentest/stats/portal/version)
+└── cli.py           명령행 인터페이스 (run/scan/serve/status/reset-password/prune/partial/resume/analyze/tunecheck/pscan/autotune/rmlist/check/tune/gentest/stats/portal/version)
 tests/                모듈별 테스트(스캐너·관리·서버·예약·포탈·아이실론·ask·dups·coldtier·autotune·troubleshoot 등, 스크립트 실행)
 tools/make_release.py 결정적 릴리스 아카이브 빌드(download/) · build_synology_spk.py (.spk 빌드)
 packaging/            systemd 유닛(isilon-edge.service · isilon-portal.service)
@@ -435,7 +449,7 @@ packaging/            systemd 유닛(isilon-edge.service · isilon-portal.servic
 - per-run `scan_stats` — 파일 나이/소유자/확장자별 집계(분석 리포트)
 - per-run `top_files` — 최대 파일 Top-N
 
-> 현재 DB 스키마 버전 **9** (`PRAGMA user_version`). 구버전 DB 는 자동 마이그레이션.
+> 현재 DB 스키마 버전 **17** (`PRAGMA user_version` — `--version` 이 함께 보여 줍니다). 구버전 DB 는 자동 마이그레이션.
 
 ### 재시작/이어하기
 모든 진행 상태가 SQLite 에 있으므로 중간에 멈춰도 데이터가 남습니다. 같은
@@ -454,9 +468,9 @@ python3 -m isilon_usage gentest /tmp/isilon_demo --dirs 10 --subdirs 5 --files 1
 
 # 스캔 + 대시보드
 python3 -m isilon_usage run /tmp/isilon_demo --port 8765
-# 브라우저로 http://localhost:8765/  → '📊 분석 리포트' 탭도 확인
+# 브라우저로 http://localhost:8765/  → 왼쪽 메뉴 ‘리포트 → 분석 리포트’도 확인
 
-# 테스트(스크립트 실행)
+# 테스트(스크립트 실행 — git 으로 받은 저장소에서만. 릴리스 압축본에는 tests/ 가 없습니다)
 for t in tests/test_*.py; do python3 "$t"; done
 ```
 
