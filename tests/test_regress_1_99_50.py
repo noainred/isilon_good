@@ -295,7 +295,9 @@ def check_f_server() -> None:
                     return r
                 time.sleep(0.1)
             raise AssertionError("timeout %s" % _row(sid))
-        with _Slow(0.003):
+        # 항목마다 10ms(sleep 이라 빠른 기계에서도 줄지 않는다) — 폴더 190 · 파일 1,061개를 3개가 나눠도 4초쯤. 1초에 멈출 때
+        # 아직 남아 있어야 한다. 3ms(약 1.25초)였을 때 빠른 CI 러너에서 멈추기 전에 끝나 가끔 실패했다(2.18.0 때 CI)
+        with _Slow(0.01):
             st = ctl.start_scan(root, engine="pscan", size_mode="apparent", confirm_outside=True,
                                 exclude=["nothing_like_this"])
             assert st["ok"], st
