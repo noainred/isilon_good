@@ -2274,7 +2274,7 @@ class PortalController:
             self._enroll_limit.succeeded(client)
         elif self._auth.required():
             return {"ok": False, "_status": 401,
-                    "reason": "포탈 설정(설치·구성)에서 enroll_token 을 정하고, 엣지 설치 때 --enroll <토큰> 으로 넘기세요."}
+                    "reason": "포탈의 노드·설정 → 계정 · 보안 → 엣지 자기등록 토큰에서 enroll_token 을 정하고, 엣지 설치 때 --enroll <토큰> 으로 넘기세요."}
         bad = _non_str_field(raw, ("url", "id", "region", "path", "token"))
         if bad:
             return {"ok": False, "reason": "%s 는 문자열이어야 합니다" % bad}
@@ -3824,7 +3824,8 @@ class PortalController:
         옵션:
           - one_file_system: -x(한 파일시스템)
           - autotune: 엣지가 최적 엔진을 자동 측정(autotune/start) 후 본 스캔
-          - restart_busy: 이미 스캔 중이면 멈추고 다시 시작(끄면 진행 중 노드는 건너뜀).
+          - restart_busy: 그 경로를 이미 스캔 중이면 멈추고 다시 시작(끄면 건너뜀). 다른 경로의 스캔은 상관없다 —
+            엣지는 경로가 다르면 스캔을 함께 돌린다(2.18.0).
             pscan(멀티프로세스)은 엣지 1.99.50 부터 중지된다(그 전 버전 엣지는 거부 — 사유로 남는다).
         엣지가 로그인 비밀번호로 보호돼 있으면 포탈엔 그 토큰이 없어 시작할 수 없다(사유 반환).
         """
@@ -3838,7 +3839,17 @@ class PortalController:
         roots = (cache.get("overall") or {}).get("roots") or []
         if not roots:
             return {"ok": False, "reason": "이전 스캔 기록이 없습니다(먼저 한 번 스캔)."}
-        busy = [r for r in roots if r.get("status") in ("discovering", "sizing")]
+
+        def _target(rs):
+            """다시 스캔할 경로(가장 최근 루트)와, 그 경로를 지금 스캔 중인 루트들.
+            2.18.0: 엣지는 경로가 다르면 스캔을 함께 돌린다(같은 경로만 막는다 — 엣지·예약과 같은 정책). 예전엔 그 노드에서
+            아무 스캔이나 돌면 '이미 스캔 진행 중'으로 건너뛰었고, ‘멈추고 다시 시작’은 다른 경로의 스캔까지 멈췄다."""
+            lst = max(rs, key=lambda r: int(r.get("scan_id") or 0))
+            p = (lst.get("root_path") or "").strip()
+            key = p.rstrip("/") or "/"
+            return p, [r for r in rs if r.get("status") in ("discovering", "sizing")
+                       and ((r.get("root_path") or "").strip().rstrip("/") or "/") == key]
+        path, busy = _target(roots)
         if busy and not restart_busy:
             # 캐시가 낡았을 수 있다(방금 끝난 짧은 스캔이 최대 한 폴링 주기 동안 '진행 중'으로 남음) — 한 번 새로 받아
             # 다시 본다. 예전엔 이미 끝난 노드를 '이미 스캔 진행 중'으로 거부했다(19회차 점검). 중지 쪽과 같은 규칙.
@@ -3847,13 +3858,13 @@ class PortalController:
                     with self._lock:
                         cache = dict(self._cache.get(node_id, {}))
                     roots = (cache.get("overall") or {}).get("roots") or roots
-                    busy = [r for r in roots if r.get("status") in ("discovering", "sizing")]
+                    path, busy = _target(roots)
             except Exception:  # noqa: BLE001
                 pass
         if busy:
             if not restart_busy:
-                return {"ok": False, "reason": "이미 스캔 진행 중(건너뜀)."}
-            # 진행 중 스캔을 멈추고 재시작 — 각 진행 스캔에 stop 푸시(베스트에포트).
+                return {"ok": False, "reason": "이미 같은 경로를 스캔 중입니다(%s — 건너뜀)." % path}
+            # 같은 경로의 진행 중 스캔만 멈추고 다시 시작한다(다른 경로의 스캔은 그대로 둔다) — stop 푸시(베스트에포트).
             stopped = 0
             for r in busy:
                 sid = int(r.get("scan_id") or 0)
@@ -3862,8 +3873,6 @@ class PortalController:
                     stopped += 1
             if stopped:
                 time.sleep(1.0)   # 워커가 stop 신호를 받고 멈출 시간(그 뒤 재시작)
-        last = max(roots, key=lambda r: int(r.get("scan_id") or 0))
-        path = (last.get("root_path") or "").strip()
         if not path:
             return {"ok": False, "reason": "마지막 스캔 경로를 알 수 없습니다."}
         endpoint = "/api/autotune/start" if autotune else "/api/scan/start"
