@@ -531,6 +531,14 @@
     "서버에 저장됨:": "Saved on the server:",
     "엑셀 보고서를 서버에 저장하는 중입니다…": "Saving the Excel report on the server…",
     // 스캔 여러 개 동시에(2.18.0)
+    // 2.19.0 찾기만
+    "찾기만 — 용량·폴더 집계 없이 파일만 빨리 찾기": "Find only — just find files fast, without usage or folder totals",
+    "디렉터리 사용량·파일 크기 합계 같은 다른 집계를 모두 빼고, 이름(또는 기간)이 맞은 파일만 확인합니다.": "Skips everything else (directory usage, file size totals) and checks only the files whose name (or period) matches.",
+    "찾은 목록 보기·내려받기·지우기는 그대로 됩니다. 이 스캔으로는 용량·디렉터리 분석을 볼 수 없습니다.": "Viewing, downloading and deleting the found list work as usual. This scan has no usage or directory analysis.",
+    "개발 서버(로컬 디스크)에서 같은 찾기가 약 3배 빨랐습니다 — NAS 에서는 재지 못했습니다.": "On the dev server (local disk) the same find was about 3x faster — not measured on a NAS.",
+    "▶ 파일만 찾기 시작": "▶ Start find only", "찾기 끝남": "Find done", "세지 않음(찾기만)": "Not counted (find only)",
+    "찾기만 — 용량은 세지 않습니다(찾은 파일 수는 아래 ‘찾은 파일’)": "Find only — usage is not counted (see ‘Found files’ below for the count)",
+    "찾기만 한 스캔": "Find-only scan",
     "지금 도는 스캔:": "Scans running now:",
     "다른 경로는 함께 시작할 수 있습니다(같은 경로는 그 스캔이 끝나거나 멈춘 뒤에).": "You can start another path alongside them (the same path only after that scan finishes or stops).",
     "같은 서버에서 함께 돌리면 서버의 CPU 를 나눠 써서 스캔마다 느려지고, 모두 끝나는 시간도 차례로 돌릴 때보다 빠르지 않을 수 있습니다.": "Scans running together on the same server share its CPU, so each one is slower, and finishing them all may take no less time than running them one after another.",

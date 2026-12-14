@@ -435,8 +435,9 @@ def _sanitize_overall(ov) -> dict:
         for k in ("root_path", "status", "phase", "fs_source", "eta_basis", "nested_in", "excluded_from", "current_dir"):
             if k in r and r[k] is not None and not isinstance(r[k], str):
                 r[k] = str(r[k])
-        if "slow" in r:
-            r["slow"] = r["slow"] is True       # 참/거짓만(다른 값은 거짓)
+        for k in ("slow", "find_only", "capacity_none"):   # 참/거짓만(다른 값은 거짓) — 찾기만 표시(2.19.0)도
+            if k in r:
+                r[k] = r[k] is True
         if "find" in r:
             r["find"] = _sanitize_find(r["find"])
         roots.append(r)
@@ -3243,6 +3244,7 @@ class PortalController:
                 # 용량 = 마지막 완료 스캔(멈춤·오류·진행 중 부분 값 아님). capacity_partial=완료 스캔이 아직 없음
                 "scanned_bytes": _root_capacity(r),
                 "capacity_partial": bool(r.get("capacity_partial")),
+                "capacity_none": bool(r.get("capacity_none")),   # 찾기만(2.19.0) 스캔뿐인 루트 — 용량을 센 적이 없다
                 # 합계가 덜 센 값인 이유(있으면) — 깊이 제한 스캔·접근 불가 폴더(29회차 점검: 사용량 API 에 표시 없음)
                 "capacity_depth_limit": int(r.get("capacity_depth_limit") or 0),
                 "capacity_error_dirs": int(r.get("capacity_error_dirs") or 0),
@@ -3569,10 +3571,11 @@ class PortalController:
             "found_bytes": sum(r["found_bytes"] for r in roots),
             "deleted": (sum(dels) if dels else None),
             "rate": (sum(r["rate"] for r in running if r["rate"]) or None) if running else None,
-            "last_done_at": max([r["finished_at"] or 0 for r in roots if r["status"] == "done"] or [0]) or None,
+            # 끝까지 돈 스캔 — 용량 스캔 완료(done) · 찾기만 끝남(found, 2.19.0)
+            "last_done_at": max([r["finished_at"] or 0 for r in roots if r["status"] in ("done", "found")] or [0]) or None,
             "lost": sum(r["lost"] for r in roots),
             "incomplete": sum(1 for r in roots if r["status"] in ("paused", "error") or
-                              (r["status"] == "done" and not r["complete"])),
+                              (r["status"] in ("done", "found") and not r["complete"])),
             "find_delete": fd,
             # 내용 점검(2.14.0) — 엣지가 마지막으로 끝낸 점검의 수(연결이 끊겼으면 마지막으로 받은 값). 구버전 엣지는 None
             "check": ov.get("content_check") if isinstance(ov.get("content_check"), dict) else None,

@@ -128,6 +128,7 @@ def _slim_scan_rows(rows):
         r.pop("opt_find", None)
         r.pop("find_stats", None)
         r["find_total"] = fi["total"] if fi else None
+        r["find_only"] = bool(fi and fi.get("find_only"))   # 찾기만(2.19.0) — 용량 · 폴더 자료가 없는 스캔
         out.append(r)
     return out
 
@@ -1113,7 +1114,7 @@ def find_delete_overall(overall: dict, finddel) -> None:
                 continue
             # 끝나지 않은 스캔(찾는 중·멈춤·오류)의 목록으로는 지울 수 없다 — 0(포탈이 이전 버전 엣지의 ‘모름’과 구분한다)
             fi["deleted"] = (int(finddel.totals(fi["dir"]).get("deleted") or 0)
-                             if (fi.get("dir") and r.get("status") == "done") else 0)
+                             if (fi.get("dir") and r.get("status") in mgrmod.DONE_STATES) else 0)
         j = finddel.current()
         if j is not None and (j.state in finddelmod.ACTIVE or j.state in finddelmod.HELD):
             p = j.public()
@@ -1221,6 +1222,10 @@ def diff_scans(data_dir: str, base_id: int, target_id: int, *,
     # 완료된 스캔끼리만 — 진행 중·일시정지·오류 스캔은 재귀 합계가 아직 없어(0) 모든 폴더가 '삭제됨'으로 보였다
     # (2026-11 리뷰). 멈춘 자료 부분 집계(partial_agg_at)를 한 스캔은 하한값이라 비교 가능하다고 표시만 한다.
     for _nm, _s in (("기준", dict(base)), ("대상", dict(target))):
+        if mgrmod.find_only(_s):            # 찾기만(2.19.0) — 폴더별 용량이 없다
+            return {"ok": False, "not_done": True, "find_only": True,
+                    "reason": "%s 스캔 #%s 는 찾기만 한 스캔이라 폴더별 용량이 없어 비교할 수 없습니다 — 용량을 센 스캔을 고르세요."
+                              % (_nm, _s.get("id"))}
         if _s.get("status") != "done" and not _s.get("partial_agg_at"):
             return {"ok": False, "not_done": True,
                     "reason": "%s 스캔 #%s 가 완료되지 않아(%s) 비교할 수 없습니다 — 완료된 스캔을 고르거나 "
@@ -1411,6 +1416,9 @@ class ScanController:
         # '중복 검사 → 등록 → 실행' 임계 구역(start_scan·resume_scan). 동시 요청(더블클릭·포탈 중복 등록 노드·
         # 예약 동시 발화)이 같은 루트를 두 번 등록하지 못하게 한다. _lock 과 별개(내부에서 _lock 을 잡음).
         self._start_lock = threading.RLock()
+        # 설정 읽고-고치고-저장하기를 한 번에(2.19.0) — 스캔 시작이 '마지막 스캔'을 기억하려고 설정 전체를 복사해 저장하는
+        # 사이에 화면에서 바꾼 설정(예: 찾은 파일 지우기 켜기)을 옛 복사본으로 되돌렸다(2.19.0 테스트 중 발견 — 매번 재현).
+        self._settings_lock = threading.RLock()
         self._op_setup_lock = threading.Lock()
         self._pause_watch: Dict[int, dict] = {}   # 중단 후 N분 미재시작 감시: scan_id -> {due, root}
         self._auto_restart: Dict[int, dict] = {}  # 완료 후 자동 재시작(반복): scan_id -> {경로·설정}
@@ -1704,8 +1712,8 @@ class ScanController:
                     except (TypeError, ValueError, OverflowError):
                         continue
                     row = mgrmod.get_scan(mconn, sid)
-                    if row is None or row["status"] in ("done", "error"):
-                        continue          # 이미 끝난 반복은 복원하지 않음(재개 대상만)
+                    if row is None or row["status"] in ("done", "found", "error"):
+                        continue          # 이미 끝난 반복은 복원하지 않음(재개 대상만) — 찾기 끝남(2.19.0)도
                     restored[sid] = cfg
             finally:
                 mconn.close()
@@ -1957,16 +1965,17 @@ class ScanController:
     def _save_settings(self, merged: dict, *, op_owned: bool = False) -> None:
         """설정 저장의 단일 경로. op_owned=False(비밀번호를 건드리지 않는 저장)면 비밀번호 상태는 '현재 값'
         (디스크 동기화 후)으로 덮어 — 그 사이 서버 명령이 초기화한 비밀번호를 옛 값으로 되돌리지 않는다."""
-        self._sync_op_from_disk()
-        merged = dict(merged)
-        if not op_owned:
-            for k in OP_RUNTIME_KEYS:
-                merged[k] = self.settings.get(k)
-        self.settings = setmod.save(self.data_dir, merged)
-        try:
-            self._settings_mtime = os.stat(setmod.settings_path(self.data_dir)).st_mtime_ns
-        except OSError:
-            pass
+        with self._settings_lock:
+            self._sync_op_from_disk()
+            merged = dict(merged)
+            if not op_owned:
+                for k in OP_RUNTIME_KEYS:
+                    merged[k] = self.settings.get(k)
+            self.settings = setmod.save(self.data_dir, merged)
+            try:
+                self._settings_mtime = os.stat(setmod.settings_path(self.data_dir)).st_mtime_ns
+            except OSError:
+                pass
 
     def ensure_op_password(self) -> Optional[dict]:
         """비밀번호가 없으면 임시 비밀번호를 만들어 실행 디렉터리 info.MD 에 기록(서버 기동 시 호출).
@@ -2160,6 +2169,13 @@ class ScanController:
                            or (same[0] if same else None))
                     if old and _same_url(old.get("url"), a.get("url")):
                         a["password"] = old.get("password", "")
+        self._settings_lock.acquire()      # 읽고-고치고-저장(아래 _save_settings 뒤에 놓는다) — 스캔 시작의 저장과 섞이지 않게
+        try:
+            return self._update_settings_locked(new, op_changed, merge_runtime, find_dir_note)
+        finally:
+            self._settings_lock.release()
+
+    def _update_settings_locked(self, new: dict, op_changed, merge_runtime: bool, find_dir_note) -> dict:
         self._sync_op_from_disk()
         merged = dict(self.settings)
         if merge_runtime and isinstance(new.get("schedules"), list):
@@ -2231,10 +2247,11 @@ class ScanController:
             return {"ok": False, "reason": "빈 비밀번호는 설정할 수 없습니다."}
         if not clear and len(pw.strip()) < 4:   # 화면 설정·최초 설정과 같은 규칙(32회차 점검: 포탈 푸시는 3자도 받았다)
             return {"ok": False, "reason": "비밀번호는 4자 이상이어야 합니다."}
-        self._sync_op_from_disk()
-        merged = dict(self.settings)
-        self._apply_user_password(merged, pw)
-        self._save_settings(merged, op_owned=True)
+        with self._settings_lock:          # 읽기 ~ 저장을 한 번에(2.19.0)
+            self._sync_op_from_disk()
+            merged = dict(self.settings)
+            self._apply_user_password(merged, pw)
+            self._save_settings(merged, op_owned=True)
         self._auth.revoke_all()            # 옛 비밀번호로 받은 로그인 세션은 모두 만료
         if not pw and self._op_auto:       # 해제 푸시 → 임시 비밀번호로 초기화(설정은 항상 보호)
             self.ensure_op_password()
@@ -2833,7 +2850,8 @@ class ScanController:
                            one_file_system=None, engine=None,
                            processes=None, threads=None, confirm_outside=False,
                            auto_restart=False, fold_depth=None, allow_empty=False, exclude=None,
-                           excluded_folder=False, mounts=None, find=None, find_soft=False) -> dict:
+                           excluded_folder=False, mounts=None, find=None, find_soft=False,
+                           find_only=False) -> dict:
         path = os.path.abspath(path)
         ok, err = self.scan_path_check(path, confirm_outside)
         if not ok:
@@ -2856,6 +2874,10 @@ class ScanController:
         find_spec, _ferr = findmod.normalize_spec(find)
         if _ferr:
             return {"ok": False, "reason": _ferr}
+        # 찾기만(2.19.0): 용량·폴더 집계 없이 파일만 찾는다 — 직접 준 찾을 이름(또는 기간)이 있어야 한다
+        find_only = bool(find_only)
+        if find_only and (find_spec is None or find_from_settings):
+            return {"ok": False, "reason": "‘찾기만’은 찾을 이름(또는 기간)을 적어야 합니다"}
         find_keep = find_spec               # 반복 스캔의 다음 회차에 넘길 조건(이번에 저장 폴더 문제로 건너뛰어도 유지)
         find_note = None
         # 제외 디렉터리: 지정하지 않으면 설정(scan_exclude) — 예약·포탈·반복 스캔도 같은 규칙(단일 소스 excludes.py)
@@ -2903,6 +2925,8 @@ class ScanController:
             engine = self.settings.get("default_engine") or "threads"
         if engine not in ("threads", "pscan"):
             engine = "threads"
+        if find_only:
+            engine = "pscan"                # 찾기만은 빠른 병렬 스캔의 '이름이 맞은 파일만 stat' 길로 돈다(알리지 않는다 — 고를 것이 없다)
         find_base = None
         if find_spec is not None and engine != "pscan":
             # 파일 찾기는 빠른 병렬 스캔(pscan)이 훑는 김에 한다. 화면에서 직접 고른 찾기면 엔진을 바꾸고 알린다.
@@ -2934,6 +2958,11 @@ class ScanController:
                 find_spec = None            # 예약·포털·반복 스캔은 용량 스캔까지 막지 않는다(찾기만 건너뛴다)
                 find_note = _why + " — 이번 스캔은 찾기 없이 진행합니다."
                 self._log("scan start: " + find_note)
+        if find_only and find_spec is None:
+            # 찾기만인데 찾기가 빠졌다(저장 폴더 · 생성 시각 문제 — 반복의 다음 회차처럼 find_soft 일 때) — 보통 용량 스캔으로
+            # 조용히 바꿔 돌지 않는다(2.19.0 리뷰: 반복 회차가 'done' 용량 스캔이 됐다)
+            self._log("scan start 거부: 찾기만인데 찾기를 할 수 없음 — %s" % (find_note or ""))
+            return {"ok": False, "reason": "찾기만을 할 수 없습니다 — " + (find_note or "찾기 조건이 없습니다")}
         # 분산 마운트(같은 저장소를 다른 노드로 마운트한 경로 — 설정 node_mounts): None=등록된 것 전부,
         # 숫자=앞에서 그 수만큼, 목록=등록된 것 중 그 경로들, 0·빈 목록=쓰지 않음. 빠른 병렬 스캔(pscan)만 쓴다.
         use_mounts = self.pick_mounts(mounts)
@@ -2975,6 +3004,8 @@ class ScanController:
         if find_spec is not None:           # 스캔마다 따로 저장한다: <저장 폴더>/<스캔 번호>_<시작한 날>
             find_cfg = {"spec": find_spec,
                         "dir": os.path.join(find_base, "%04d_%s" % (scan_id, time.strftime("%Y-%m-%d")))}
+            if find_only:                   # 찾기만(2.19.0) — 스캔 기록의 찾기 설정에 남긴다(단일 기준: mgrmod.find_only)
+                find_cfg["only"] = True
         if auto_restart:                    # 완료(done) 시 같은 설정으로 자동 재시작(반복)
             with self._lock:
                 self._auto_restart[scan_id] = {
@@ -2984,6 +3015,7 @@ class ScanController:
                     "mounts": list(use_mounts),
                     # 파일 찾기: 직접 고른 조건이면 그대로, 설정에서 온 것이면 다음에도 설정을 다시 읽는다(None)
                     "find": None if (find_arg is None) else (find_keep or False),
+                    "find_only": find_only,
                 }
             self._save_auto_restart()       # 재시작·업그레이드 후에도 반복이 살아남도록 디스크에 기록
         self._log("scan #%d start: %s (engine=%s, backend=%s, size=%s, x=%s, ro=%s, loop=%s%s)" % (
@@ -2991,6 +3023,8 @@ class ScanController:
             (", find=%s → %s" % (findmod.spec_text(find_spec), find_cfg["dir"])) if find_cfg else ""))
         # 이번 시작에 사용한 파라미터 + 적용된 변수를 기억한다(다음 시작 폼 복원·참고용).
         try:
+            # 읽기(복사) ~ 저장을 잠금 안에서 — 그 사이에 화면이 바꾼 설정을 옛 복사본으로 되돌리지 않게(2.19.0)
+            self._settings_lock.acquire()
             merged = dict(self.settings)
             merged["last_scan"] = {
                 "path": path, "backend": backend, "size_mode": size_mode,
@@ -3009,6 +3043,11 @@ class ScanController:
             self._save_settings(merged)
         except Exception:  # noqa: BLE001 — 기억 실패가 스캔을 막지 않는다
             pass
+        finally:
+            try:
+                self._settings_lock.release()
+            except RuntimeError:            # 잠그기 전에 실패했으면(일어나지 않지만) 풀 것이 없다
+                pass
         if engine == "pscan":
             self._launch_pscan(scan_id, db_path, path, size_mode,
                                processes=processes, threads=threads,
@@ -3027,7 +3066,7 @@ class ScanController:
                             "distinct": mounts_info["distinct"]} if mounts_info else None),
                 "mounts_note": mounts_note,
                 # 파일 찾기: 이번 스캔의 조건·저장 폴더(안 하면 None)와 알림(엔진을 바꿨거나 찾기를 건너뛴 사유)
-                "find": find_cfg, "find_note": find_note}
+                "find": find_cfg, "find_note": find_note, "find_only": bool(find_cfg and find_cfg.get("only"))}
 
     def _known_scan_roots(self) -> list:
         """지금까지 스캔한 경로(중복 없이, 최근 것부터 최대 200개)."""
@@ -3216,7 +3255,7 @@ class ScanController:
         cands = []
         for row in rows:
             fi = mgrmod.find_info(row)
-            if not fi or not fi.get("dir") or row.get("status") != "done":
+            if not fi or not fi.get("dir") or row.get("status") not in mgrmod.DONE_STATES:
                 continue
             try:                             # 스캔 하나의 작업 파일이 깨져 있어도 나머지는 본다
                 at = finddelmod.adoptable(fi["dir"], int(row["id"]))
@@ -3262,7 +3301,7 @@ class ScanController:
             return "이 시스템에서는 안전하게 지우는 데 필요한 기능을 쓸 수 없습니다."
         if row is None or fi is None or not fi.get("dir"):
             return "이 스캔은 파일 찾기를 하지 않았습니다."
-        if row.get("status") != "done" or int(row["id"]) in self.running_ids():
+        if row.get("status") not in mgrmod.DONE_STATES or int(row["id"]) in self.running_ids():
             return "끝난 스캔의 목록만 지울 수 있습니다 — 스캔을 끝까지 마친 뒤 하세요."
         fdir = fi["dir"]
         if findmod.read_spec(fdir) is None:
@@ -4013,9 +4052,21 @@ class ScanController:
                                              # 단위별 결과 저장 — 중지·재시작 뒤 끝난 단위는 건너뛴다
                                              checkpoint={"db": db_path, "run_id": run_id},
                                              # 파일 찾기(없으면 None) — 훑는 김에 이름을 견줘 목록을 저장 폴더에 남긴다
-                                             find=find or None)
+                                             find=find or None,
+                                             # 찾기만(2.19.0) — 이름이 맞은 파일만 stat, 용량은 세지 않는다
+                                             find_only=bool(find and find.get("only")))
                 if not res.get("ok"):
                     raise RuntimeError(res.get("error") or "pscan 실패")
+                if find and find.get("only") and not res.get("find_only"):
+                    # 찾기만으로 시작했지만 목록 쓰기를 준비하지 못해 보통 스캔처럼 셌다(용량을 셌다) — 표시를 지워 용량 스캔으로
+                    # 남긴다(표시만 남으면 센 용량이 '세지 않음'으로 가려졌다 — 2.19.0 리뷰)
+                    try:
+                        _mc0 = dbmod.connect(mdb)
+                        mgrmod.update_scan(_mc0, scan_id, opt_find=json.dumps({k: v for k, v in find.items() if k != "only"}))
+                        _mc0.commit(); _mc0.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self._log("pscan #%d 찾기만: 목록을 쓰지 못해 보통 스캔으로 셌습니다(용량 포함)" % scan_id)
                 pscanmod.write_run_db(db_path, path, res, size_mode=size_mode,
                                       started=started, run_id=run_id)
                 fs_total = fs_used = fs_free = 0
@@ -4028,7 +4079,10 @@ class ScanController:
                     pass
                 # 워커 실패(예외)가 있으면 부분 집계 → 'error' 로 끝낸다(0바이트 성공으로 합치지 않음)
                 failed = list(res.get("failed_units") or [])
-                fin_status = "paused" if res.get("stopped") else ("error" if failed else "done")
+                # 찾기만(2.19.0)이 끝까지 돌면 'found'(찾기 끝남) — 'done'(용량 스캔 완료)이 아니다: 용량을 세지 않았으니
+                # 홈 용량·추세·비교·포탈 합계·보존 정리처럼 'done' 을 용량으로 쓰는 곳이 이 기록을 쓰지 않는다
+                fin_status = "paused" if res.get("stopped") else (
+                    "error" if failed else ("found" if res.get("find_only") else "done"))
                 fin_err = (("워커 실패 %d개(부분 집계): " % len(failed)) + "; ".join(
                     "%s: %s" % (f.get("path"), f.get("error")) for f in failed[:3])) if failed else None
                 try:   # 마운트 출처(포탈이 같은 파일시스템을 식별 — 크기만 같은 다른 볼륨을 합치지 않게)
@@ -4049,7 +4103,8 @@ class ScanController:
                     self._log("pscan #%d 파일 찾기: %d개(목록 %s)%s" % (
                         scan_id, int(res["find"].get("total") or 0), res["find"].get("dir"),
                         (" — " + str(res["find"].get("err"))) if res["find"].get("err") else ""))
-                if fin_status == "paused":   # 중지 결과는 하한값 — 화면의 '부분 값' 배지(threads 의 멈춘 자료 집계와 같은 칸)
+                if fin_status == "paused" and not res.get("find_only"):   # 중지 결과는 하한값 — 화면의 '부분 값' 배지
+                    # (threads 의 멈춘 자료 집계와 같은 칸). 찾기만은 용량 값이 없어 붙이지 않는다(비교·추세에 끼지 않게)
                     mgrmod.update_scan(c, scan_id, partial_agg_at=time.time())
                 mgrmod.update_scan(c, scan_id, status=fin_status, phase=fin_status, error=fin_err,
                                    scanned_bytes=int(res["total_bytes"]),
@@ -4132,7 +4187,8 @@ class ScanController:
                     mc.commit(); mc.close()
                 except Exception:  # noqa: BLE001
                     pass
-            human = _human_bytes(row["scanned_bytes"])
+            fo = mgrmod.find_only(row)          # 찾기만(2.19.0) — 용량을 세지 않았다(0 B 로 적지 않는다)
+            human = "용량 안 셈(찾기만)" if fo else _human_bytes(row["scanned_bytes"])
             self._log("scan #%d %s: %s (dirs=%s files=%s, %s)" % (
                 scan_id, row["status"], row["root_path"],
                 row["total_dirs"], row["total_files"], human))
@@ -4142,15 +4198,16 @@ class ScanController:
                 ar_cfg = self._auto_restart.pop(scan_id, None)
             if ar_cfg is not None:
                 self._save_auto_restart()   # 이 scan_id 의 반복 항목 제거를 디스크에 반영
-            if ar_cfg and row["status"] == "done":
-                self._log("scan #%d done → 자동 재시작(반복): %s" % (scan_id, ar_cfg["path"]))
+            if ar_cfg and row["status"] in mgrmod.DONE_STATES:
+                self._log("scan #%d %s → 자동 재시작(반복): %s" % (scan_id, row["status"], ar_cfg["path"]))
                 self.start_scan(ar_cfg["path"], backend=ar_cfg["backend"],
                                 size_mode=ar_cfg["size_mode"],
                                 one_file_system=ar_cfg["one_file_system"],
                                 engine=ar_cfg["engine"], processes=ar_cfg["processes"],
                                 threads=ar_cfg["threads"], confirm_outside=True,
                                 auto_restart=True, exclude=ar_cfg.get("exclude"),
-                                mounts=ar_cfg.get("mounts"), find=ar_cfg.get("find"), find_soft=True)
+                                mounts=ar_cfg.get("mounts"), find=ar_cfg.get("find"), find_soft=True,
+                                find_only=bool(ar_cfg.get("find_only")))
             from . import notify as notifymod
             webhook = self.settings.get("notify_webhook", "")
             if webhook:
@@ -4161,18 +4218,19 @@ class ScanController:
                     "status": row["status"],
                     "total_dirs": row["total_dirs"],
                     "total_files": row["total_files"],
-                    "scanned_bytes": row["scanned_bytes"],
+                    "scanned_bytes": None if fo else row["scanned_bytes"],
                     "scanned_human": human,
+                    "find_only": fo,                         # 찾기만(2.19.0) — 용량(scanned_bytes)은 세지 않았다
                     "hostname": row["hostname"],
                     "error": _row_get(row, "error") or "",   # 오류·자동 일시정지 사유(39회차: 왜 멈췄는지 없었다)
                     "find": self._find_notice(row),          # 파일 찾기 결과(2.7.0) — 찾기를 하지 않은 스캔이면 None
                 })
             # 메일 알림 — 이벤트(완료/장애/중단)별로 켜진 조건만 발송
             status = row["status"]
-            label = {"done": "스캔 완료", "error": "스캔 오류(장애)",
+            label = {"done": "스캔 완료", "found": "찾기 끝남", "error": "스캔 오류(장애)",
                      "paused": "스캔 중단"}.get(status, "스캔 종료(%s)" % status)
-            gate = {"done": ("notify_on_done", True), "error": ("notify_on_error", True),
-                    "paused": ("notify_on_stopped", False)}.get(status)
+            gate = {"done": ("notify_on_done", True), "found": ("notify_on_done", True),
+                    "error": ("notify_on_error", True), "paused": ("notify_on_stopped", False)}.get(status)
             if status == "paused" and (_row_get(row, "error") or ""):
                 # 디스크 부족·DB 크기 가드의 자동 일시정지는 '장애' — 사람이 멈춘 것과 달리 기본으로 알린다(39회차 점검:
                 # '중단' 알림은 기본 꺼짐이라 디스크가 차서 멈춰도 아무도 몰랐다)
@@ -4187,7 +4245,7 @@ class ScanController:
                     self._pause_watch[scan_id] = {"due": time.time() + mins * 60,
                                                   "root": row["root_path"]}
             keep = int(self.settings.get("retention_per_root", 0))
-            if keep > 0 and row["status"] in ("done", "error"):
+            if keep > 0 and row["status"] in ("done", "found", "error"):
                 mgrmod.prune_scans(self.data_dir, keep_per_root=keep,
                                    running_ids=self._busy_ids())
         except Exception:
@@ -4197,7 +4255,8 @@ class ScanController:
         """스캔 한 건에 대한 알림 메일을 보낸다(받는 메일+SMTP 설정 있을 때만)."""
         if not (self.settings.get("notify_email") and self.settings.get("smtp_host")):
             return
-        human = _human_bytes(row["scanned_bytes"])
+        fo = mgrmod.find_only(row)              # 찾기만(2.19.0) — 용량을 세지 않았다
+        human = "세지 않음(찾기만)" if fo else _human_bytes(row["scanned_bytes"])
         subject = "[isilon_usage] %s: %s" % (label, row["root_path"])
         bodytxt = (
             "%s\n\n스캔 #%d\n"
@@ -4482,6 +4541,8 @@ class ScanController:
         if row["status"] not in ("paused", "error"):
             return {"ok": False, "reason": "일시정지/오류 상태의 스캔만 부분 집계할 수 있습니다(현재 %s)."
                     % row["status"]}
+        if mgrmod.find_only(row):           # 찾기만(2.19.0) — 집계할 용량이 없다(찾은 수는 이미 찾은 파일 화면에 있다)
+            return {"ok": False, "reason": "찾기만 한 스캔은 용량을 세지 않아 부분 집계할 것이 없습니다 — 찾은 파일 화면에서 보세요."}
         if not os.path.exists(row["db_path"]):
             return {"ok": False, "reason": "per-run DB 가 없습니다."}
         stop = threading.Event()
@@ -4951,15 +5012,16 @@ class ScanController:
             # last_run / 체인 진행 상태를 settings.json 에 반영.
             # start_scan 이 틱 도중 self.settings 를 새 dict 로 교체(last_scan 저장)하므로, 위에서 갱신한
             # sc 는 옛 객체다 — 런타임 필드를 '최신' 설정의 같은 위치 예약에 옮겨 담아 저장한다.
-            merged = dict(self.settings)
-            cur = [dict(x) for x in (merged.get("schedules") or [])]
-            if len(cur) == len(schedules):
-                for dst, src in zip(cur, schedules):
-                    for k in self._SCHED_RUNTIME_KEYS:
-                        dst[k] = src.get(k)
-                merged["schedules"] = cur
-            # (틱 도중 예약 목록 자체가 바뀌었으면(드묾) 사용자 편집을 우선 — 런타임 필드는 버린다)
-            self._save_settings(merged)
+            with self._settings_lock:      # 읽기 ~ 저장을 한 번에(2.19.0 — 그 사이 화면 저장을 되돌리지 않게)
+                merged = dict(self.settings)
+                cur = [dict(x) for x in (merged.get("schedules") or [])]
+                if len(cur) == len(schedules):
+                    for dst, src in zip(cur, schedules):
+                        for k in self._SCHED_RUNTIME_KEYS:
+                            dst[k] = src.get(k)
+                    merged["schedules"] = cur
+                # (틱 도중 예약 목록 자체가 바뀌었으면(드묾) 사용자 편집을 우선 — 런타임 필드는 버린다)
+                self._save_settings(merged)
 
     @staticmethod
     def _mark_chain_skip(sc, path, skipped: bool) -> bool:
@@ -5717,6 +5779,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 scan_meta.pop("opt_find", None)
                 scan_meta.pop("find_stats", None)
                 scan_meta["find_total"] = _fi["total"] if _fi is not None else None
+                scan_meta["find_only"] = bool(_fi and _fi.get("find_only"))   # 찾기만(2.19.0) — 용량은 세지 않는다
                 db_path = scan_meta["db_path"]
                 if not os.path.exists(db_path):
                     self._send_json({"ok": False, "reason": "initializing",
@@ -6568,6 +6631,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         # 다시는 받지 않았다(2026-11 리뷰).
         finished = [s for s in scans
                     if s.get("status") in terminal
+                    and not mgrmod.find_only(s)          # 찾기만(2.19.0) — 폴더 · 용량 자료가 없다(포탈 비교에 끼지 않게)
                     and float(s.get("finished_at") or 0) > since
                     and s.get("db_path") and os.path.exists(s.get("db_path"))]
         meta = {
@@ -6800,6 +6864,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     mounts=body.get("mounts"),           # 분산 마운트(None=설정대로, 숫자=앞에서 그 수만큼, 0=안 씀)
                     # 파일 찾기(None=설정대로, false=안 함, {"patterns", "case", "mode"}=그 조건)
                     find=body.get("find"),
+                    # 찾기만(2.19.0) — 용량 · 폴더 집계 없이 파일만(찾을 이름이 있어야 한다)
+                    find_only=_truthy(body.get("find_only")),
                 )
                 self._send_json(result, status=200 if result.get("ok") else 400)
                 return
