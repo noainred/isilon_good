@@ -179,7 +179,7 @@ input[type=checkbox],input[type=radio]{ accent-color:var(--accent); width:16px; 
 .badge{ display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:6px; font-size:12.5px; font-weight:500;
   border:1px solid transparent; white-space:nowrap; background:var(--panel2); color:var(--text); }
 .badge.discovering,.badge.sizing,.b-scan{ background:#E4E3EE; color:#3A3863; }
-.badge.done,.b-online{ background:var(--ok-weak); color:var(--ok); }
+.badge.done,.badge.found,.b-online{ background:var(--ok-weak); color:var(--ok); }
 .badge.paused{ background:var(--warn-chip); color:var(--warn-ink); }
 .badge.error,.b-offline{ background:var(--danger-weak); color:var(--danger); }
 .legend{ display:flex; gap:14px; flex-wrap:wrap; font-size:13px; color:var(--muted); margin-top:6px; }
@@ -1393,6 +1393,14 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <details class="scan-step" id="scanFind">
           <summary class="step-title"><span class="stepno">4</span>파일 찾기 <span class="sub" style="font-weight:400;">— 선택 · 이름이나 기간으로 · <span id="scanFindSum">찾지 않음</span></span></summary>
           <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
+            <!-- 찾기만(2.19.0) — 용량·폴더 집계 없이 파일만(이름이 맞은 파일만 확인한다). 결과는 같은 '찾은 파일' 화면에서 보고 지운다 -->
+            <label style="display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; cursor:pointer;">
+              <input type="checkbox" id="findOnly" style="margin-top:3px;" />
+              <span><b>찾기만 — 용량·폴더 집계 없이 파일만 빨리 찾기</b><br>
+                <span class="sub"><span>디렉터리 사용량·파일 크기 합계 같은 다른 집계를 모두 빼고, 이름(또는 기간)이 맞은 파일만 확인합니다.</span>
+                  <span>찾은 목록 보기·내려받기·지우기는 그대로 됩니다. 이 스캔으로는 용량·디렉터리 분석을 볼 수 없습니다.</span>
+                  <span>개발 서버(로컬 디스크)에서 같은 찾기가 약 3배 빨랐습니다 — NAS 에서는 재지 못했습니다.</span></span></span>
+            </label>
             <span class="sub">이름과 기간을 둘 다 적으면 <b>둘 다 맞는 파일만</b> 찾습니다. 한쪽만 적어도 됩니다.</span>
             <b style="font-size:13.5px;">이름으로</b>
             <label class="sub" for="findNames">찾을 이름 — 한 줄에 하나(비우면 이름은 따지지 않습니다)</label>
@@ -2567,7 +2575,7 @@ function renderCurrentDir() {
       `${all ? "" : ` · 상위 ${shown.length}개 표시${more > 0 ? `, 외 ${more}개` : ""}`}</div>` +
       shown.map(p => `<div style="font-size:12px; color:#141413; word-break:break-all; padding:1px 0;">• ${escHtml(p)}</div>`).join("");
   } else {
-    $("currentDir").textContent = (wd[0] || _lastCur) || (_lastStatus === "done" ? "✅ 스캔 완료" : "—");
+    $("currentDir").textContent = (wd[0] || _lastCur) || (_lastStatus === "done" ? "✅ 스캔 완료" : (_lastStatus === "found" ? "✅ 찾기 끝남" : "—"));
   }
 }
 let mountsLoaded = false;
@@ -2577,7 +2585,7 @@ let _hbRunning = false, _hbAgeBase = 0, _hbPollClientMs = null, _nextRefreshAt =
 let settingsLoaded = false;
 let currentRoot = null;
 let lastDetailScan = null;
-const statusKo = {discovering:"탐색중", sizing:"집계중", done:"완료", paused:"일시정지", error:"오류"};
+const statusKo = {discovering:"탐색중", sizing:"집계중", done:"완료", found:"찾기 끝남", paused:"일시정지", error:"오류"};
 
 // ---- 설정 보기/수정 ----
 let _setBase = null;   // 마지막으로 불러온 설정의 폼 값 — 저장할 때 바뀐 칸만 보낸다
@@ -3641,7 +3649,7 @@ function updateStartButton(runningCount) {
   // 2.18.0 — 스캔이 돌고 있어도 다른 경로는 함께 시작할 수 있다. 서버는 원래 같은 경로만 막았고(예약 스캔도 그렇게 함께
   // 돌았다), 한 번에 하나로 묶은 것은 이 화면뿐이었다 — 스캔이 하나라도 돌면 이 카드를 숨기고 단추를 '● 스캔 중…'으로 막았다.
   // 같은 경로는 시작할 때 막는다(_scanRunningOn · 서버도 거부).
-  btn.textContent = "▶ 이 디렉터리 스캔 시작";
+  btn.textContent = findOnlyOn() ? "▶ 파일만 찾기 시작" : "▶ 이 디렉터리 스캔 시작";
   btn.classList.remove("scanning");
   btn.disabled = !canScan || _startBusy;   // 시작 요청 중엔 1.5초 갱신이 버튼을 다시 켜지 않게(28회차 점검: 두 번 시작)
   const card = $("startCard");
@@ -3727,6 +3735,7 @@ async function reqScanStart(path, confirmOut) {
       exclude: excludeRules(),
       mounts: optMountsValue(),
       find: findSpec(),            // 파일 찾기(이름이 없으면 false — 이번 스캔은 찾지 않는다)
+      find_only: findOnlyOn(),     // 찾기만(2.19.0) — 용량·폴더 집계 없이 파일만
       confirm_outside: confirmOut,
     }),
   })).json();
@@ -3831,6 +3840,13 @@ function findSpec() {
   if (ex.length) sp.exclude = ex;                 // 제외할 이름(2.12.0)
   return sp;
 }
+function findOnlyOn() {                // 폼에서 '찾기만'(2.19.0)을 골랐는가 — 찾을 조건이 있을 때만 뜻이 있다
+  return !!($("findOnly") && $("findOnly").checked && findSpec());
+}
+// 찾기만(2.19.0) 스캔인가 — 서버가 준 표시(find_only, 단일 기준 manager.find_only) 하나로 가른다. 용량은 '0 B'가 아니라 '세지 않음'
+function isFindOnly(s) { return !!(s && s.find_only); }
+const FO_BYTES = "세지 않음(찾기만)";
+function scanBytesHtml(s) { return isFindOnly(s) ? `<span class="sub" title="찾기만 한 스캔 — 용량은 세지 않았습니다">${FO_BYTES}</span>` : fmtBytes(s.scanned_bytes); }
 function findCountOnly() {             // 폼에서 '목록 없이 수·용량만'을 골랐는가
   const b = document.querySelector('input[name="findList"]:checked');
   return !!b && b.value === "count";
@@ -3881,6 +3897,7 @@ async function findFormCheck(path) {
     if ($(id).validity && $(id).validity.badInput) return "기간의 " + nm + " 시각을 날짜와 시각까지 모두 적어 주세요(쓰지 않으려면 비워 두세요).";
   const per = findPeriod();
   const _fs = findSpec();
+  if ($("findOnly") && $("findOnly").checked && !_fs) return "‘찾기만’은 찾을 이름이나 기간을 적어야 합니다 — 무엇을 찾을지 적거나 ‘찾기만’을 끄세요.";
   if (_fs && !per && !_fs.patterns.length) return "제외할 이름만으로는 찾을 수 없습니다 — 찾을 이름이나 기간을 함께 적어 주세요(찾지 않으려면 ‘제외할 이름’을 비우세요).";
   if (!per) return "";
   if (per.bad) return per.why;
@@ -3896,7 +3913,7 @@ function syncFindForm() {
   const per = findPeriod(), bad = !!(per && per.bad);
   const n = fs ? fs.patterns.length : 0;
   const nx = findExcludes().length, xonly = !bad && !per && !n && nx > 0;   // 제외할 이름만 적었다 — 찾을 조건이 없다
-  if (sum) sum.textContent = bad ? "기간을 고쳐 주세요" : findSpecShort(fs || null);
+  if (sum) sum.textContent = bad ? "기간을 고쳐 주세요" : findSpecShort(fs || null) + (fs && $("findOnly") && $("findOnly").checked ? " · 찾기만" : "");
   if ($("findExcludeErr")) {
     $("findExcludeErr").style.display = xonly ? "" : "none";
     $("findExcludeErr").textContent = xonly ? "제외할 이름만 적혀 있습니다 — 찾을 이름이나 기간을 함께 적어야 찾습니다." : "";
@@ -3910,6 +3927,7 @@ function syncFindForm() {
     else t = "이름 " + n + "개 중 하나에 맞고, " + findPeriodText(per) + " 파일";
     if (!bad && (per || n) && nx) t += " · 단, 제외할 이름 " + nx + "개에 맞는 파일은 뺍니다";
     if (!bad && (per || n)) t += findCountOnly() ? " — 목록 없이 수·용량만 셉니다" : " — 목록으로 저장합니다";
+    if (!bad && (per || n) && $("findOnly") && $("findOnly").checked) t += " · 찾기만(용량·폴더는 세지 않습니다)";
     $("findSummary").textContent = t;
     const u = $("findUtc");
     u.style.display = (per && !bad) ? "" : "none";
@@ -3924,7 +3942,7 @@ function syncFindForm() {
   _findBtNote();
   if (note) {
     const auto = $("optAutotune") && $("optAutotune").checked;
-    const thr = !!fs && !auto && $("optEngine") && $("optEngine").value !== "pscan";
+    const thr = !!fs && !auto && $("optEngine") && $("optEngine").value !== "pscan" && !findOnlyOn();
     note.style.display = thr ? "" : "none";
     note.textContent = thr ? "파일 찾기는 ‘빠르게’ 방식에서만 됩니다 — 이대로 시작하면 ‘빠르게’(빠른 병렬 스캔)로 진행하고, 폴더별 용량은 바로 아래 폴더까지만 저장됩니다." : "";
   }
@@ -3950,6 +3968,15 @@ if ($("findExclude")) $("findExclude").addEventListener("input", syncFindForm);
 ["findCase", "findMode"].forEach(id => { if ($(id)) $(id).addEventListener("change", () => { if ($("findNames")) $("findNames").dataset.touched = "1"; syncFindForm(); }); });
 ["optEngine", "optAutotune"].forEach(id => { if ($(id)) $(id).addEventListener("change", syncFindForm); });
 document.querySelectorAll('input[name="findList"]').forEach(b => b.addEventListener("change", syncFindForm));
+// 찾기만(2.19.0) — 폼 요약·시작 단추 문구(‘파일만 찾기 시작’)를 바로 바꾼다
+if ($("findOnly")) $("findOnly").addEventListener("change", () => { syncFindForm(); updateStartButton(runningSet ? runningSet.size : 0); });
+// 분석 배너의 ‘찾은 파일’ 바로가기(찾기만 스캔 안내) — 같은 선택 스캔으로 찾은 파일 화면을 연다
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("a[data-gofound]");
+  if (!a) return;
+  e.preventDefault();
+  showView("found");
+});
 document.querySelectorAll("#scanMethods .method").forEach(b => b.addEventListener("click", () => setTimeout(syncFindForm, 0)));
 function findStartNote(j) {          // 시작 결과 줄: 파일 찾기를 하는지 + 서버 알림(엔진을 바꿨거나 찾기를 건너뛴 사유)
   if (!j) return "";
@@ -4007,7 +4034,7 @@ function confirmScanStart(path, useAuto) {
   const lines = [
     "다음 옵션으로 스캔을 시작합니다.", "",
     "• 경로: " + path,
-    "• 엔진: " + (useAuto ? "오토튜닝 자동 선택(단일·멀티프로세스·2단 중 최적)" : selText("optEngine")),
+    "• 엔진: " + (findOnlyOn() ? "빠른 병렬 스캔(pscan) — 찾기만은 이 방식으로 돕니다" : (useAuto ? "오토튜닝 자동 선택(단일·멀티프로세스·2단 중 최적)" : selText("optEngine"))),
     "• 백엔드: " + selText("optBackend"),
     "• 용량 기준: " + selText("optSize"),
     "• 한 파일시스템(-x): " + (ofs ? "켜짐" : "꺼짐"),
@@ -4026,7 +4053,9 @@ function confirmScanStart(path, useAuto) {
     if (fsp.patterns.length) lines.push("   이름과 기간이 둘 다 맞는 파일만 찾습니다.");
     else lines.push("   ⚠ 이름 없이 기간만으로 찾습니다 — 맞는 파일이 아주 많을 수 있습니다.");
   }
-  if (fsp && !useAuto && engineVal !== "pscan")
+  if (fsp && findOnlyOn())
+    lines.push("   ⚡ 찾기만: 용량·폴더 집계 없이 파일만 찾습니다 — 이 스캔으로는 용량·디렉터리 분석을 볼 수 없습니다(찾은 파일·지우기는 됩니다).");
+  else if (fsp && !useAuto && engineVal !== "pscan")
     lines.push("   ⚠ 파일 찾기는 빠른 병렬 스캔(pscan)에서만 됩니다 — 엔진을 pscan 으로 바꿔 진행합니다.");
   if ($("optMounts") && $("optMounts").options.length && $("optMountsWrap").style.display !== "none") {
     const mv = optMountsValue(), reg = $("optMounts").options.length - 1;
@@ -4082,7 +4111,9 @@ async function _startScanImpl() {
     $("startMsg").innerHTML = '<span class="err">이미 같은 경로를 스캔 중입니다(#' + _runId + '). 끝나거나 중지한 뒤 다시 시작하세요.</span>';
     return;
   }
-  const useAuto = $("optAutotune") && $("optAutotune").checked;
+  // 찾기만(2.19.0)은 방식이 정해져 있다(빠르게 — 이름이 맞은 파일만 stat) — ‘자동 추천’ 측정을 하지 않고 바로 시작한다
+  // (예전 경로로 두면 측정 뒤 보통 스캔이 돌아 찾기만이 빠졌다 — 2.19.0 리뷰)
+  const useAuto = $("optAutotune") && $("optAutotune").checked && !findOnlyOn();
   if (!confirmScanStart(path, useAuto)) {       // 시작 전 옵션 확인(콘펌)
     $("startMsg").textContent = "취소됨 — 시작하지 않았습니다.";
     return;
@@ -5403,7 +5434,7 @@ function renderHistory(scans) {
       <td class="path" title="${escHtml(r.root_path)}">${escHtml(r.root_path)}</td>
       <td class="sub">${fmtClock(r.started_at)}</td>
       <td class="num">${durTxt}</td>
-      <td class="num">${fmtBytes(r.scanned_bytes)}</td>
+      <td class="num">${scanBytesHtml(r)}</td>
       <td class="num">${fmtNum(r.total_files)}</td>
       <td>${statusKo[r.status] || r.status}${r.mount_count ? ` <span class="badge" title="분산 마운트 ${fmtNum(r.mount_count)}개로 나눠 훑은 스캔 — '결과'의 '분산 마운트별 처리'에서 마운트별 값을 봅니다">분산 ${fmtNum(r.mount_count)}</span>` : ""}</td>
       <td><a href="#" class="goScan" data-scan="${r.id}">📊 #${r.id} 결과</a></td>
@@ -5537,7 +5568,7 @@ function renderHome(o, j) {
       </div>
       ${pc != null ? `<div class="bar" role="img" aria-label="진행률 약 ${pc.toFixed(0)}퍼센트"><span style="width:${pc.toFixed(1)}%"></span></div>` : ""}
       <dl class="rundl">
-        <div><dt>지금까지</dt><dd>${fmtBytes(r.scanned_bytes)}</dd></div>
+        <div><dt>지금까지</dt><dd>${scanBytesHtml(r)}</dd></div>
         <div><dt>파일</dt><dd>${fmtNum(r.total_files || 0)}개</dd></div>
         <div><dt>${isPs ? "작업 단위" : "폴더"}</dt><dd>${unitDd}</dd></div>
         <div><dt>최근 1시간</dt><dd>${r.recent_hour_files != null ? "파일 " + fmtNum(r.recent_hour_files) + "개" : "—"}</dd></div>
@@ -5586,7 +5617,7 @@ function renderHome(o, j) {
       items.push({k: "bad", t: escHtml(r.root_path) + " 마지막 스캔이 오류로 끝났습니다",
                   d: escHtml(sc.error || sc.note || "자세한 내용은 지난 스캔에서 확인하세요."), go: "scans", gl: "지난 스캔 보기"});
     }
-    if (r.capacity_partial && !runningSet.has(r.scan_id) && r.status !== "error") {
+    if (r.capacity_partial && !r.capacity_none && !runningSet.has(r.scan_id) && r.status !== "error") {   // 찾기만(2.19.0)뿐인 경로는 부분 값이 아니다
       items.push({k: "info", t: escHtml(r.root_path) + " 완료된 스캔이 아직 없습니다",
                   d: "용량은 지금까지 센 부분 값입니다. 끝까지 스캔하면 정확한 값으로 바뀝니다.", go: "scanrun", gl: "스캔하기"});
     }
@@ -5668,8 +5699,10 @@ function renderOverview(j) {
       const cap = (r.capacity_bytes != null) ? r.capacity_bytes : r.scanned_bytes;
       const pct = r.fs_used_bytes ? (cap / r.fs_used_bytes * 100) : 0;
       // 최신 스캔이 완료가 아니면(진행·멈춤·오류) 용량은 마지막 완료 기준 — 최신 스캔의 값은 아래 줄에 따로
-      const capNote = (r.capacity_scan_id != null && r.capacity_scan_id !== r.scan_id)
-        ? `<div class="sub" title="용량은 마지막 완료 스캔(#${r.capacity_scan_id}) 기준">#${r.scan_id} ${statusKo[r.status] || escHtml(r.status)}: ${fmtBytes(r.scanned_bytes)}</div>`
+      const capNote = r.capacity_none
+        ? `<div class="sub" title="이 경로는 찾기만 한 스캔뿐입니다 — 용량을 센 적이 없습니다">#${r.scan_id} 찾기만 · 찾은 ${fmtNum((r.find && r.find.total) || 0)}개</div>`
+        : (r.capacity_scan_id != null && r.capacity_scan_id !== r.scan_id)
+        ? `<div class="sub" title="용량은 마지막 완료 스캔(#${r.capacity_scan_id}) 기준">#${r.scan_id} ${isFindOnly(r) ? "찾기만 · 찾은 " + fmtNum((r.find && r.find.total) || 0) + "개" : (statusKo[r.status] || escHtml(r.status)) + ": " + fmtBytes(r.scanned_bytes)}</div>`
         : (r.capacity_partial ? '<div class="sub" title="완료된 스캔이 아직 없어 부분 값입니다">부분 값</div>' : "");
       const errNote = r.capacity_error_dirs ? `<div class="sub" style="color:var(--warn)" title="이 스캔에서 읽지 못한 폴더·파일 수 — 그 항목의 용량은 합계에 없습니다(폴더 오류는 스캔 화면의 오류 목록, 파일 오류는 개수만 기록)">읽기 오류 ${fmtNum(r.capacity_error_dirs)}건 미포함</div>` : "";
       const depthNote = r.capacity_depth_limit ? `<div class="sub" title="최대 깊이 ${r.capacity_depth_limit} 로 자른 스캔 — 그보다 깊은 폴더의 용량은 합계에 없습니다">깊이 ${r.capacity_depth_limit}까지만</div>` : "";
@@ -5696,11 +5729,11 @@ function renderOverview(j) {
       return `<tr class="ovrow" data-scan="${r.scan_id}" style="cursor:pointer;" title="클릭: 이 스캔 결과를 ‘디렉터리 분석’에서 보기">
         <td class="path" title="${escHtml(r.root_path)}">${escHtml(r.root_path)}</td>
         <td>${escHtml(r.hostname || "—")}</td>
-        <td class="num">${fmtBytes(cap)}${capNote}${depthNote}${errNote}${nestNote}</td>
+        <td class="num">${r.capacity_none ? `<span class="sub">${FO_BYTES}</span>` : fmtBytes(cap)}${capNote}${depthNote}${errNote}${nestNote}</td>
         <td class="num">${fmtBytes(r.fs_used_bytes)}</td>
         <td class="num">${pct.toFixed(1)}%</td>
         <td class="num" title="${escHtml(scanDurTitle(r, running))}">${el == null ? "—" : fmtDur(el)}</td>
-        <td>${running && (r.status === "paused" || r.status === "done") ? "실행 중" : (statusKo[r.status] || r.status)}${loopBadge}${(!running && r.partial_agg_at && r.status !== "done") ? ' <span class="badge paused" title="지금까지 발견된 행으로 계산한 하한값(재개 전). 재개해 완료하면 정확한 값으로 바뀝니다. (짧은 날짜 — 표가 카드 밖으로 넓어지지 않게, 31회차)">부분 집계 ' + new Date(r.partial_agg_at * 1000).toLocaleString(_LOC, {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"}) + '</span>' : ''}</td>
+        <td><span style="white-space:nowrap;">${running && (r.status === "paused" || r.status === "done" || r.status === "found") ? "실행 중" : (statusKo[r.status] || r.status)}</span>${loopBadge}${(!running && r.partial_agg_at && r.status !== "done") ? ' <span class="badge paused" title="지금까지 발견된 행으로 계산한 하한값(재개 전). 재개해 완료하면 정확한 값으로 바뀝니다. (짧은 날짜 — 표가 카드 밖으로 넓어지지 않게, 31회차)">부분 집계 ' + new Date(r.partial_agg_at * 1000).toLocaleString(_LOC, {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"}) + '</span>' : ''}</td>
         <td>${act}</td>
       </tr>`;
     }).join("");
@@ -5741,7 +5774,7 @@ function renderOverview(j) {
   const scans = j.scans || [];
   sel.innerHTML = scans.map(s => {
     const t = s.started_at ? new Date(s.started_at * 1000).toLocaleString(_LOC) : "";
-    return `<option value="${s.id}">#${s.id} · ${escHtml(s.root_path)} · ${statusKo[s.status] || s.status} · ${t}</option>`;
+    return `<option value="${s.id}">#${s.id} · ${escHtml(s.root_path)} · ${statusKo[s.status] || s.status}${isFindOnly(s) ? " · 찾기만" : ""} · ${t}</option>`;
   }).join("");
 
   // 사용자가 직접 고르지 않았으면: 이전에 '완료'된 스캔이 있으면 그 데이터(정확한 값)를 기본으로 보여준다.
@@ -7424,7 +7457,7 @@ function render(d) {
   const badge = $("statusBadge");
   badge.className = "badge " + r.phase;
   const phaseKo = {discovering:"디렉터리 탐색 중", sizing:"상향식 집계 중",
-                   done:"완료", paused:"일시정지", error:"오류"};
+                   done:"완료", found:"찾기 끝남", paused:"일시정지", error:"오류"};
   badge.textContent = phaseKo[r.status] || phaseKo[r.phase] || r.status;
   $("phaseTxt").textContent = phaseKo[r.phase] || r.phase;
 
@@ -7452,7 +7485,13 @@ function render(d) {
           && !(_pa && _pa.running)) refreshTreeInPlace();
       window._paSeen = _paKey;
     }
-    if (_running) {
+    const _foSel = _sel ? isFindOnly(_sel) : isFindOnly(d.scan_meta);
+    if (_foSel) {
+      _an.style.display = "block";
+      _setAn('🔎 <b>찾기만 한 스캔</b>(#' + (_sel ? _sel.id : d.scan_id) + ') — 용량·폴더 집계 없이 파일만 찾았기 때문에 이 화면(폴더별 용량)에 보일 자료가 없습니다. '
+        + '찾은 파일은 <a href="#" data-gofound="1">디렉터리 분석 → 찾은 파일</a>에서 보고 지웁니다.');
+    }
+    else if (_running) {
       _an.style.display = "block";
       const _sid = _sel ? _sel.id : d.scan_id;
       const _ls = ((allScans || []).find(x => x.id === _sid) || {}).live_snap || null;   // 선택=실행 중이면 _sel 은 비어 있다
@@ -7568,9 +7607,10 @@ function render(d) {
   const dpct = p.disk_verified_pct_of_used || 0;
   $("diskPct").textContent = dpct.toFixed(1) + "%";
   $("diskBar").style.width = Math.min(100, dpct) + "%";
-  $("diskDetail").textContent =
-    `확인 ${fmtBytes(r.scanned_bytes)} / 사용 ${fmtBytes(r.fs_used_bytes)} ` +
-    `(전체 ${fmtBytes(r.fs_total_bytes)} 중 ${p.disk_verified_pct_of_total.toFixed(1)}%)`;
+  $("diskDetail").textContent = isFindOnly(d.scan_meta)
+    ? "찾기만 — 용량은 세지 않습니다(찾은 파일 수는 아래 ‘찾은 파일’)"
+    : `확인 ${fmtBytes(r.scanned_bytes)} / 사용 ${fmtBytes(r.fs_used_bytes)} ` +
+      `(전체 ${fmtBytes(r.fs_total_bytes)} 중 ${p.disk_verified_pct_of_total.toFixed(1)}%)`;
 
   // 요약
   $("discovered").textContent = fmtNum(r.discovered_dirs);

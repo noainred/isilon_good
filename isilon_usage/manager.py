@@ -312,15 +312,18 @@ def list_scans(conn, limit: int = 200) -> list:
 
 
 def pick_default_scan(conn) -> Optional[int]:
-    """대시보드 기본 표시 대상: 진행 중인 스캔 우선, 없으면 가장 최근."""
-    row = conn.execute(
-        "SELECT id FROM scans WHERE status IN ('discovering','sizing') "
-        "ORDER BY id DESC LIMIT 1"
-    ).fetchone()
-    if row:
-        return int(row["id"])
-    row = conn.execute("SELECT id FROM scans ORDER BY id DESC LIMIT 1").fetchone()
-    return int(row["id"]) if row else None
+    """대시보드 기본 표시 대상: 진행 중인 스캔 우선, 없으면 가장 최근. 찾기만(2.19.0) 스캔은 폴더 · 용량 자료가 없어
+    그것밖에 없을 때만 고른다(분석 화면이 빈 스캔으로 열리지 않게)."""
+    rows = conn.execute("SELECT id, status, opt_find FROM scans ORDER BY id DESC LIMIT 500").fetchall()
+    if not rows:
+        return None
+    usage = [r for r in rows if not find_only(dict(r))]
+    for r in usage:
+        if r["status"] in ("discovering", "sizing"):
+            return int(r["id"])
+    if usage:
+        return int(usage[0]["id"])
+    return int(rows[0]["id"])
 
 
 def scans_for_root(conn, root_path: str) -> list:
@@ -403,7 +406,7 @@ def prune_scans(data_dir: str, *, keep_per_root: Optional[int] = None,
         cutoff = time.time() - older_than_days * 86400
         for r in rows:
             ts = r["finished_at"] or r["started_at"] or 0
-            if ts and ts < cutoff and r["status"] in ("done", "error"):
+            if ts and ts < cutoff and r["status"] in ("done", "found", "error"):
                 to_delete.add(r["id"])
 
     for r in rows:
@@ -511,12 +514,28 @@ def _json_obj(text):
     return v if isinstance(v, dict) else None
 
 
+# 끝까지 돈 스캔의 상태 — 'done' = 용량 스캔 완료, 'found' = 찾기만(2.19.0) 끝남. 용량을 쓰는 곳(홈 용량 · 추세 · 비교 · 포탈 합계 ·
+# 보존 정리의 '마지막 완료' 보호)은 'done' 만 본다. 찾기 · 지우기 · 반복처럼 '끝까지 돌았는가'만 보는 곳이 이것을 쓴다.
+DONE_STATES = ("done", "found")
+
+
+def find_only(s) -> bool:
+    """찾기만(2.19.0) 스캔인가 — 용량 · 폴더 집계 없이 파일만 찾았다(scanned_bytes 는 0 이지만 '0 B' 가 아니라 '세지 않음').
+    표시는 스캔 기록의 찾기 설정(opt_find 의 "only")에 있다 — 상태와 무관하게(진행 중 · 멈춤 · 오류도) 이것으로 가른다."""
+    try:
+        opt = _json_obj(s.get("opt_find") if hasattr(s, "get") else dict(s).get("opt_find"))
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(opt and opt.get("only") is True)
+
+
 def find_info(s) -> Optional[dict]:
     """스캔 행(dict)의 파일 찾기 요약 — 화면·포털이 쓰는 단일 소스. 찾기를 하지 않은 스캔이면 None.
     {"patterns", "case", "mode", "dir", "n"(이름별 찾은 수), "total", "bytes", "parts", "err", "ok", "complete",
      "lost"(찾았지만 저장 오류로 목록에 남기지 못한 수),
      "period"(기간 조건 {"basis", "start", "end"} 또는 None — 2.5.0), "period_only"(이름 없이 기간만으로 찾았는가),
-     "count_only"(목록 없이 수·용량만 센 스캔인가 — 2.7.0), "exclude"(제외할 이름 목록 — 2.12.0, 없으면 빈 목록)}"""
+     "count_only"(목록 없이 수·용량만 센 스캔인가 — 2.7.0), "exclude"(제외할 이름 목록 — 2.12.0, 없으면 빈 목록),
+     "find_only"(찾기만 — 용량을 세지 않은 스캔인가, 2.19.0)}"""
     from . import findfiles as _ff
     opt = _json_obj(s.get("opt_find"))
     spec = (opt or {}).get("spec")
@@ -544,6 +563,7 @@ def find_info(s) -> Optional[dict]:
             "period": _ff._period_of(spec), "period_only": _ff.period_only(spec),
             "count_only": _ff.count_only(spec),     # 목록 없이 수·용량만 센 스캔(2.7.0)
             "exclude": excl,                        # 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다
+            "find_only": bool(opt.get("only") is True),   # 찾기만(2.19.0) — 용량 · 폴더 집계 없이 파일만 찾았다
             "err": st.get("err") if isinstance(st.get("err"), str) else None,
             "ok": st.get("ok", True) is not False, "complete": bool(st.get("complete"))}
 
@@ -690,7 +710,8 @@ def capacity_caveats(roots) -> str:
     out = []
     dl = [r for r in rs if int(r.get("capacity_depth_limit") or 0) > 0]
     er = sum(int(r.get("capacity_error_dirs") or 0) for r in rs)
-    pa = [r for r in rs if r.get("capacity_partial")]
+    pa = [r for r in rs if r.get("capacity_partial") and not r.get("capacity_none")]
+    fo = [r for r in rs if r.get("capacity_none")]       # 찾기만(2.19.0) 스캔뿐인 루트 — 용량을 센 적이 없다
     xd = sum(int(r.get("capacity_excluded_dirs") or 0) for r in rs)
     sep = len([r for r in rs if r.get("excluded_from")])
     if xd:   # 제외 규칙으로 뺀 폴더 — 합계에 없다는 것을 합계가 보이는 모든 곳에(50회차 점검: 트리 행에만 보였다)
@@ -702,6 +723,8 @@ def capacity_caveats(roots) -> str:
         out.append("읽기 오류 %s건(그 항목의 용량 미포함)" % "{:,}".format(er))   # 폴더·파일 읽기 오류 모두(30회차 점검: '폴더'라 했지만 파일 오류도 셈)
     if pa:
         out.append("완료 스캔이 없는 루트 %d개는 부분 값" % len(pa))
+    if fo:
+        out.append("찾기만 한 루트 %d개는 용량을 세지 않음" % len(fo))
     return (" ※ " + " · ".join(out) + ".") if out else ""
 
 
@@ -718,12 +741,15 @@ def overall_capacity(conn) -> dict:
     scans = conn.execute("SELECT * FROM scans ORDER BY id DESC").fetchall()
     latest_by_root: Dict[str, dict] = {}
     done_by_root: Dict[str, dict] = {}
+    usage_by_root: Dict[str, dict] = {}    # 그 루트의 가장 최근 '용량을 센' 스캔(찾기만 제외 — 상태 무관)
     for s in scans:
         rp = s["root_path"]
         if rp not in latest_by_root:  # id 내림차순이므로 처음 본 게 최신
             latest_by_root[rp] = dict(s)
         if rp not in done_by_root and s["status"] == "done":
             done_by_root[rp] = dict(s)
+        if rp not in usage_by_root and not find_only(dict(s)):
+            usage_by_root[rp] = dict(s)
 
     roots = []
     total_scanned = 0
@@ -746,8 +772,10 @@ def overall_capacity(conn) -> dict:
                 excluded_by[rp] = q
                 del nested[rp]
     for rp, s in latest_by_root.items():
-        cap = done_by_root.get(rp) or s
-        cap_bytes = int(cap.get("scanned_bytes") or 0)
+        # 용량 기준: 마지막 완료 → 없으면 용량을 센 가장 최근 스캔(부분) → 찾기만 스캔뿐이면 용량 없음(capacity_none)
+        cap = done_by_root.get(rp) or usage_by_root.get(rp) or s
+        cap_none = find_only(cap)
+        cap_bytes = 0 if cap_none else int(cap.get("scanned_bytes") or 0)
         # 남은 시간·진행률 기준은 제외 규칙이 같은 완료 스캔만(50회차)
         _prev_ok = cap is not s and cap.get("status") == "done" and same_exclude(cap.get("opt_exclude"), s.get("opt_exclude"))
         prev_total = (int(cap.get("total_dirs") or 0) or None) if _prev_ok else None
@@ -801,8 +829,10 @@ def overall_capacity(conn) -> dict:
             "updated_at": s.get("updated_at"),
             "partial_agg_at": s.get("partial_agg_at"),   # 멈춘 자료 부분 집계 시각(이력 표 배지)
             "active_elapsed": s.get("active_elapsed"),   # 활성 시간(일시정지 제외) — 화면의 소요 시간
+            "find_only": find_only(s),                       # 최신 스캔이 찾기만(2.19.0) — 활동 칸의 바이트는 '세지 않음'
+            "capacity_none": cap_none,                       # 이 루트는 찾기만 스캔뿐 — 용량을 센 적이 없다
             "capacity_bytes": cap_bytes,
-            "capacity_files": int(cap.get("total_files") or 0),
+            "capacity_files": 0 if cap_none else int(cap.get("total_files") or 0),
             "capacity_scan_id": cap["id"],
             "capacity_finished_at": cap.get("finished_at") if cap.get("status") == "done" else None,
             "capacity_partial": rp not in done_by_root,     # 완료 스캔이 아직 없어 부분 값
@@ -822,7 +852,8 @@ def overall_capacity(conn) -> dict:
     # 않는다(34회차 점검: 깊이 2 바깥 + 안쪽 전체 → 실제 53 KB 가 74 KB). 바깥 스캔 DB 의 그 경로 행 합계만큼 뺀다.
     # 따로 세는 루트마다 '가장 가까운' 따로 세는 바깥 루트의 몫을 뺀다 — 가장 바깥 루트만 보면 3단 중첩(깊이 1 ⊃ 깊이 2 ⊃ 전체)에서
     # 가운데 스캔이 센 몫이 남아 두 번 셌다(35회차 점검). 파일 수도 같은 규칙(바이트만 빼 파일 수가 어긋났다).
-    _counted = [r for r in latest_by_root if r not in nested]
+    # 찾기만 스캔뿐인 루트는 용량이 없다 — 바깥 루트로 보고 안쪽 몫을 빼지 않는다
+    _counted = [r for r in latest_by_root if r not in nested and r in usage_by_root]
     _norm = {r: (str(r).rstrip("/") or "/") for r in _counted}
     overlap_files = 0
     for rp in _counted:
@@ -832,7 +863,7 @@ def overall_capacity(conn) -> dict:
         if not anc:
             continue
         q = max(anc, key=lambda x: len(_norm[x]))
-        ocap = done_by_root.get(q) or latest_by_root.get(q) or {}
+        ocap = done_by_root.get(q) or usage_by_root.get(q) or {}
         ov_b, ov_f = _row_total(ocap.get("db_path"), rp, files=True)
         if ov_b > 0:
             total_capacity -= min(ov_b, int(ocap.get("scanned_bytes") or 0))
@@ -847,7 +878,8 @@ def overall_capacity(conn) -> dict:
         "total_capacity_bytes": total_capacity,
         # 파일 수 합(다른 루트 안에 든 루트 제외 — 용량 합과 같은 규칙, 24회차 점검: 홈 파일 수가 중첩 루트를 두 번 셈)
         "total_capacity_files": max(0, sum((int(r.get("capacity_files") or 0) if not r.get("capacity_partial")
-                                            else int(r.get("total_files") or 0)) for r in roots if not r.get("nested_in"))
+                                            else int(r.get("total_files") or 0)) for r in roots
+                                           if not r.get("nested_in") and not r.get("capacity_none"))
                                     - overlap_files),
         # 파일시스템 사용량(같은 FS 한 번, 가장 최근 값) — 엣지 홈·포탈이 같은 값(24회차 점검: 5.4% vs 5.6%)
         "fs_total_bytes": fs_t,

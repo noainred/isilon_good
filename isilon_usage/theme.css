@@ -169,7 +169,7 @@ input[type=checkbox],input[type=radio]{ accent-color:var(--accent); width:16px; 
 .badge{ display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:6px; font-size:12.5px; font-weight:500;
   border:1px solid transparent; white-space:nowrap; background:var(--panel2); color:var(--text); }
 .badge.discovering,.badge.sizing,.b-scan{ background:#E4E3EE; color:#3A3863; }
-.badge.done,.b-online{ background:var(--ok-weak); color:var(--ok); }
+.badge.done,.badge.found,.b-online{ background:var(--ok-weak); color:var(--ok); }
 .badge.paused{ background:var(--warn-chip); color:var(--warn-ink); }
 .badge.error,.b-offline{ background:var(--danger-weak); color:var(--danger); }
 .legend{ display:flex; gap:14px; flex-wrap:wrap; font-size:13px; color:var(--muted); margin-top:6px; }
