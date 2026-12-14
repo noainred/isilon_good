@@ -22,6 +22,7 @@ native 처럼 다른 파일시스템 디렉터리를 세지도 내려가지도 �
 
 import bisect
 import os
+import sys
 import threading
 import time
 from typing import Callable, List, Optional
@@ -151,8 +152,31 @@ def _reset_slot_lock() -> None:
     _SLOT_WLOCK = threading.Lock()
 
 
+def _forget_parent_pools() -> None:
+    """fork 로 생긴 프로세스는 부모의 프로세스 풀(ProcessPoolExecutor)들을 깨우지 않는다(2.18.1).
+    파이썬 3.9+ 는 프로세스가 끝날 때(threading._shutdown — fork 된 워커도 multiprocessing 이 부른다)
+    concurrent.futures.process._python_exit 로 '알고 있는 풀 관리 스레드'를 모두 깨우는데, 그 목록
+    (_threads_wakeups)과 깨우기 잠금을 fork 때 부모에게서 그대로 물려받는다. 서로 다른 경로의 pscan 이 함께 돌면
+    부모에 풀이 여럿이고, 다른 스캔의 스레드가 그 잠금을 쥔 순간 fork 되면 워커는 일을 다 끝내고도 나가는 길에서
+    영영 기다린다 → 코디네이터의 shutdown 이 워커를 기다리다 스캔이 '집계 중'에 멈춘다(측정: 스캔 셋을 함께 — 되풀이
+    25~30번에 한 번, 워커 스택 = _python_exit → _ThreadWakeup.wakeup 의 잠금). 자식에는 부모의 관리 스레드가 없으니
+    (스레드는 fork 를 넘어오지 않는다) 깨울 대상도 없다 — 목록을 비운다. 이미 불러온 모듈일 때만(fork 처리 안에서 import 하지 않는다)."""
+    cfp = sys.modules.get("concurrent.futures.process")
+    tw = getattr(cfp, "_threads_wakeups", None) if cfp is not None else None
+    if tw is not None:
+        try:
+            tw.clear()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _after_fork_child() -> None:
+    _reset_slot_lock()
+    _forget_parent_pools()
+
+
 if hasattr(os, "register_at_fork"):     # 파이썬 3.7+
-    os.register_at_fork(after_in_child=_reset_slot_lock)
+    os.register_at_fork(after_in_child=_after_fork_child)
 
 
 def _slot_write(sh, i: int, data, direct: bool = False) -> None:
