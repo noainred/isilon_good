@@ -14,6 +14,8 @@ jobs:
   test:
     name: 테스트 (Python ${{ matrix.python-version }})
     runs-on: ubuntu-22.04
+    # 보통 8분 — 테스트가 멈추면(2.18.0 때 pscan 교착, 29분 뒤 손으로 취소) 기본 6시간까지 붙잡히지 않게
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
