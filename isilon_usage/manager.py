@@ -529,13 +529,33 @@ def find_only(s) -> bool:
     return bool(opt and opt.get("only") is True)
 
 
+def _delete_after(v) -> Optional[dict]:
+    """찾기 설정의 '찾으면 바로 지우기'(2.20.0) → 화면에 보일 값(모양이 다르면 None). 결과 state: preparing(지울 수를 세는 중 —
+    그 사이 서버가 내려갔으면 이대로 남는다) · started(지우기를 시작함) ·
+    nothing(찾은 파일 없음) · refused(지우지 않음 — reason). 결과가 없으면 아직 찾는 중(또는 끝까지 돌지 않음)."""
+    if not isinstance(v, dict):
+        return None
+
+    def _n(x):
+        return x if (type(x) in (int, float) and x == x) else None
+    r = v.get("result") if isinstance(v.get("result"), dict) else None
+    out = {"at": _n(v.get("at")), "max": v.get("max") if type(v.get("max")) is int else None, "result": None}
+    if r is not None:
+        st = r.get("state") if r.get("state") in ("preparing", "started", "nothing", "refused") else "refused"
+        out["result"] = {"state": st, "reason": r.get("reason") if isinstance(r.get("reason"), str) else None,
+                         "count": r.get("count") if type(r.get("count")) is int else None, "at": _n(r.get("at"))}
+    return out
+
+
 def find_info(s) -> Optional[dict]:
     """스캔 행(dict)의 파일 찾기 요약 — 화면·포털이 쓰는 단일 소스. 찾기를 하지 않은 스캔이면 None.
     {"patterns", "case", "mode", "dir", "n"(이름별 찾은 수), "total", "bytes", "parts", "err", "ok", "complete",
      "lost"(찾았지만 저장 오류로 목록에 남기지 못한 수),
      "period"(기간 조건 {"basis", "start", "end"} 또는 None — 2.5.0), "period_only"(이름 없이 기간만으로 찾았는가),
      "count_only"(목록 없이 수·용량만 센 스캔인가 — 2.7.0), "exclude"(제외할 이름 목록 — 2.12.0, 없으면 빈 목록),
-     "find_only"(찾기만 — 용량을 세지 않은 스캔인가, 2.19.0)}"""
+     "find_only"(찾기만 — 용량을 세지 않은 스캔인가, 2.19.0),
+     "delete_after"(찾으면 바로 지우기로 시작했으면 {"at", "max", "result": {"state", "reason", "count", "at"} 또는 None},
+                    아니면 None — 2.20.0)}"""
     from . import findfiles as _ff
     opt = _json_obj(s.get("opt_find"))
     spec = (opt or {}).get("spec")
@@ -564,6 +584,7 @@ def find_info(s) -> Optional[dict]:
             "count_only": _ff.count_only(spec),     # 목록 없이 수·용량만 센 스캔(2.7.0)
             "exclude": excl,                        # 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다
             "find_only": bool(opt.get("only") is True),   # 찾기만(2.19.0) — 용량 · 폴더 집계 없이 파일만 찾았다
+            "delete_after": _delete_after(opt.get("delete_after")),   # 찾으면 바로 지우기(2.20.0) — 승인 · 결과
             "err": st.get("err") if isinstance(st.get("err"), str) else None,
             "ok": st.get("ok", True) is not False, "complete": bool(st.get("complete"))}
 

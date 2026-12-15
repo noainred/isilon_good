@@ -438,7 +438,7 @@ def check_c_screen() -> None:
     assert "_foSel" in h and "data-gofound" in h
     assert '"▶ 파일만 찾기 시작"' in h and "‘찾기만’은 찾을 이름이나 기간을 적어야 합니다" in h
     # (리뷰) 찾기만이면 ‘자동 추천’ 측정을 하지 않는다(측정 뒤 보통 스캔이 돌아 찾기만이 빠졌다) · 찾기 끝남 배지 모양
-    assert 'const useAuto = $("optAutotune") && $("optAutotune").checked && !findOnlyOn();' in h
+    assert 'const useAuto = $("optAutotune") && $("optAutotune").checked && !findOnlyOn()' in h   # 2.20.0 에서 뒤에 조건이 더 붙는다
     assert ".badge.done,.badge.found," in h and ".badge.done,.badge.found," in _read("theme.css") and ".badge.done,.badge.found," in _read("portal.html")
     # 설명 문장은 한 줄씩(영어 사전은 줄 단위로 맞춘다)
     en = _read("i18n_en.js")
