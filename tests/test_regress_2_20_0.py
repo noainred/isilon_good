@@ -114,7 +114,8 @@ def check_a_approval() -> None:
     _tree(root)
     s = _Srv(d)
     try:
-        body = {"path": root, "find_only": True, "find": {"patterns": ["*.tmp"]}, "delete_after": True, "delete_confirm": root}
+        body = {"path": root, "find_only": True, "find": {"patterns": ["*.tmp"]}, "delete_after": True, "delete_confirm": root,
+                "delete_max": 1000}
         st, j = s.post("/api/scan/start", body, tok=False)
         assert st == 401 and j.get("reason") == "locked", (st, j)                     # A1 로그인
         st, j = s.post("/api/scan/start", body)
@@ -155,7 +156,8 @@ def check_bcde_flow() -> None:
         assert s.post("/api/settings", {"find_delete": True})[0] == 200
         dats = _files(root, ".dat")
         # B 정상
-        body = {"path": root, "find_only": True, "find": {"patterns": ["*.tmp"]}, "delete_after": True, "delete_confirm": root + "/"}
+        body = {"path": root, "find_only": True, "find": {"patterns": ["*.tmp"]}, "delete_after": True, "delete_confirm": root + "/",
+                "delete_max": 1000}
         st, j = s.post("/api/scan/start", body)
         assert st == 200 and j["ok"] and j["delete_after"] is True and j["find_only"] is True, (st, j)
         sid = j["scan_id"]
@@ -193,7 +195,7 @@ def check_bcde_flow() -> None:
         s.ctl.find_delete_op = op
         try:
             st, j = s.post("/api/scan/start", {"path": d + "/nas/r", "find_only": True, "find": {"patterns": ["*.tmp"]},
-                                               "delete_after": True, "delete_confirm": d + "/nas/r"})
+                                               "delete_after": True, "delete_confirm": d + "/nas/r", "delete_max": 1000})
             res3, job3 = s.wait_result(j["scan_id"])
         finally:
             s.ctl.find_delete_op = real_op
@@ -202,11 +204,11 @@ def check_bcde_flow() -> None:
         # E 보통 스캔(용량 + 찾기)에서도 · 찾은 것이 없으면 '지울 것 없음'
         _tree(d + "/nas/s")
         st, j = s.post("/api/scan/start", {"path": d + "/nas/s", "engine": "pscan", "find": {"patterns": ["*.tmp"]},
-                                           "delete_after": True, "delete_confirm": d + "/nas/s"})
+                                           "delete_after": True, "delete_confirm": d + "/nas/s", "delete_max": 1000})
         res4, job4 = s.wait_result(j["scan_id"])
         assert s.scan_row(j["scan_id"])["status"] == "done" and res4["state"] == "started" and job4["deleted"] == 36
         st, j = s.post("/api/scan/start", {"path": d + "/nas/s", "find_only": True, "find": {"patterns": ["*.nothing"]},
-                                           "delete_after": True, "delete_confirm": d + "/nas/s"})
+                                           "delete_after": True, "delete_confirm": d + "/nas/s", "delete_max": 1000})
         res5, _ = s.wait_result(j["scan_id"])
         assert res5["state"] == "nothing", res5
         # G (리뷰) 다른 지우기 작업이 있으면 포기하지 않고 끝나기를 기다렸다가 이어 한다 — C 의 목록으로 사람이 준비만 해 둔 작업
@@ -218,7 +220,7 @@ def check_bcde_flow() -> None:
         manual = s.get("/api/find/delete/status?scan=%d" % sid2)["job"]
         _tree(d + "/nas/t")
         st, j = s.post("/api/scan/start", {"path": d + "/nas/t", "find_only": True, "find": {"patterns": ["*.tmp"]},
-                                           "delete_after": True, "delete_confirm": d + "/nas/t"})
+                                           "delete_after": True, "delete_confirm": d + "/nas/t", "delete_max": 1000})
         sid6 = j["scan_id"]
         end = time.time() + 60
         waiting = None
@@ -253,7 +255,7 @@ def check_f_screen_docs() -> None:
     assert "function _delAfterHtml(da, running)" in h and "${_delAfterHtml(f.delete_after, s.running)}" in h
     assert '$("optAutotune").checked && !findOnlyOn() && !deleteNowOn();' in h          # (리뷰) 자동 추천 길은 지우기를 넘기지 않는다
     en = _read("i18n_en.js")
-    for k in ("찾으면 바로 지우기", "▶ 찾고 바로 지우기 시작", "지울 수의 상한", "비우면 상한 없음"):
+    for k in ("찾으면 바로 지우기", "▶ 찾고 바로 지우기 시작", "지울 수의 상한(꼭 적기)"):
         assert '"%s":' % k in en, k
     srv = _read("server.py")
     assert '_prot = path in OP_PROTECTED_POSTS or (path == "/api/scan/start" and _truthy(body.get("delete_after")))' in srv

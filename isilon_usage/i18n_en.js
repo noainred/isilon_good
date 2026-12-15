@@ -535,8 +535,8 @@
     "찾으면 바로 지우기": "Delete as soon as found", "— 되돌릴 수 없습니다": "— cannot be undone",
     "찾기가 끝나면 찾은 파일을 모두 곧바로 지웁니다(스캔 도중에는 지우지 않습니다 — 무엇을 지웠는지 목록에 남도록).": "When the find finishes, every found file is deleted right away (nothing is deleted during the scan, so the list records what was deleted).",
     "‘찾은 파일 지우기’와 같은 검사를 거칩니다: 지우기 직전에 크기·수정 시각·소유자를 다시 보고, 링크·특수 파일·폴더는 지우지 않고, 줄마다 결과를 남깁니다.": "It goes through the same checks as ‘Delete found files’: size, modification time and owner are re-checked just before deleting; links, special files and folders are never deleted; every line records its result.",
-    "로그인과 설정의 ‘찾은 파일 지우기’ 켜기가 필요하고, 시작할 때 스캔 경로를 그대로 적어 승인합니다. 반복 스캔·기간만으로 찾기·목록 없이와는 함께 쓸 수 없습니다.": "Requires login and ‘Delete found files’ turned on in Settings; you approve at start by typing the scan path. Cannot be combined with repeat scans, period-only finds or counts-only.",
-    "지울 수의 상한": "Maximum to delete", "비우면 상한 없음": "Empty = no limit",
+    "로그인과 설정의 ‘찾은 파일 지우기’ 켜기가 필요하고, 시작할 때 스캔 경로를 그대로 적어 승인합니다. 지울 수의 상한을 꼭 적습니다. 반복 스캔·기간만으로 찾기·목록 없이와는 함께 쓸 수 없습니다.": "Requires login and ‘Delete found files’ turned on in Settings; you approve at start by typing the scan path. A maximum to delete is required. Cannot be combined with repeat scans, period-only finds or counts-only.",
+    "지울 수의 상한(꼭 적기)": "Maximum to delete (required)", "예: 10000": "e.g. 10000",
     "— 찾은 수가 이보다 많으면 지우지 않고 멈춥니다(직접 확인한 뒤 지웁니다).": "— if more files are found, nothing is deleted and it stops (check, then delete yourself).",
     "▶ 찾고 바로 지우기 시작": "▶ Start find & delete", "🗑 찾으면 바로 지우기": "🗑 Delete as soon as found",
     // 2.19.0 찾기만
