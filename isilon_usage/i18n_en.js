@@ -531,6 +531,14 @@
     "서버에 저장됨:": "Saved on the server:",
     "엑셀 보고서를 서버에 저장하는 중입니다…": "Saving the Excel report on the server…",
     // 스캔 여러 개 동시에(2.18.0)
+    // 2.20.0 찾으면 바로 지우기
+    "찾으면 바로 지우기": "Delete as soon as found", "— 되돌릴 수 없습니다": "— cannot be undone",
+    "찾기가 끝나면 찾은 파일을 모두 곧바로 지웁니다(스캔 도중에는 지우지 않습니다 — 무엇을 지웠는지 목록에 남도록).": "When the find finishes, every found file is deleted right away (nothing is deleted during the scan, so the list records what was deleted).",
+    "‘찾은 파일 지우기’와 같은 검사를 거칩니다: 지우기 직전에 크기·수정 시각·소유자를 다시 보고, 링크·특수 파일·폴더는 지우지 않고, 줄마다 결과를 남깁니다.": "It goes through the same checks as ‘Delete found files’: size, modification time and owner are re-checked just before deleting; links, special files and folders are never deleted; every line records its result.",
+    "로그인과 설정의 ‘찾은 파일 지우기’ 켜기가 필요하고, 시작할 때 스캔 경로를 그대로 적어 승인합니다. 반복 스캔·기간만으로 찾기·목록 없이와는 함께 쓸 수 없습니다.": "Requires login and ‘Delete found files’ turned on in Settings; you approve at start by typing the scan path. Cannot be combined with repeat scans, period-only finds or counts-only.",
+    "지울 수의 상한": "Maximum to delete", "비우면 상한 없음": "Empty = no limit",
+    "— 찾은 수가 이보다 많으면 지우지 않고 멈춥니다(직접 확인한 뒤 지웁니다).": "— if more files are found, nothing is deleted and it stops (check, then delete yourself).",
+    "▶ 찾고 바로 지우기 시작": "▶ Start find & delete", "🗑 찾으면 바로 지우기": "🗑 Delete as soon as found",
     // 2.19.0 찾기만
     "찾기만 — 용량·폴더 집계 없이 파일만 빨리 찾기": "Find only — just find files fast, without usage or folder totals",
     "디렉터리 사용량·파일 크기 합계 같은 다른 집계를 모두 빼고, 이름(또는 기간)이 맞은 파일만 확인합니다.": "Skips everything else (directory usage, file size totals) and checks only the files whose name (or period) matches.",

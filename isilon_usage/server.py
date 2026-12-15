@@ -2851,7 +2851,7 @@ class ScanController:
                            processes=None, threads=None, confirm_outside=False,
                            auto_restart=False, fold_depth=None, allow_empty=False, exclude=None,
                            excluded_folder=False, mounts=None, find=None, find_soft=False,
-                           find_only=False) -> dict:
+                           find_only=False, delete_after=None) -> dict:
         path = os.path.abspath(path)
         ok, err = self.scan_path_check(path, confirm_outside)
         if not ok:
@@ -2958,6 +2958,15 @@ class ScanController:
                 find_spec = None            # 예약·포털·반복 스캔은 용량 스캔까지 막지 않는다(찾기만 건너뛴다)
                 find_note = _why + " — 이번 스캔은 찾기 없이 진행합니다."
                 self._log("scan start: " + find_note)
+        delete_cfg = None
+        if delete_after:
+            # 찾으면 바로 지우기(2.20.0) — 시작할 때 승인받는다(로그인은 HTTP 처리에서 확인). 찾기가 끝까지 돌면 그 목록 전체를
+            # 기존 '찾은 파일 지우기'로 곧바로 지운다(같은 검사 · 지우기 직전 재확인 · 줄마다 기록 · 감사 로그 · 스스로 멈춤)
+            _dw = self._delete_after_why(path, find_spec, find_from_settings, find_base, auto_restart, delete_after)
+            if _dw:
+                return {"ok": False, "_status": 403 if "꺼져" in _dw else 400, "reason": _dw}
+            delete_cfg = {"at": time.time(), "ip": str(delete_after.get("ip") or "")[:64],
+                          "max": delete_after.get("max")}
         if find_only and find_spec is None:
             # 찾기만인데 찾기가 빠졌다(저장 폴더 · 생성 시각 문제 — 반복의 다음 회차처럼 find_soft 일 때) — 보통 용량 스캔으로
             # 조용히 바꿔 돌지 않는다(2.19.0 리뷰: 반복 회차가 'done' 용량 스캔이 됐다)
@@ -3006,6 +3015,8 @@ class ScanController:
                         "dir": os.path.join(find_base, "%04d_%s" % (scan_id, time.strftime("%Y-%m-%d")))}
             if find_only:                   # 찾기만(2.19.0) — 스캔 기록의 찾기 설정에 남긴다(단일 기준: mgrmod.find_only)
                 find_cfg["only"] = True
+            if delete_cfg:                  # 찾으면 바로 지우기(2.20.0) — 시작 때의 승인(시각 · 접속 주소 · 상한)을 기록에 남긴다
+                find_cfg["delete_after"] = delete_cfg
         if auto_restart:                    # 완료(done) 시 같은 설정으로 자동 재시작(반복)
             with self._lock:
                 self._auto_restart[scan_id] = {
@@ -3066,7 +3077,8 @@ class ScanController:
                             "distinct": mounts_info["distinct"]} if mounts_info else None),
                 "mounts_note": mounts_note,
                 # 파일 찾기: 이번 스캔의 조건·저장 폴더(안 하면 None)와 알림(엔진을 바꿨거나 찾기를 건너뛴 사유)
-                "find": find_cfg, "find_note": find_note, "find_only": bool(find_cfg and find_cfg.get("only"))}
+                "find": find_cfg, "find_note": find_note, "find_only": bool(find_cfg and find_cfg.get("only")),
+                "delete_after": bool(find_cfg and find_cfg.get("delete_after"))}
 
     def _known_scan_roots(self) -> list:
         """지금까지 스캔한 경로(중복 없이, 최근 것부터 최대 200개)."""
@@ -3306,7 +3318,139 @@ class ScanController:
         fdir = fi["dir"]
         if findmod.read_spec(fdir) is None:
             return "찾은 목록이 저장 폴더에 없습니다(%s)." % fdir
-        root = dbmod.fs_text(row["root_path"])
+        return self._delete_place_why(dbmod.fs_text(row["root_path"]), fdir)
+
+    AUTO_DELETE_COUNT_SECS = 6 * 3600     # 찾으면 바로 지우기: 지울 수를 세는 데 기다리는 시간 상한(넘으면 지우지 않는다)
+
+    def _delete_after_why(self, path, find_spec, from_settings, find_base, auto_restart, d) -> Optional[str]:
+        """'찾으면 바로 지우기'(2.20.0)를 시작할 수 없는 까닭(시작할 수 있으면 None). 지우기와 같은 규칙에 더해:
+        시작할 때 스캔 경로를 그대로 적어 승인해야 하고, 반복 스캔과는 함께 쓰지 않는다(회차마다 저절로 지우게 된다)."""
+        if not isinstance(d, dict):
+            return "찾으면 바로 지우기 설정이 올바르지 않습니다."
+        if find_spec is None or from_settings:
+            return "찾으면 바로 지우기는 찾을 이름(또는 기간)을 적어야 합니다."
+        if findmod.count_only(find_spec):
+            return findmod.COUNT_ONLY_WHY
+        if not self.settings.get("find_delete"):
+            return "찾은 파일 지우기가 꺼져 있습니다 — 설정의 ‘파일 이름 찾기’에서 켤 수 있습니다."
+        if not finddelmod.supported():
+            return "이 시스템에서는 안전하게 지우는 데 필요한 기능을 쓸 수 없습니다."
+        if findmod.period_only(find_spec):     # 기간만 = 그 기간의 모든 파일 — 스캔 경로 전체를 한 번에 지우지 않는다(2.5.0 규칙)
+            return findmod.BULK_ROOT_WHY
+        if auto_restart:
+            return "찾으면 바로 지우기는 반복 스캔과 함께 쓸 수 없습니다 — 회차마다 저절로 지우게 되므로 한 번씩 승인하세요."
+        typed = d.get("confirm")
+        if not isinstance(typed, str) or os.path.abspath(typed.strip() or "/x\0") != path:
+            return "확인으로 스캔 경로를 그대로 적어야 합니다(%s)." % path
+        mx = d.get("max")
+        if mx is not None and (isinstance(mx, bool) or not isinstance(mx, int) or not (1 <= mx <= 10 ** 12)):
+            return "지울 수의 상한은 1 이상의 숫자여야 합니다(비우면 상한 없음)."
+        return self._delete_place_why(path, find_base or self.find_base_dir())
+
+    def _auto_delete_start(self, scan_id: int, row: dict) -> None:
+        """끝까지 돈 스캔이 '찾으면 바로 지우기'로 시작했으면 곧바로 지우기를 이어 시작한다(따로 도는 스레드)."""
+        opt = mgrmod._json_obj(row.get("opt_find")) or {}
+        da = opt.get("delete_after")
+        if not isinstance(da, dict) or da.get("result"):
+            return                          # 바로 지우기가 아니거나 이미 한 번 다뤘다(재개 등으로 다시 끝나도 두 번 하지 않는다)
+        # 스레드를 띄우기 전에 '세는 중'을 남긴다 — 그 사이 화면이 '끝까지 돌지 않았다'로 잠깐 잘못 보이지 않게(2.20.0 리뷰)
+        self._auto_delete_mark(int(scan_id), {"at": time.time(), "state": "preparing"})
+        threading.Thread(target=self._auto_delete_run, args=(int(scan_id),), daemon=True,
+                         name="auto-delete-%d" % int(scan_id)).start()
+
+    def _auto_delete_mark(self, scan_id: int, res: dict) -> None:
+        """바로 지우기의 결과를 스캔 기록의 찾기 설정에 남긴다(화면 · 다시 끝나도 두 번 하지 않음)."""
+        try:
+            mc = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
+            try:
+                row2 = mgrmod.get_scan(mc, scan_id)
+                opt2 = mgrmod._json_obj(dict(row2).get("opt_find")) if row2 is not None else None
+                if isinstance(opt2, dict) and isinstance(opt2.get("delete_after"), dict):
+                    opt2["delete_after"]["result"] = res
+                    mgrmod.update_scan(mc, scan_id, opt_find=json.dumps(opt2))
+                    mc.commit()
+            finally:
+                mc.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _auto_delete_run(self, scan_id: int) -> None:
+        """찾은 목록 전체를 기존 '찾은 파일 지우기'로 — 준비(세기) → 센 수로 시작. 화면에서 사람이 하는 것과 같은 길
+        (find_delete_prepare · find_delete_op — 같은 검사 · 같은 기록)을 쓰고, 사람이 수를 입력하는 대신 시작 때의 승인을 쓴다.
+        결과(시작함 · 지울 것 없음 · 하지 않은 까닭)는 스캔 기록의 찾기 설정에 남겨 화면이 보인다."""
+        res = {"at": time.time(), "state": "refused"}
+        ip = "auto"
+        try:
+            mc = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
+            try:
+                row = mgrmod.get_scan(mc, scan_id)
+            finally:
+                mc.close()
+            row = dict(row) if row is not None else None
+            opt = mgrmod._json_obj((row or {}).get("opt_find")) or {}
+            da = opt.get("delete_after") if isinstance(opt.get("delete_after"), dict) else {}
+            ip = "auto(%s)" % (da.get("ip") or "-")
+            fi = mgrmod.find_info(row) if row else None
+            if row is None or row.get("status") not in mgrmod.DONE_STATES:
+                res["reason"] = "스캔이 끝까지 돌지 않아 지우지 않았습니다."
+            elif not fi or not fi.get("ok") or not fi.get("complete") or fi.get("lost") or fi.get("err"):
+                res["reason"] = "찾은 목록이 온전하지 않아(일부만 찾음 · 저장 오류) 지우지 않았습니다 — 확인하고 직접 지우세요."
+            elif not int(fi.get("total") or 0):
+                res["state"], res["reason"] = "nothing", "찾은 파일이 없어 지울 것이 없습니다."
+            else:
+                root = dbmod.fs_text(row["root_path"])
+                end_wait = time.time() + self.AUTO_DELETE_COUNT_SECS
+                p = self.find_delete_prepare({"scan_id": scan_id, "path": root}, ip)
+                while (not p.get("ok") and isinstance(p.get("busy"), dict) and p["busy"].get("state") in finddelmod.ACTIVE
+                       and time.time() < end_wait):
+                    # 다른 지우기 작업이 도는 중(지우기는 한 번에 하나) — 끝나면 이어서 한다. 멈춰 둔 작업(사람이 볼 것)은 기다리지 않는다
+                    self._auto_delete_mark(scan_id, {"at": res["at"], "state": "preparing",
+                                                     "reason": "다른 지우기 작업(스캔 #%s)이 끝나기를 기다리는 중" % p["busy"].get("scan_id")})
+                    time.sleep(5.0)
+                    p = self.find_delete_prepare({"scan_id": scan_id, "path": root}, ip)
+                if not p.get("ok"):
+                    res["reason"] = p.get("reason") or "지우기를 준비하지 못했습니다."
+                else:
+                    jid = p["job"]["id"]
+                    end = time.time() + self.AUTO_DELETE_COUNT_SECS
+                    j = self.finddel.current()
+                    while j is not None and j.id == jid and j.state == "counting" and time.time() < end:
+                        time.sleep(0.2)
+                        j = self.finddel.current()
+                    pub = j.public() if (j is not None and j.id == jid) else {}
+                    cnt = int(pub.get("count") or 0)
+                    mx = da.get("max")
+                    if pub.get("state") != "ready":
+                        res["reason"] = "지울 수를 세지 못했습니다(%s)." % (pub.get("state") or "작업 없음")
+                        if pub.get("state") == "counting":
+                            self.finddel.cancel(jid, found_dir=fi["dir"], ip=ip)
+                    elif isinstance(mx, int) and cnt > mx:
+                        self.finddel.cancel(jid, found_dir=fi["dir"], ip=ip)
+                        res["reason"] = ("찾은 파일 %s개가 정한 상한(%s개)을 넘어 지우지 않았습니다 — 확인하고 직접 지우세요."
+                                         % ("{:,}".format(cnt), "{:,}".format(mx)))
+                    else:
+                        st = self.find_delete_op("start", {"scan_id": scan_id, "job": jid, "count": cnt}, ip)
+                        if st.get("ok"):
+                            res.update(state="started", count=cnt, job=jid)
+                        else:
+                            res["reason"] = st.get("reason") or "지우기를 시작하지 못했습니다."
+        except Exception as e:  # noqa: BLE001 — 바로 지우기의 실패가 서버를 멈추지 않게(까닭을 남긴다)
+            if res.get("state") != "started":   # 지우기를 시작한 뒤의 예외는 '시작함'을 지우지 않는다(진행은 지우기 작업에)
+                res["reason"] = "%s: %s" % (type(e).__name__, e)
+        res.setdefault("reason", None)
+        self._auto_delete_mark(scan_id, res)
+        self._log("scan #%d 찾으면 바로 지우기: %s%s" % (scan_id, res["state"],
+                                                     (" — " + str(res["reason"])) if res.get("reason") else
+                                                     (" — %s개" % "{:,}".format(res.get("count") or 0))))
+        try:
+            self._finddel_audit("find_delete_auto", res["state"] == "started",
+                              "scan=%s %s%s" % (scan_id, res["state"], (" — " + str(res["reason"])) if res.get("reason") else ""), ip)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _delete_place_why(self, root: str, fdir: str) -> Optional[str]:
+        """목록 저장 폴더나 데이터 폴더가 스캔 경로 안에 있으면 지우지 않는다(그 까닭, 없으면 None) — 지우기 허용 검사와
+        '찾으면 바로 지우기'(2.20.0)의 시작 검사가 같은 규칙을 쓴다."""
         for _d in (fdir, self.data_dir):
             try:
                 _rd = os.path.realpath(os.path.abspath(_d))
@@ -4208,6 +4352,8 @@ class ScanController:
                                 auto_restart=True, exclude=ar_cfg.get("exclude"),
                                 mounts=ar_cfg.get("mounts"), find=ar_cfg.get("find"), find_soft=True,
                                 find_only=bool(ar_cfg.get("find_only")))
+            if row["status"] in mgrmod.DONE_STATES:   # 찾으면 바로 지우기(2.20.0) — 끝까지 돌았으면 곧바로 지우기를 이어 시작
+                self._auto_delete_start(scan_id, dict(row))
             from . import notify as notifymod
             webhook = self.settings.get("notify_webhook", "")
             if webhook:
@@ -6813,7 +6959,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "reason": "locked", "op_required": True,
                                      "error": "지정 경로 밖을 스캔하려면 비밀번호로 로그인하세요."}, status=401)
                     return
-            if path in OP_PROTECTED_POSTS:
+            # 찾으면 바로 지우기(2.20.0) — 스캔 시작이지만 끝나면 파일을 지운다: 지우기 시작과 같은 등급(로그인한 사람만)
+            _prot = path in OP_PROTECTED_POSTS or (path == "/api/scan/start" and _truthy(body.get("delete_after")))
+            if _prot:
                 if not self.controller.op_required():
                     self._audit(path, False, "need_setup")
                     self._send_json({"ok": False, "reason": "need_setup", "need_setup": True,
@@ -6866,8 +7014,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     find=body.get("find"),
                     # 찾기만(2.19.0) — 용량 · 폴더 집계 없이 파일만(찾을 이름이 있어야 한다)
                     find_only=_truthy(body.get("find_only")),
+                    # 찾으면 바로 지우기(2.20.0) — 확인으로 적은 스캔 경로 · 지울 수의 상한(없어도 된다) · 승인한 접속 주소
+                    delete_after=({"confirm": body.get("delete_confirm"), "max": body.get("delete_max"),
+                                   "ip": self.client_address[0] if self.client_address else ""}
+                                  if _truthy(body.get("delete_after")) else None),
                 )
-                self._send_json(result, status=200 if result.get("ok") else 400)
+                _st = result.pop("_status", None)
+                self._send_json(result, status=_st or (200 if result.get("ok") else 400))
                 return
 
             if path.startswith("/api/check/"):         # 내용 점검(2.14.0) — 시작·멈춤·이어 하기·그만두기·기록 지우기
