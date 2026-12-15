@@ -3343,8 +3343,12 @@ class ScanController:
         if not isinstance(typed, str) or os.path.abspath(typed.strip() or "/x\0") != path:
             return "확인으로 스캔 경로를 그대로 적어야 합니다(%s)." % path
         mx = d.get("max")
-        if mx is not None and (isinstance(mx, bool) or not isinstance(mx, int) or not (1 <= mx <= 10 ** 12)):
-            return "지울 수의 상한은 1 이상의 숫자여야 합니다(비우면 상한 없음)."
+        # 상한은 꼭 적는다(2.20.1 — 사용자 결정): 승인이 '경로 적기' 하나라, 넓은 경로 · 넓은 이름이면 미리 보지 않고 많이 지울 수
+        # 있었다. 상한을 넘게 찾으면 지우지 않고 멈춘다(직접 확인한 뒤 지운다)
+        if mx is None:
+            return "지울 수의 상한을 적어야 합니다 — 찾은 수가 그보다 많으면 지우지 않고 멈춥니다."
+        if isinstance(mx, bool) or not isinstance(mx, int) or not (1 <= mx <= 10 ** 12):
+            return "지울 수의 상한은 1 이상의 숫자여야 합니다."
         return self._delete_place_why(path, find_base or self.find_base_dir())
 
     def _auto_delete_start(self, scan_id: int, row: dict) -> None:
