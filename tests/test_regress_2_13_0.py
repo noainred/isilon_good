@@ -1181,7 +1181,7 @@ def _view(mode="del", status="running", **kw):
          "running": status in RM.ACTIVE, "live": lv, "count": {"total": 100000000},
          "dry": {"status": "done", "updated": 1796000000, "c": {"ok": 99870112, "gone": 100, "changed": 129788}},
          "del": {"status": "stopped", "updated": 1796000000, "pos": 42712345, "c": lv["c"]}, "can_delete": True,
-         "del_resume": True, "del_next": 42712346, "left": 57287655, "quick": 100000, "trial": 100, "bulk": False,
+         "del_resume": True, "del_next": 42712346, "left": 57287655, "quick": 100, "trial": 100, "bulk": False,
          "files": {"sdir": "/data/export/x.rmlist", "skip": "/data/export/x.rmlist/del_skipped.tsv", "runlog": "/data/export/x.rmlist/run.log"}}
     v.update(kw)
     return v
