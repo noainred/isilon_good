@@ -5891,15 +5891,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 ctrl = self.controller
                 if not qpath and ctrl and ctrl.mount_bases:
                     qpath = ctrl.mount_bases[0]
-                # confirm=1 로 지정 경로(mount_bases) 밖을 여는 것은 '스캔 outside' 급 권한이다 —
-                # op 비밀번호가 설정돼 있으면 인증을 요구한다(무인증 GET 으로 마운트 밖 전체 FS 열거 방지).
-                if (confirm and ctrl and ctrl.mount_bases
-                        and not ctrl.browse_allowed(qpath or "/")
-                        and ctrl.op_required()
-                        and not ctrl.op_token_valid(self.headers.get("X-Op-Token"))):
-                    self._send_json({"ok": False, "need_op": True,
-                                     "reason": "작업 비밀번호가 필요합니다(지정 경로 밖 탐색)."}, status=401)
-                    return
+                # confirm=1 로 지정 경로(mount_bases) 밖을 여는 것도 로그인 없이(2.20.3 — 사용자 요청). 예전엔 비밀번호를
+                # 요구했는데, 이 요청은 GET 이라 화면이 로그인 창을 띄우지 않아(POST 의 401 만 로그인을 띄운다) 밖으로 나갈
+                # 길이 없었다 — '탐색 실패: 작업 비밀번호가 필요합니다'만 보였다. 확인창 한 번(outside_base)은 그대로다.
                 # 지정 경로(mount_bases) 밖이면 하드 차단 대신 '컨펌 가능' 신호를 준다.
                 # 사용자가 컨펌하면 클라이언트가 confirm=1 로 다시 호출 → 자유 탐색 허용.
                 if (ctrl and ctrl.mount_bases and not confirm
@@ -6950,19 +6944,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             # 인증은 '설정'과 되돌릴 수 없는 작업(삭제·정리·업그레이드 설치 등)에만 — 스캔 시작·중지·재개 등
             # 일반 작업은 자유. 비밀번호가 아직 없으면 need_setup 으로 '처음 비밀번호 만들기'를 유도한다.
             # 토큰은 커스텀 헤더(X-Op-Token)로만 받으므로 다른 사이트(CSRF)가 위조할 수 없다.
-            # 지정 경로(mount_bases) 밖 스캔(confirm_outside)은 지정 경로 밖 탐색(/api/browse?confirm=1)과 같은 등급 —
-            # 로그인을 요구한다. 예전엔 탐색은 막고 스캔 시작은 열려 있어, 로그인 없이 밖을 스캔한 뒤 내보내기·하위
-            # 목록으로 그 트리를 볼 수 있었다(21회차 점검). 지정 경로 안의 스캔은 예전처럼 로그인 없이.
-            if (path in ("/api/scan/start", "/api/autotune/start") and _truthy(body.get("confirm_outside"))
-                    and self.controller.mount_bases and self.controller.op_required()
-                    and not self.controller.op_token_valid(self.headers.get("X-Op-Token"))):
-                _tp = body.get("path")
-                _tp = _tp if isinstance(_tp, str) else ""
-                if not _tp.strip() or not self.controller.browse_allowed(os.path.abspath(_tp.strip())):
-                    self._audit(path, False, "locked")
-                    self._send_json({"ok": False, "reason": "locked", "op_required": True,
-                                     "error": "지정 경로 밖을 스캔하려면 비밀번호로 로그인하세요."}, status=401)
-                    return
+            # 지정 경로(mount_bases) 밖 스캔(confirm_outside)은 로그인 없이 — 확인창 한 번(outside_base)만 거친다(2.20.3,
+            # 사용자 요청: "다른 경로를 검색하는 경우도 비밀번호 입력하지 않고 자유롭게"). 21회차 점검 때 탐색과 같은 등급으로
+            # 로그인을 요구했었다 — 지정 경로는 이제 기본 경로(처음 여는 곳)일 뿐 권한 경계가 아니다(SECURITY.md).
             # 찾으면 바로 지우기(2.20.0) — 스캔 시작이지만 끝나면 파일을 지운다: 지우기 시작과 같은 등급(로그인한 사람만)
             _prot = path in OP_PROTECTED_POSTS or (path == "/api/scan/start" and _truthy(body.get("delete_after")))
             if _prot:
