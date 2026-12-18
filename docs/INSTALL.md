@@ -8,8 +8,8 @@
 > 복사하고 `python3 -m isilon_usage serve ...` 로 바로 실행하면 됩니다(표준 라이브러리만 사용).
 
 > ⚠️ **운영/대외 배포 전 필수.** 기본값은 **평문 HTTP·전 NIC(`0.0.0.0`) 바인드·무인증**입니다.
-> 반드시 **신뢰망 한정(인터넷 비노출) + TLS 리버스 프록시 + 작업 보호 비밀번호 + `--mount-base`/
-> `--lock-settings`** 를 적용하세요. 설정·자격증명 파일은 자동으로 `0600` 권한으로 저장됩니다.
+> 반드시 **신뢰망 한정(인터넷 비노출) + TLS 리버스 프록시 + 작업 보호 비밀번호 +
+> `--lock-settings`** 를 적용하세요(`--mount-base` 는 기본 경로일 뿐 스캔 제한이 아닙니다 — 2.20.4). 설정·자격증명 파일은 자동으로 `0600` 권한으로 저장됩니다.
 > 전체 하드닝 절차는 **[보안 가이드(SECURITY.md)](../SECURITY.md)** 를 따르세요.
 
 ---
@@ -153,7 +153,7 @@ python3 -m isilon_usage run /tmp/demo --mount-base /tmp --port 8765
 
 ```bash
 mkdir -p /var/lib/isilon_usage
-# --data-dir: 결과 DB 저장 폴더(계속 같은 걸 쓰세요) · --mount-base: 웹에서 스캔 허용 경로(안전 제한)
+# --data-dir: 결과 DB 저장 폴더(계속 같은 걸 쓰세요) · --mount-base: 웹 화면의 기본 경로(제한 아님)
 python3 -m isilon_usage serve \
         --data-dir /var/lib/isilon_usage \
         --mount-base /mnt/isilon \
@@ -255,13 +255,13 @@ journalctl -u isilon-edge -f          # 로그 보기
 | `Address already in use` | 다른 `--port` 사용 |
 | 대시보드에 `/proc 폴백` 표시 | 정상(psutil 미설치). 원하면 `pip install psutil` |
 | 실행 후 `df` 에 마운트가 잔뜩 | **정상**(아이실론 자동 서브마운트). ⚠ `한 파일시스템(-x)` 은 켜지 마세요 |
-| 스캔 시작이 거부됨 | `--mount-base` 안쪽 경로를 고르세요 |
+| 스캔 시작이 거부됨 | 디렉터리가 아니거나 서버 계정이 읽을 수 없는 경로입니다 |
 
 ---
 
 ## 10. 보안 체크리스트 (외부 노출 시)
 
-- `--mount-base` 로 **스캔 가능 경로 제한**(필수).
+- `--mount-base` 는 기본 경로일 뿐 **스캔 제한이 아닙니다**(2.20.4) — 접근 자체를 신뢰망 · 리버스 프록시 인증으로 막으세요.
 - `--host 127.0.0.1` + SSH 터널, 또는 신뢰망에서만 사용.
 - 설정의 **🔒 작업 보호 비밀번호**로 보기는 자유, 작업(버튼·설정 변경)에 비밀번호 요구.
 - 조사 대상은 **읽기 전용(`-o ro`)** 으로 마운트(사고 방지).

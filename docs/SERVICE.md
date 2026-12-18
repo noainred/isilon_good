@@ -48,7 +48,7 @@ sudo cp packaging/isilon-edge.service /etc/systemd/system/isilon-edge.service
 sudo vi /etc/systemd/system/isilon-edge.service
 #  - WorkingDirectory = /opt/isilon_edge
 #  - --data-dir /data/isilon_usage      (기본값; 절대경로라 코드 업그레이드에도 설정 보존)
-#  - --mount-base /mnt/hadoop           (스캔 허용 경로)
+#  - --mount-base /mnt/hadoop           (웹 화면의 기본 경로)
 #  - --host / --port                    (LAN 접근이면 0.0.0.0)
 ```
 

@@ -7,8 +7,8 @@
 원인: 지정 경로 밖 탐색(GET /api/browse?confirm=1)은 비밀번호가 있으면 401 을 돌려줬는데, 화면은 POST 의 401 에만 로그인
 창을 띄워 '탐색 실패: 작업 비밀번호가 필요합니다'만 보였다(창이 없음).
 
-  A  비밀번호가 설정된 서버에서 로그인 없이: 밖 탐색(확인 뒤) · 밖 스캔(확인 뒤) 모두 된다 · 확인 전에는 여전히
-     '지정 경로 밖'(확인창 신호) · 기본 경로는 지정 경로 · 지우기 · 설정은 여전히 로그인
+  A  비밀번호가 설정된 서버에서 로그인 없이: 밖 탐색 · 밖 스캔 모두 된다(확인창은 2.20.4 에서 없앰 — test_regress_2_20_4)
+     · 기본 경로는 지정 경로 · 지우기 · 설정은 여전히 로그인
   B  문서
 """
 import json
@@ -69,13 +69,10 @@ def check_a_server() -> None:
     try:
         st, j = get("/api/browse")                                                         # 기본 경로 = 지정 경로
         assert st == 200 and j["ok"] and j["path"] == base, (st, j)
-        st, j = get("/api/browse?path=" + urllib.request.quote(other))                    # 확인 전 — 확인창 신호
-        assert j.get("reason") == "outside_base" and not j.get("ok"), (st, j)
-        st, j = get("/api/browse?path=" + urllib.request.quote(other) + "&confirm=1")     # 확인 뒤 — 로그인 없이
+        # (2.20.4 부터 확인창도 없다 — 예전 화면이 보내던 confirm=1 · confirm_outside 도 그대로 받는다)
+        st, j = get("/api/browse?path=" + urllib.request.quote(other) + "&confirm=1")     # 로그인 없이
         assert st == 200 and j["ok"] and j["path"] == other and any(x["name"] == "y" for x in j["dirs"]), (st, j)
-        st, j = post("/api/scan/start", {"path": other})                                  # 확인 전 — 확인창 신호
-        assert j.get("reason") == "outside_base", (st, j)
-        st, j = post("/api/scan/start", {"path": other, "confirm_outside": True})         # 확인 뒤 — 로그인 없이 스캔
+        st, j = post("/api/scan/start", {"path": other, "confirm_outside": True})         # 로그인 없이 스캔
         assert st == 200 and j["ok"], (st, j)
         sid = j["scan_id"]
         end = time.time() + 120
@@ -96,7 +93,7 @@ def check_a_server() -> None:
         httpd.shutdown()
         httpd.server_close()
         shutil.rmtree(d, ignore_errors=True)
-    print("A 비밀번호가 있는 서버에서 로그인 없이: 밖 탐색 · 밖 스캔 됨(확인 한 번) · 기본 경로는 지정 경로 · 설정 · 지우기는 여전히 로그인")
+    print("A 비밀번호가 있는 서버에서 로그인 없이: 밖 탐색 · 밖 스캔 됨 · 기본 경로는 지정 경로 · 설정 · 지우기는 여전히 로그인")
 
 
 def check_b_docs() -> None:
@@ -105,7 +102,7 @@ def check_b_docs() -> None:
     assert "작업 비밀번호가 필요합니다(지정 경로 밖 탐색)" not in srv and "지정 경로 밖을 스캔하려면 비밀번호로" not in srv
     sec = _read("CHANGELOG.md").split("## [2.20.3]", 1)[1].split("\n## [", 1)[0]
     assert "비밀번호" in sec and "GET" in sec
-    assert "로그인 없이" in _read("SECURITY.md") and "**비밀번호 없이** 다른 경로도" in _read("docs/USER_GUIDE.md")
+    assert "로그인" in _read("SECURITY.md") and "**비밀번호 · 확인창 없이**" in _read("docs/USER_GUIDE.md")
     assert re.search(r"2\.20\.3", _read("docs/PROMPT_HISTORY.md"))
     print("B 문서: CHANGELOG(원인) · SECURITY · 사용 설명서 · 요청 기록")
 
