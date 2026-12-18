@@ -313,9 +313,13 @@ def check_b_server() -> None:
         wait(sid4)
         end = time.time() + 60
         nxt = None
-        while time.time() < end and nxt is None:
+        while time.time() < end:
             rows = [s for s in get("/api/scans")["scans"] if s["root_path"] == root + "/a1" and s["id"] > sid4]
             nxt = rows[0] if rows else None
+            # 스캔 행은 시작 옵션(찾기 조건 · 제외 규칙)보다 몇 ms 먼저 생긴다 — 옵션이 기록된 뒤에 판정한다
+            # (CI 에서 그 틈에 읽어 find_only=False · opt_exclude=None 을 본 적이 있다, 2026-12-18)
+            if nxt is not None and nxt.get("opt_exclude") is not None:
+                break
             time.sleep(0.1)
         assert nxt is not None and nxt["find_only"] is True, nxt
         ctl.stop_scan(nxt["id"])
