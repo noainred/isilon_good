@@ -666,7 +666,7 @@ def menu_items(v: dict) -> list:
     can = bool(v.get("can_delete"))
     more = bool(v.get("del_resume"))
     return [("1", T("검증 - 전체"), T("지우지 않고 목록 전체를 확인합니다"), True),
-            ("2", T("검증 - 앞 %s개") % num(v.get("quick") or 100000), T("빠르게 앞부분만 확인합니다"), True),
+            ("2", T("검증 - 앞 %s개") % num(v.get("quick") or 100), T("빠르게 앞부분만 확인합니다"), True),
             ("3", T("먼저 %d개만 지우기") % int(v.get("trial") or 100), T("조금 지워 보고 결과를 확인합니다"), can),
             ("4", T("이어서 지우기") if more else T("전부 지우기"),
              T("멈춘 자리부터 끝까지") if more else T("목록의 처음부터 끝까지"), can),

@@ -1,6 +1,123 @@
 {
-  "latest": "2.13.0",
+  "latest": "2.20.4",
   "versions": [
+    {
+      "version": "2.20.4",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.20.4.tar.gz",
+      "zip": "isilon_usage-2.20.4.zip",
+      "size_bytes": 3407965,
+      "sha256": "b4c137a23115fd2eb6172d6d01b07693f6b4290afcdf29bc2851340054cd5ab5",
+      "sha256_zip": "4469765598fc5075ad32dae66876e73e499cc354236af3e58d08a926827c0551"
+    },
+    {
+      "version": "2.20.3",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.20.3.tar.gz",
+      "zip": "isilon_usage-2.20.3.zip",
+      "size_bytes": 3407324,
+      "sha256": "4f349256b4833ae12ffb0db19916613e9316c027e9ede7533598b733f28f6920",
+      "sha256_zip": "54e74534df3892a333040c209640244efd6cc7b259a350cafb75ca8272e32c07"
+    },
+    {
+      "version": "2.20.2",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.20.2.tar.gz",
+      "zip": "isilon_usage-2.20.2.zip",
+      "size_bytes": 3406237,
+      "sha256": "3010b7cc51544a63bd717e54176fa492b348e06b1e6d94d5e0b3349bd62bdb02",
+      "sha256_zip": "dde113196e91fdd29d117f9942cb09e0fdc05c1d74b66b2baeda2970f2be58e0"
+    },
+    {
+      "version": "2.20.1",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.20.1.tar.gz",
+      "zip": "isilon_usage-2.20.1.zip",
+      "size_bytes": 3405680,
+      "sha256": "b61abd9f42ab3bc3eb76c76d65a32a90cc7f2c14f9e142476176346f91e0303d",
+      "sha256_zip": "53c83ec2fb8c02100c2e82c5f4958709e94f695c45d39ce384eac14c7ae72b63"
+    },
+    {
+      "version": "2.20.0",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.20.0.tar.gz",
+      "zip": "isilon_usage-2.20.0.zip",
+      "size_bytes": 3405018,
+      "sha256": "6b3ce2ed26ae2e9c5e7bd223cacc32e53b1f175772a72a29b0a2bff17c203f03",
+      "sha256_zip": "3a010bcc6ba055787774813149c1fb0c1fd6bd1edf7031c813c2048a5592728f"
+    },
+    {
+      "version": "2.19.0",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.19.0.tar.gz",
+      "zip": "isilon_usage-2.19.0.zip",
+      "size_bytes": 3396314,
+      "sha256": "b956384662b7f566e2496e31644086a3d305eb23004fbd3c69bf2e785ee56e29",
+      "sha256_zip": "d29efce5e8ccd66ca57f8de5f97533bcb86bdaa06d467a0afaad9e7f27abc9b1"
+    },
+    {
+      "version": "2.18.1",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.18.1.tar.gz",
+      "zip": "isilon_usage-2.18.1.zip",
+      "size_bytes": 3385825,
+      "sha256": "88263744a826b2ccede454e99b48255b5cb4ae747793de8e961d8ae5520489d7",
+      "sha256_zip": "183f70c7483ef61ac641309326f295933022057a1a0bf573338de9c574144fb8"
+    },
+    {
+      "version": "2.18.0",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.18.0.tar.gz",
+      "zip": "isilon_usage-2.18.0.zip",
+      "size_bytes": 3383236,
+      "sha256": "5c6c1e1f237715db37273d2a9859cd0242ff7d4637b02e21ede99e8838650ba8",
+      "sha256_zip": "f7cd2e9119dec54538d6c1a6e0f43179f6c0fc495f68336cbea51e5e412ca5ad"
+    },
+    {
+      "version": "2.17.0",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.17.0.tar.gz",
+      "zip": "isilon_usage-2.17.0.zip",
+      "size_bytes": 3364935,
+      "sha256": "b207959fb323611b5b8f114a198603a59f5e3d217b2051c1f861bd9bfc132456",
+      "sha256_zip": "9eebe3f1dfc98cfd8ce57472e1e30e3868f34af5bc7244e94718b7be3cc3bfc0"
+    },
+    {
+      "version": "2.16.1",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.16.1.tar.gz",
+      "zip": "isilon_usage-2.16.1.zip",
+      "size_bytes": 3335498,
+      "sha256": "a7117a559ebb071d1f632fc12f351e5dbf7723243957f9955f9aed9b467ae2ad",
+      "sha256_zip": "a5e460175c897faba241fc2c8eeed403d4291145b63919b7faf8741b0981bbd4"
+    },
+    {
+      "version": "2.16.0",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.16.0.tar.gz",
+      "zip": "isilon_usage-2.16.0.zip",
+      "size_bytes": 3328415,
+      "sha256": "cb383160d13a80a90a6bcb74991fd28c6cf9b061d8fbc053fbe70f36828a414a",
+      "sha256_zip": "4b1aae978e62db95298e36088759a9ee7f545a3122611c47613a7084da167a55"
+    },
+    {
+      "version": "2.15.0",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.15.0.tar.gz",
+      "zip": "isilon_usage-2.15.0.zip",
+      "size_bytes": 3318840,
+      "sha256": "2e3a95c5b3ea49f0c7216b629c0fe01e2ce9e6ffa37f6882ee1fc970af6fce9b",
+      "sha256_zip": "aab44d88e3816f9f060adb2cca2ea1df8c581d5cdd037bf9a352f9678e3dd983"
+    },
+    {
+      "version": "2.14.0",
+      "python": "Python 3.6+",
+      "tar_gz": "isilon_usage-2.14.0.tar.gz",
+      "zip": "isilon_usage-2.14.0.zip",
+      "size_bytes": 3291481,
+      "sha256": "3eaefbb1064be07d0b6221a5885561abb270bee8a0cae121aa4e58ce20094d3d",
+      "sha256_zip": "57482789a5cb4fe229896a7c8b5ca1091168cecb8073e7d77dfeb4b1817dd726"
+    },
     {
       "version": "2.13.0",
       "python": "Python 3.6+",

@@ -179,7 +179,7 @@ input[type=checkbox],input[type=radio]{ accent-color:var(--accent); width:16px; 
 .badge{ display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:6px; font-size:12.5px; font-weight:500;
   border:1px solid transparent; white-space:nowrap; background:var(--panel2); color:var(--text); }
 .badge.discovering,.badge.sizing,.b-scan{ background:#E4E3EE; color:#3A3863; }
-.badge.done,.b-online{ background:var(--ok-weak); color:var(--ok); }
+.badge.done,.badge.found,.b-online{ background:var(--ok-weak); color:var(--ok); }
 .badge.paused{ background:var(--warn-chip); color:var(--warn-ink); }
 .badge.error,.b-offline{ background:var(--danger-weak); color:var(--danger); }
 .legend{ display:flex; gap:14px; flex-wrap:wrap; font-size:13px; color:var(--muted); margin-top:6px; }
@@ -500,8 +500,8 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         </select></label>
       <label style="display:inline-flex; align-items:center; gap:5px;" title="깊이 접기(fold) — N까지만 디렉터리 상세를 저장하고 그 아래는 용량만 합산합니다(합계는 정확). 0=전체 상세. 비우면 각 노드의 설정값(기본 4)을 사용. ‘오토튜닝’ 선택 시에는 노드 설정값을 씁니다.">깊이(fold)
         <input id="scanAllFold" class="inp" type="number" min="0" max="100" step="1" placeholder="노드설정" style="width:72px; padding:3px 6px;"></label>
-      <span class="sub">진행 중 노드:</span>
-      <label style="display:inline-flex; align-items:center; gap:5px;"><input type="radio" name="scanAllBusy" value="skip" checked> 안 하는 노드만</label>
+      <span class="sub" title="엣지는 경로가 다르면 스캔을 함께 돌립니다(2.18.0) — 다시 스캔할 경로(그 노드의 마지막 경로)를 이미 스캔 중인 노드만 해당합니다">그 경로를 스캔 중인 노드:</span>
+      <label style="display:inline-flex; align-items:center; gap:5px;"><input type="radio" name="scanAllBusy" value="skip" checked> 건너뜀</label>
       <label style="display:inline-flex; align-items:center; gap:5px;"><input type="radio" name="scanAllBusy" value="restart"> 멈추고 다시 시작</label>
       <span class="sub" id="scanAllMsg"></span>
     </div>
@@ -554,6 +554,17 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       </table>
     </div>
     <div class="sub" id="foNote" style="margin-top:8px;"></div>
+  </div>
+  <div class="card" style="margin-bottom:14px;">
+    <h2>내용 점검 <span class="sub" style="font-weight:400;">— 법인마다 마지막으로 끝난 점검의 수(확장자가 말하는 형식과 실제 내용이 같은지)</span></h2>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>법인</th><th>지역</th><th>마지막 점검</th><th>방식</th><th class="num">점검함</th><th class="num">의심</th>
+          <th class="num">암호화 의심</th><th class="num">내용 불일치</th><th class="num">손상</th><th class="num">암호 걸림</th></tr></thead>
+        <tbody id="foChecks"><tr><td colspan="10" class="sub">불러오는 중…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="sub" style="margin-top:8px;">의심 = 암호화 의심 + 내용 불일치 + 손상. 파일 목록과 경로는 엣지의 ‘내용 점검’ 화면에서 봅니다(포탈에는 수만 모읍니다).</div>
   </div>
   <div class="card">
     <h2>찾는 이름별 합계 <span class="sub" style="font-weight:400;">— 전체 법인</span></h2>
@@ -1445,7 +1456,7 @@ function showTempPasswordNotice(){
     +'<div style="font-size:13.5px;line-height:1.6;">노드 설정과 되돌릴 수 없는 작업(노드 등록·삭제·업그레이드 설치 등)에는 비밀번호가 필요합니다.<br>'
     +'포탈 서버의 아래 파일에서 임시 비밀번호를 확인하세요:<br>'
     +'<code style="display:inline-block;margin:6px 0;padding:4px 8px;background:#F0EEE6;border-radius:6px;word-break:break-all;">'+escAttr(_opInfoPath||"실행 폴더/portal_info.MD")+'</code><br>'
-    +'로그인 후 <b>설정 → 보안·감사 → 접속 보안</b>에서 새 비밀번호로 바꾸면 이 안내가 사라집니다.<br>'
+    +'로그인 후 <b>노드·설정 → 계정 · 보안 → 접속 보안</b>에서 새 비밀번호로 바꾸면 이 안내가 사라집니다.<br>'
     +'<span class="sub">잊었을 때(포탈 서버에서): <code>python3 -m isilon_usage reset-password --portal --data-dir &lt;포탈 데이터 폴더&gt;</code></span></div>'
     +'<div style="margin-top:12px;text-align:right;"><button type="button" id="pOpTempNoticeOk">확인</button></div></div>';
   // 키보드: 대화상자 역할·확인 버튼에 포커스·Tab 은 안에서만·Esc 로 닫기(엣지 안내와 같은 동작)
@@ -1626,7 +1637,7 @@ function show(v){
   document.querySelectorAll(".navbtn").forEach(b=>b.classList.toggle("active", b.dataset.view===v));
   updateLoginUI(); }
 document.querySelectorAll(".navbtn").forEach(b=>b.addEventListener("click",()=>show(b.dataset.view)));
-// 설정 하위 탭(설치·구성 / 업그레이드 / 노드 관리 / 보안·감사)
+// 노드·설정 하위 탭(노드 관리 / 계정 · 보안 / 자동 업그레이드 / 모니터링 · 백업 / 일반 / About)
 function showSub(id){
   document.querySelectorAll("#view-nodes .subpane").forEach(p=>p.classList.toggle("active", p.id===id));
   document.querySelectorAll("#view-nodes .stab").forEach(b=>b.classList.toggle("active", b.dataset.pane===id));
@@ -2005,7 +2016,7 @@ function _foRootRows(r){
   const rs=r.roots||[];
   if(!rs.length) return `<div class="sub">이 법인은 아직 이름으로 파일을 찾은 스캔이 없습니다. 엣지의 ‘새 스캔·진행’에서 찾을 이름을 적고 스캔하면 여기에 모입니다.</div>`;
   return rs.map(x=>{
-    const st=x.status==="done"?(x.complete?"끝남":"끝남(일부만 찾음)")
+    const st=(x.status==="done"||x.status==="found")?(x.complete?"끝남":"끝남(일부만 찾음)")
       :(x.status==="paused"?"멈춤":(x.status==="error"?"오류":("찾는 중"+(x.pct!=null?" "+Math.floor(x.pct)+"%":""))));
     const names=(x.patterns||[]).map((p,i)=>`<span class="pill mono" translate="no" title="${escAttr(_foPat(p))}">${_he(_foPat(p))} <b>${fmtNum((x.n||[])[i]||0)}</b></span>`).join(" ");
     const ponly=(x.patterns||[]).length===1&&x.patterns[0]==="*";
@@ -2034,8 +2045,25 @@ function _foRefocus(k){
   const el=[...document.querySelectorAll("#view-finds [data-"+k[0]+"]")].find(x=>x.dataset[k[0]]===k[1]);
   if(el) el.focus();
 }
+const CK_DEPTH={quick:"빠르게", spread:"앞·가운데·끝", deep:"압축은 끝까지"};
+function renderChecks(j){            // 내용 점검(2.14.0) — 엣지가 보낸 마지막 점검의 수만 보인다
+  const tb=$("foChecks"); if(!tb) return;
+  const rows=(j.nodes||[]).filter(r=>r.check && (r.check.at || r.check.running))
+    .sort((a,b)=>((b.check.suspect||0)-(a.check.suspect||0)) || String(a.id).localeCompare(String(b.id)));
+  const num=(v,red)=>`<td class="num"${v&&red?' style="color:var(--danger); font-weight:600;"':""}>${v==null?"—":fmtNum(v)}</td>`;
+  tb.innerHTML=rows.length?rows.map(r=>{
+    const c=r.check, h=_edgeHref(r), href=h==="#"?"#":h+"#check";
+    const when=c.at?fmtClock(c.at):"—";
+    return `<tr><td style="white-space:nowrap;" translate="no"><a class="link" href="${escAttr(href)}" target="_blank" rel="noopener" title="엣지의 ‘내용 점검’ 화면 열기">${_he(r.id)}</a></td>
+      <td>${_he(r.region||"")}</td>
+      <td style="white-space:nowrap;">${when}${c.running?' <span class="badge sizing">점검 중</span>':""}${r.stale?' <span class="sub">(연결 끊김 — 마지막 값)</span>':""}</td>
+      <td style="white-space:nowrap;">${c.at?(_he(CK_DEPTH[c.depth]||"")+" · "+(c.sample?("확장자마다 "+fmtNum(c.sample)+"개"):"전부")):"—"}</td>
+      ${num(c.checked)}${num(c.suspect,true)}${num(c.enc,true)}${num(c.mis)}${num(c.dmg,true)}${num(c.lock)}</tr>`; }).join("")
+    : '<tr><td colspan="10" class="sub">아직 내용 점검을 한 법인이 없습니다. 엣지의 ‘내용 점검’ 화면에서 폴더를 골라 시작합니다(2.14.0 이상).</td></tr>';
+}
 function renderFinds(){
   const j=_fo; if(!j) return;
+  renderChecks(j);
   const fk=_foFocusKey();
   const t=j.totals||{}, st=t.states||{};
   $("foKNodes").textContent=fmtNum(t.nodes||0)+"곳";
@@ -2185,6 +2213,7 @@ function scanElapsed(n){ const rn=n&&n.running; if(!rn) return 0;   // 진행 �
 function scanProgress(r){   // 루트별 스캔 단계/진행률
   if(!r) return "";
   if(r.status==="done") return "✅ 완료";
+  if(r.status==="found") return "✅ 찾기 끝남";   // 찾기만(2.19.0) — 용량은 세지 않은 스캔
   if(r.status==="paused") return "⏸ 일시정지";
   if(r.status==="error") return "⚠ 오류";
   if(r.phase==="sizing"){ const t=r.total_dirs||0,p=r.processed_dirs||0; return "📦 집계 "+(t?Math.round(p/t*100):0)+"% ("+fmtNum(p)+"/"+fmtNum(t)+")"; }
@@ -2331,7 +2360,7 @@ function renderPortalDash(){
         +(r.eta_at?(" · 남은 약 "+fmtDur(etaLeft(r.eta_at))+" · 완료 예상 "+fmtEtaAt(r.eta_at)):"")):"";
       const fsTxt=r.fs_total_bytes?(" of "+fmtBytes(r.fs_total_bytes)+" ("+Math.round((r.fs_used_bytes||0)/r.fs_total_bytes*100)+"%)"):"";
       return `<tr class="rr-${idx}" style="display:${_openNodeRows.has(n.id)?"table-row":"none"}; background:#FFFFFF;"><td></td>
-        <td colspan="8" class="sub mono">📁 ${escAttr(r.root_path)} — 조사 ${fmtBytes(r.capacity_bytes!=null?r.capacity_bytes:r.scanned_bytes)}${(r.capacity_scan_id!=null&&r.capacity_scan_id!==r.scan_id)?(" (마지막 완료 기준 · 최신 스캔 "+fmtBytes(r.scanned_bytes)+")"):(r.capacity_partial?" (부분 값)":"")}${r.capacity_depth_limit?(" · 깊이 "+fmtNum(r.capacity_depth_limit)+"까지만"):""}${r.capacity_error_dirs?(" · 읽기 오류 "+fmtNum(r.capacity_error_dirs)+"건 미포함"):""}${r.nested_in?(" · ⊂ "+escAttr(r.nested_in)+" 에 포함(합계 제외)"):""}${r.excluded_from?(" · "+escAttr(r.excluded_from)+" 스캔이 제외한 폴더를 따로 스캔(합계에 포함)"):""} · fs ${fmtBytes(r.fs_used_bytes)}${fsTxt} · ${scanProgress(r)}${startTxt}${r.finished_at?(" · 완료 "+ago(r.finished_at)):(r.updated_at?(" · 갱신 "+ago(r.updated_at)):"")}</td></tr>`;
+        <td colspan="8" class="sub mono">📁 ${escAttr(r.root_path)} — 조사 ${r.capacity_none?"세지 않음(찾기만)":fmtBytes(r.capacity_bytes!=null?r.capacity_bytes:r.scanned_bytes)}${(r.capacity_scan_id!=null&&r.capacity_scan_id!==r.scan_id)?(" (마지막 완료 기준 · 최신 스캔 "+(r.find_only?"찾기만":fmtBytes(r.scanned_bytes))+")"):(r.capacity_partial&&!r.capacity_none?" (부분 값)":"")}${r.capacity_depth_limit?(" · 깊이 "+fmtNum(r.capacity_depth_limit)+"까지만"):""}${r.capacity_error_dirs?(" · 읽기 오류 "+fmtNum(r.capacity_error_dirs)+"건 미포함"):""}${r.nested_in?(" · ⊂ "+escAttr(r.nested_in)+" 에 포함(합계 제외)"):""}${r.excluded_from?(" · "+escAttr(r.excluded_from)+" 스캔이 제외한 폴더를 따로 스캔(합계에 포함)"):""} · fs ${fmtBytes(r.fs_used_bytes)}${fsTxt} · ${scanProgress(r)}${startTxt}${r.finished_at?(" · 완료 "+ago(r.finished_at)):(r.updated_at?(" · 갱신 "+ago(r.updated_at)):"")}</td></tr>`;
     }).join("");
     const outdated = j.version && n.version && _verCmp(n.version, j.version) < 0;   // 숫자 비교(1.99.9 < 1.99.10), 더 새 엣지는 구버전 아님
     const verBadge = n.version
@@ -2515,7 +2544,7 @@ async function scanAllNodes(){
     + "• 엔진: "+engLabel+"\n"
     + "• 깊이(fold): "+foldLabel+(auto&&fold!==null?" (오토튜닝은 노드 설정값 사용)":"")+"\n"
     + "• 한 파일시스템(-x): "+(ofs?"적용":"미적용")+"\n"
-    + "• 진행 중 노드: "+(restart?"멈추고 다시 시작":"건너뜀(작업 안 하는 노드만)")+"\n\n"
+    + "• 그 경로를 이미 스캔 중인 노드: "+(restart?"그 스캔을 멈추고 다시 시작":"건너뜀")+" (다른 경로를 스캔 중인 노드는 함께 시작합니다)\n\n"
     + ((engine==="pscan"||auto)?("ℹ pscan(멀티프로세스)은 1단계 폴더까지 결과를 보여 주고, 멈추면 끝난 작업까지 남아 재개 때 이어집니다(엣지 1.99.50 이상)"+(auto?"(오토튜닝이 pscan 을 고를 수 있음)":"")+".\n"):"")
     + (restart?"⚠ ‘멈추고 다시 시작’은 진행 중 스캔을 멈추고 새로 시작합니다(멈춘 스캔의 이어하기 대신 처음부터).\n":"")
     + "\n시작할까요?";

@@ -179,7 +179,7 @@ input[type=checkbox],input[type=radio]{ accent-color:var(--accent); width:16px; 
 .badge{ display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:6px; font-size:12.5px; font-weight:500;
   border:1px solid transparent; white-space:nowrap; background:var(--panel2); color:var(--text); }
 .badge.discovering,.badge.sizing,.b-scan{ background:#E4E3EE; color:#3A3863; }
-.badge.done,.b-online{ background:var(--ok-weak); color:var(--ok); }
+.badge.done,.badge.found,.b-online{ background:var(--ok-weak); color:var(--ok); }
 .badge.paused{ background:var(--warn-chip); color:var(--warn-ink); }
 .badge.error,.b-offline{ background:var(--danger-weak); color:var(--danger); }
 .legend{ display:flex; gap:14px; flex-wrap:wrap; font-size:13px; color:var(--muted); margin-top:6px; }
@@ -442,6 +442,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <button class="navbtn" data-group="scan" data-view="throughput">처리량</button>
   <button class="navbtn" data-group="explore" data-view="analysis">디렉터리 분석</button>
   <button class="navbtn" data-group="explore" data-view="found">찾은 파일</button>
+  <button class="navbtn" data-group="explore" data-view="check">내용 점검</button>
   <button class="navbtn" data-group="report" data-view="report">분석 리포트</button>
   <button class="navbtn" data-group="report" data-view="trends">추세·비교</button>
   <button class="navbtn" data-group="tools" data-view="depth">대상 분석</button>
@@ -459,6 +460,148 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     ⚠ <b>스캔 진행 중</b> — 폴더별 용량(하위 포함)은 2단계(용량 집계)에서 한꺼번에 계산돼, 지금은 <b>0 이거나 일부만</b>
     보입니다. 스캔이 <b>완료</b>되면 정확한 값으로 바뀝니다.
   </div>
+</div>
+
+<!-- 내용 점검(2.14.0) — 확장자가 말하는 형식과 실제 내용이 같은지. 스캔과 따로 도는 작업(폴더 하나를 골라 시작) -->
+<div class="wrap view" id="view-check" style="display:none;">
+  <h1 class="page-title">내용 점검</h1>
+  <p class="page-desc">정한 폴더의 파일을 열어, 확장자가 말하는 형식과 실제 내용이 같은지 봅니다. 결과는 확장자마다 전체 가운데 몇 개가 의심스러운지로 남습니다.</p>
+  <div class="card" id="ckRunCard" style="display:none; margin-bottom:16px;" role="status"></div>
+  <details class="card" id="ckFormCard" style="margin-bottom:16px;" open>
+    <summary style="cursor:pointer; font-family:var(--serif); font-size:19px;">새 점검 시작</summary>
+    <div style="display:flex; flex-direction:column; gap:20px; margin-top:16px;">
+      <div class="scan-step">
+        <label for="ckPath" class="step-title"><span class="stepno">1</span>점검할 폴더</label>
+        <span style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <input id="ckPath" class="mono setinput" style="flex:1 1 280px; min-width:0; min-height:44px; font-size:14px;" placeholder="경로 입력 또는 '찾아보기'로 선택" />
+          <button type="button" class="dirbtn" data-target="ckPath" title="폴더 탐색으로 선택" style="min-height:44px;">찾아보기</button>
+        </span>
+        <div class="sub">하위 폴더를 모두 봅니다. 스캔의 제외 규칙을 그대로 따르고, 심볼릭 링크는 따라가지 않습니다.</div>
+      </div>
+      <div class="scan-step">
+        <div class="step-title" id="ckDepthLbl"><span class="stepno">2</span>얼마나 깊이 볼까</div>
+        <div id="ckDepths" role="group" aria-labelledby="ckDepthLbl" class="methods">
+          <button type="button" class="method" data-ckdepth="quick"><span class="mdot"></span><span><b>빠르게</b><span class="mdesc">파일마다 앞 4KB만 읽습니다. 형식 표지와, 글이어야 할 파일이 글인지를 봅니다.</span></span></button>
+          <button type="button" class="method" data-ckdepth="spread"><span class="mdot"></span><span><b>앞·가운데·끝</b><span class="mdesc">세 군데를 읽고, 압축·문서의 목차와 끝 표지도 봅니다. 잘린 파일과 암호 걸린 파일을 더 잡지만 읽는 횟수가 늘어납니다.</span></span></button>
+          <button type="button" class="method" data-ckdepth="deep"><span class="mdot"></span><span><b>압축은 끝까지</b><span class="mdesc">위에 더해 gz·bz2·xz·zip 을 끝까지 풀어 봅니다(gzip -t 와 같은 확인). 큰 파일은 오래 걸립니다.</span></span></button>
+        </div>
+      </div>
+      <div class="scan-step">
+        <div class="step-title" id="ckAmountLbl"><span class="stepno">3</span>얼마나 많이 볼까</div>
+        <div id="ckAmounts" role="group" aria-labelledby="ckAmountLbl" class="methods">
+          <button type="button" class="method" data-ckamount="all"><span class="mdot"></span><span><b>전부</b><span class="mdesc">모든 파일을 봅니다.</span></span></button>
+          <button type="button" class="method" data-ckamount="sample"><span class="mdot"></span><span><b>확장자마다 일부만</b><span class="mdesc">먼저 이름만 훑어 확장자마다 수를 세고, 무작위로 골라 비율을 빨리 봅니다. 수천만 개인 폴더에 맞습니다.</span></span></button>
+        </div>
+        <label id="ckSampleRow" class="sub" style="display:none; align-items:center; gap:8px;">확장자마다 볼 수
+          <select id="ckSample" class="optsel"></select></label>
+      </div>
+      <details class="scan-step" id="ckAdv">
+        <summary style="cursor:pointer; font-weight:600;">자세한 설정</summary>
+        <div class="setgrid" style="margin-top:12px;">
+          <label class="sub" style="display:flex; flex-direction:column; gap:6px;">끝까지 풀 압축의 크기 상한
+            <select id="ckCap" class="optsel"></select></label>
+          <label class="sub" style="display:flex; flex-direction:column; gap:6px;">동시 작업 수
+            <input id="ckWorkers" type="number" min="1" class="setinput" /></label>
+          <label class="sub" style="display:flex; flex-direction:column; gap:6px;">1초에 몇 개까지(0 = 제한 없음)
+            <input id="ckRate" type="number" min="0" value="0" class="setinput" /></label>
+        </div>
+        <div class="sub" style="margin-top:14px;" id="ckKindsLbl">볼 종류</div>
+        <div id="ckKinds" role="group" aria-labelledby="ckKindsLbl" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;"></div>
+        <label style="display:flex; align-items:center; gap:8px; margin-top:12px;"><input type="checkbox" id="ckUnknown" checked />
+          <span>규칙이 없는 확장자도 내용 보기 <span class="sub">— 암호문처럼 보이는지만 봅니다</span></span></label>
+        <div class="sub" id="ckToolNote" style="margin-top:10px;"></div>
+      </details>
+      <div style="padding:12px 14px; border-radius:10px; background:var(--warn-weak); color:var(--warn-ink);">
+        <b>이 점검은 파일 내용을 읽습니다.</b> 이름과 크기만 보는 스캔보다 느리고, NAS 설정에 따라 파일의 접근 시각이 바뀔 수 있습니다. 파일을 고치거나 지우지는 않습니다.
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:10px 14px; align-items:center;">
+        <button type="button" class="primary" id="ckStart" style="min-height:44px;">점검 시작</button>
+        <span class="sub">로그인한 사람만 시작할 수 있습니다. 도는 동안 멈춤·이어 하기가 됩니다.</span>
+      </div>
+      <div class="sub" id="ckReportNote"></div>
+      <div class="sub err" id="ckFormMsg" role="alert"></div>
+    </div>
+  </details>
+  <div id="ckResult" style="display:none;">
+    <div class="card" style="margin-bottom:16px;">
+      <div id="ckResHead"></div>
+      <div class="kpis" id="ckTiles" style="margin-top:14px; margin-bottom:0; grid-template-columns:repeat(auto-fit, minmax(170px,1fr));"></div>
+      <div class="sub" id="ckResNote" style="margin-top:12px;"></div>
+    </div>
+    <div class="card" style="margin-bottom:16px;">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:6px 12px;">
+        <h2 style="margin:0;">확장자별 <span class="sub">— 줄을 누르면 아래 목록이 그 확장자로 좁혀집니다</span></h2>
+        <label class="sub" style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="ckOnlySus" /> 의심·암호 걸림이 있는 확장자만</label>
+      </div>
+      <div style="overflow-x:auto; margin-top:10px;">
+        <table id="ckExtTable">
+          <thead><tr><th>확장자</th><th>종류</th><th class="num">전체</th><th class="num">점검함</th><th class="num">정상</th>
+            <th class="num">암호화 의심</th><th class="num">내용 불일치</th><th class="num">손상</th><th class="num">암호 걸림</th>
+            <th class="num">못 읽음</th><th class="num" title="규칙이 없는 확장자 가운데 내용이 암호문처럼 보이는 것 — 의심에 넣지 않습니다">암호문처럼 보임</th><th class="num">의심 비율</th></tr></thead>
+          <tbody id="ckExtRows"></tbody>
+        </table>
+      </div>
+      <div style="margin-top:10px;"><button type="button" id="ckExtMore" style="display:none;"></button></div>
+      <div class="sub" style="margin-top:10px;"><b>의심</b> = 암호화 의심 + 내용 불일치 + 손상. <b>암호 걸림</b>은 사람이 암호를 건 압축·문서일 수 있어 의심에 넣지 않고 따로 셉니다. 규칙이 없는 확장자는 ‘정상’ 칸이 “암호문처럼 보이지 않음”이라는 뜻입니다.</div>
+    </div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(320px,1fr)); margin-bottom:16px;">
+      <div class="card">
+        <h2>의심 파일이 몰린 폴더</h2>
+        <div style="overflow-x:auto;"><table>
+          <thead><tr><th>폴더</th><th class="num">의심</th><th class="num">폴더의 파일</th><th class="num">비율</th></tr></thead>
+          <tbody id="ckFolderRows"></tbody></table></div>
+        <div class="sub" id="ckFolderNote" style="margin-top:8px;"></div>
+      </div>
+      <div class="card">
+        <h2>의심 파일이 마지막으로 바뀐 때</h2>
+        <div id="ckHours"></div>
+        <div class="sub" style="margin-top:8px;">짧은 시간에 한꺼번에 바뀌었으면 사람이 한 일이 아닐 가능성이 큽니다. 이 그림은 의심 파일의 수정 시각만 모은 것입니다(이 브라우저의 시각).</div>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:16px;">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 12px;">
+        <h2 style="margin:0;">의심 파일 목록</h2>
+        <a id="ckCsv" class="link" href="#" style="font-weight:600;">목록 내려받기(CSV)</a>
+      </div>
+      <div id="ckChips" role="group" aria-label="판정으로 거르기" style="display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 6px;"></div>
+      <div id="ckFilters" style="display:flex; flex-wrap:wrap; gap:6px; min-height:0;"></div>
+      <div style="overflow-x:auto; margin-top:8px;">
+        <table>
+          <thead><tr><th>경로</th><th>판정</th><th>왜</th><th class="num">크기</th><th>수정한 때</th></tr></thead>
+          <tbody id="ckListRows"></tbody>
+        </table>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin-top:10px;">
+        <button type="button" id="ckPrev">이전</button><button type="button" id="ckNext">다음</button>
+        <span class="sub" id="ckListNote"></span>
+      </div>
+    </div>
+  </div>
+  <div class="card" id="ckRunsCard" style="margin-bottom:16px;">
+    <h2>점검 기록 <span class="sub">— 점검할 때마다 한 줄씩 남습니다</span></h2>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead><tr><th>점검한 때</th><th>폴더</th><th>방식</th><th class="num">점검함</th><th class="num">의심</th><th class="num">지난번보다</th>
+          <th class="num">암호 걸림</th><th>많이 늘어난 확장자</th><th></th></tr></thead>
+        <tbody id="ckRunRows"><tr><td colspan="9" class="sub">불러오는 중…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="sub" style="margin-top:8px;">의심이 지난번보다 늘면 스캔 완료 알림과 같은 설정(웹훅·메일)으로 알립니다. 포탈에는 법인마다 마지막 점검의 수만 모읍니다.</div>
+  </div>
+  <details class="card" id="ckRulesCard">
+    <summary style="cursor:pointer; font-family:var(--serif); font-size:19px;">판정 규칙과 한계</summary>
+    <div class="sub" style="margin:12px 0;">널리 알려진 형식은 파일 맨 앞에 정해진 바이트(표지)가 있습니다. 글 파일은 표지가 없어서 내용이 글로 읽히는지를 봅니다. 압축은 끝까지 풀어 봐야 온전한지 알 수 있습니다.</div>
+    <div style="overflow-x:auto;"><table>
+      <thead><tr><th>맞는 내용</th><th>확장자</th><th>근거</th></tr></thead>
+      <tbody id="ckRuleRows"><tr><td colspan="3" class="sub">펼치면 불러옵니다.</td></tr></tbody></table></div>
+    <ul class="sub" style="margin:12px 0 0; padding-left:18px; line-height:1.7;">
+      <li>‘의심’은 확장자가 말하는 형식과 내용이 다르다는 뜻이며, 감염의 확정이 아닙니다. 사람이 이름만 바꾼 파일도 내용 불일치로 나옵니다.</li>
+      <li>글로 바꾼 암호문(base64 등)과, 표지는 그대로 두고 뒤쪽만 바꾼 이진 파일은 잡지 못합니다. ‘앞·가운데·끝’은 글 파일의 가운데·끝이 바뀐 것까지 봅니다.</li>
+      <li>이름은 .log 이지만 원래 이진인 파일(오라클 리두 로그, 카프카 세그먼트 등)은 손상으로 나옵니다. 그런 폴더는 스캔 제외 규칙에 넣으세요.</li>
+      <li>rar 는 표지만 봅니다. zstd·lz4·7z 를 끝까지 풀어 보려면 그 명령이 이 서버에 있어야 합니다(없으면 표지와 구조만 봅니다).</li>
+      <li>옛 오피스(doc·xls)·한글(hwp) 문서 자체의 암호는 알아내지 못합니다. 새 오피스(docx·xlsx·pptx)·PDF·zip·7z 의 암호는 알아냅니다.</li>
+    </ul>
+  </details>
 </div>
 
 <!-- 찾은 파일(2.1.0) — 스캔하면서 이름으로 찾은 파일의 목록(폴더별 묶음 → 줄 단위). 스캔 선택기는 공유 요소를 옮겨 쓴다 -->
@@ -881,9 +1024,16 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
           <label style="display:inline-flex; align-items:center; gap:5px;"><input type="checkbox" id="setNotifyStalled" /> 작업 중단 후
             <input type="number" id="setNotifyStallMin" min="1" max="1440" class="setinput" style="width:62px;" value="10" /> 분간 재시작 없을 때</label>
         </div>
+        <div class="sub" style="margin-top:12px; margin-bottom:4px;">내용 점검이 다 끝나면 — 엑셀 보고서(2.16)</div>
+        <div style="display:flex; gap:18px; flex-wrap:wrap; align-items:center;">
+          <label style="display:inline-flex; align-items:center; gap:5px;"><input type="checkbox" id="setCheckReportSave" /> 엑셀 보고서를 서버에 저장</label>
+          <label style="display:inline-flex; align-items:center; gap:5px;"><input type="checkbox" id="setCheckReportMail" /> 끝남 메일에 붙임 — 크기
+            <input type="number" id="setCheckReportMailMb" min="1" max="25" class="setinput" style="width:62px;" value="10" /> MB 까지</label>
+        </div>
+        <div class="sub" style="margin-top:4px;">저장하는 곳은 내보내기 폴더 아래의 content_check 폴더입니다(최근 60개만 남깁니다). 메일에 붙이는 보고서에는 의심 파일의 경로와 이름이 들어 있습니다.</div>
       </div>
 
-      <div data-scat="scan"><label style="display:block; margin-top:12px;">웹에서 스캔 허용 경로(mount_bases) — 한 줄에 하나, 비우면 전체 허용
+      <div data-scat="scan"><label style="display:block; margin-top:12px;">기본 경로(mount_bases) — 폴더 탐색기가 처음 여는 곳, 한 줄에 하나(스캔은 그 밖도 됩니다)
         <textarea id="setMounts" rows="3" class="setinput mono" style="width:100%; resize:vertical;"
                   placeholder="/mnt/isilon"></textarea>
       </label></div>
@@ -952,7 +1102,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <div class="sub" style="margin-bottom:6px;">예약 스캔(반복) — 기존에 스캔한 루트를 골라 “시작 + 반복주기”로 자동 스캔</div>
         <div id="schedLockMsg" style="display:none; margin-bottom:8px; padding:9px 12px; border-radius:8px; border:1px solid #7A3030; background:#F3E6E6; color:#8A0F0F; font-weight:700;">
           🔁 <b>반복 스캔이 켜져 있습니다</b> — 완료 후 자동 재시작이 도는 동안에는 예약 스캔을 설정할 수 없습니다.
-          <span style="font-weight:400;">반복을 끄려면 위 ‘전체 용량 관리 개요’에서 해당 스캔을 <b>‘중지’</b>하세요.</span>
+          <span style="font-weight:400;">반복을 끄려면 홈의 ‘진행 중인 스캔’(또는 ‘저장소별 현황’)에서 해당 스캔을 <b>‘중지’</b>하세요.</span>
         </div>
         <div id="schedFormWrap">
         <table><thead><tr><th>경로</th><th>반복주기</th><th>백엔드</th><th>켜짐</th><th></th></tr></thead>
@@ -1243,6 +1393,28 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <details class="scan-step" id="scanFind">
           <summary class="step-title"><span class="stepno">4</span>파일 찾기 <span class="sub" style="font-weight:400;">— 선택 · 이름이나 기간으로 · <span id="scanFindSum">찾지 않음</span></span></summary>
           <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
+            <!-- 찾기만(2.19.0) — 용량·폴더 집계 없이 파일만(이름이 맞은 파일만 확인한다). 결과는 같은 '찾은 파일' 화면에서 보고 지운다 -->
+            <label style="display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; cursor:pointer;">
+              <input type="checkbox" id="findOnly" style="margin-top:3px;" />
+              <span><b>찾기만 — 용량·폴더 집계 없이 파일만 빨리 찾기</b><br>
+                <span class="sub"><span>디렉터리 사용량·파일 크기 합계 같은 다른 집계를 모두 빼고, 이름(또는 기간)이 맞은 파일만 확인합니다.</span>
+                  <span>찾은 목록 보기·내려받기·지우기는 그대로 됩니다. 이 스캔으로는 용량·디렉터리 분석을 볼 수 없습니다.</span>
+                  <span>개발 서버(로컬 디스크)에서 같은 찾기가 약 3배 빨랐습니다 — NAS 에서는 재지 못했습니다.</span></span></span>
+            </label>
+            <!-- 찾으면 바로 지우기(2.20.0) — 찾기가 끝나면 찾은 목록 전체를 '찾은 파일 지우기'로 곧바로 지운다(시작 때 승인) -->
+            <div style="display:flex; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid var(--line); border-left:4px solid var(--danger); border-radius:8px;">
+              <label style="display:flex; align-items:flex-start; gap:8px; cursor:pointer;">
+                <input type="checkbox" id="findDeleteNow" style="margin-top:3px;" />
+                <span><b>찾으면 바로 지우기</b> <span class="sub" style="color:var(--danger);">— 되돌릴 수 없습니다</span><br>
+                  <span class="sub"><span>찾기가 끝나면 찾은 파일을 모두 곧바로 지웁니다(스캔 도중에는 지우지 않습니다 — 무엇을 지웠는지 목록에 남도록).</span>
+                    <span>‘찾은 파일 지우기’와 같은 검사를 거칩니다: 지우기 직전에 크기·수정 시각·소유자를 다시 보고, 링크·특수 파일·폴더는 지우지 않고, 줄마다 결과를 남깁니다.</span>
+                    <span>로그인과 설정의 ‘찾은 파일 지우기’ 켜기가 필요하고, 시작할 때 스캔 경로를 그대로 적어 승인합니다. 지울 수의 상한을 꼭 적습니다. 반복 스캔·기간만으로 찾기·목록 없이와는 함께 쓸 수 없습니다.</span></span></span>
+              </label>
+              <label class="sub" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:26px;">
+                <span>지울 수의 상한(꼭 적기)</span>
+                <input type="number" id="findDeleteMax" min="1" step="1" class="setinput" style="width:150px;" placeholder="예: 10000" />
+                <span>— 찾은 수가 이보다 많으면 지우지 않고 멈춥니다(직접 확인한 뒤 지웁니다).</span></label>
+            </div>
             <span class="sub">이름과 기간을 둘 다 적으면 <b>둘 다 맞는 파일만</b> 찾습니다. 한쪽만 적어도 됩니다.</span>
             <b style="font-size:13.5px;">이름으로</b>
             <label class="sub" for="findNames">찾을 이름 — 한 줄에 하나(비우면 이름은 따지지 않습니다)</label>
@@ -1316,6 +1488,8 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding-top:16px; border-top:1px solid var(--line);">
           <button id="startBtn" class="primary" style="min-height:46px; padding:0 22px; font-size:15px;">▶ 이 디렉터리 스캔 시작</button>
         </div>
+        <!-- 스캔이 돌고 있어도 다른 경로는 함께 시작할 수 있다(2.18.0) — 그때의 안내(_startRunNote 가 채운다) -->
+        <div class="sub" id="startRunNote" role="status" style="display:none; margin-top:-8px;"></div>
       </div><!-- /scanInputs -->
       <div id="startMsg" class="sub" style="margin-top:10px;"></div>
       <div id="lastScanNote" class="sub" style="margin-top:4px; opacity:.85;"></div>
@@ -1334,6 +1508,8 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <div id="autotuneResult" class="sub" style="margin-top:10px;"></div>
   </div>
 
+  <!-- 진행 패널이 따를 스캔(2.18.0) — 도는 스캔이 둘 이상일 때만 보인다(renderProgPick) -->
+  <div id="progPick" role="group" aria-label="진행 상황에 보일 스캔" style="display:none; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px;"></div>
   <!-- 진행 상태 -->
   <div class="grid cols-2" id="progressRow" style="margin-bottom:14px;">
     <div class="card">
@@ -1600,7 +1776,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <b>스캔이 도는 동안</b>에만 표시됩니다. 그래서 지금은 아래 <b>진단 이력(로그)</b>만 보입니다.
     <div class="sub" style="margin-top:6px;">· 지난 <b>시간당 처리량(TB/GB·파일·디렉터리)</b> 차트는 스캔이 없어도 볼 수 있습니다 →</div>
     <div style="margin-top:8px;"><button id="tsGoThroughput">📈 처리량 추이 보기</button>
-      <span class="sub" style="margin-left:8px;">새 스캔은 <b>Summary</b>의 '새 스캔 시작'에서.</span></div>
+      <span class="sub" style="margin-left:8px;"><span>새 스캔은</span> <b>스캔 → 새 스캔·진행</b><span>에서.</span></span></div>
   </div>
 
   <div id="tsResult" style="display:none;">
@@ -2104,7 +2280,7 @@ function showTempPasswordNotice(force) {
     + '<div style="font-size:13.5px;line-height:1.6;">설정과 되돌릴 수 없는 작업(삭제·정리·업그레이드 설치)에는 비밀번호가 필요합니다.<br>'
     + '서버의 아래 파일에서 임시 비밀번호를 확인하세요:<br>'
     + '<code style="display:inline-block;margin:6px 0;padding:4px 8px;background:#F0EEE6;border-radius:6px;word-break:break-all;">' + escHtml(_opInfoPath || "실행 폴더/info.MD") + '</code><br>'
-    + '로그인 후 <b>설정 → 작업 보호</b>에서 새 비밀번호로 바꾸면 이 안내가 사라집니다.<br>'
+    + '로그인 후 <b>설정 → 보안·연동 → 작업 보호</b>에서 새 비밀번호로 바꾸면 이 안내가 사라집니다.<br>'
     + '<span class="sub">잊었을 때(서버에서): <code>python3 -m isilon_usage reset-password --data-dir &lt;데이터 폴더&gt;</code></span></div>'
     + '<div style="margin-top:12px;text-align:right;"><button type="button" id="opTempNoticeOk">확인</button></div></div>';
   // 키보드로도 쓸 수 있게: 대화상자 역할·포커스를 확인 버튼으로·Tab 은 안에서만·Esc 로 닫기(2026-11 사용 흐름 점검 —
@@ -2413,7 +2589,7 @@ function renderCurrentDir() {
       `${all ? "" : ` · 상위 ${shown.length}개 표시${more > 0 ? `, 외 ${more}개` : ""}`}</div>` +
       shown.map(p => `<div style="font-size:12px; color:#141413; word-break:break-all; padding:1px 0;">• ${escHtml(p)}</div>`).join("");
   } else {
-    $("currentDir").textContent = (wd[0] || _lastCur) || (_lastStatus === "done" ? "✅ 스캔 완료" : "—");
+    $("currentDir").textContent = (wd[0] || _lastCur) || (_lastStatus === "done" ? "✅ 스캔 완료" : (_lastStatus === "found" ? "✅ 찾기 끝남" : "—"));
   }
 }
 let mountsLoaded = false;
@@ -2423,7 +2599,7 @@ let _hbRunning = false, _hbAgeBase = 0, _hbPollClientMs = null, _nextRefreshAt =
 let settingsLoaded = false;
 let currentRoot = null;
 let lastDetailScan = null;
-const statusKo = {discovering:"탐색중", sizing:"집계중", done:"완료", paused:"일시정지", error:"오류"};
+const statusKo = {discovering:"탐색중", sizing:"집계중", done:"완료", found:"찾기 끝남", paused:"일시정지", error:"오류"};
 
 // ---- 설정 보기/수정 ----
 let _setBase = null;   // 마지막으로 불러온 설정의 폼 값 — 저장할 때 바뀐 칸만 보낸다
@@ -2516,6 +2692,9 @@ async function loadSettings() {
     $("setNotifyError").checked = s.notify_on_error !== false;
     $("setNotifyStopped").checked = !!s.notify_on_stopped;
     $("setNotifyStalled").checked = !!s.notify_on_stalled;
+    $("setCheckReportSave").checked = s.check_report_save !== false;
+    $("setCheckReportMail").checked = s.check_report_mail !== false;
+    $("setCheckReportMailMb").value = s.check_report_mail_mb || 10;
     $("setNotifyStallMin").value = s.notify_stall_minutes || 10;
     // 질의응답(로컬 LLM) — 선택. 끄면 규칙 기반만.
     if ($("setAskLlm")) $("setAskLlm").checked = !!s.ask_llm_enabled;
@@ -2574,7 +2753,8 @@ async function loadSettings() {
      "schPath","schUnit","schEvery","schAt","schMonth","schDay","schBackend","schPathAdd","schAdd",
      "setLogPath","setEmail","setSmtpHost","setSmtpPort","setSmtpTls",
      "setSmtpUser","setSmtpPass","setSmtpFrom",
-     "setNotifyDone","setNotifyError","setNotifyStopped","setNotifyStalled","setNotifyStallMin"].forEach(id => { $(id).disabled = !j.editable; });
+     "setNotifyDone","setNotifyError","setNotifyStopped","setNotifyStalled","setNotifyStallMin",
+     "setCheckReportSave","setCheckReportMail","setCheckReportMailMb"].forEach(id => { $(id).disabled = !j.editable; });
 ["setFindNames","setFindCase","setFindMode","setFindAuto","setFindCountOnly","setFindDir","setFindDirCheck","setFindExportDir","setFindExportDirCheck","setFindDelete"].forEach(id => { if ($(id)) $(id).disabled = !j.editable; });
     // 서버 정보(읽기 전용)
     const sv = j.server || {};
@@ -3256,7 +3436,7 @@ async function loadAudit() {
 
 // 숫자 칸 검사 — 범위 밖·빈칸을 서버가 조용히 보정(70000→65535, 빈칸→기본값)해 '저장됨'으로 보이던 문제(2026-11 리뷰).
 // 저장하기 전에 어느 칸이 왜 안 되는지 알려 준다. (step 은 보지 않는다 — 1234ms 같은 값도 허용)
-const _SET_REQUIRED_NUM = ["setBatch", "setSample", "setTopN", "setRefresh", "setWorkers", "setRetention", "setSmtpPort"];
+const _SET_REQUIRED_NUM = ["setBatch", "setSample", "setTopN", "setRefresh", "setWorkers", "setRetention", "setSmtpPort", "setCheckReportMailMb"];
 function settingsNumberProblem() {
   for (const el of document.querySelectorAll('#settingsCard input[type="number"]')) {
     if (!el.id || el.disabled || el.offsetParent === null && !_SET_REQUIRED_NUM.includes(el.id)) continue;
@@ -3332,6 +3512,9 @@ function _collectSettingsPayload() {
     notify_on_error: $("setNotifyError").checked,
     notify_on_stopped: $("setNotifyStopped").checked,
     notify_on_stalled: $("setNotifyStalled").checked,
+    check_report_save: $("setCheckReportSave").checked,
+    check_report_mail: $("setCheckReportMail").checked,
+    check_report_mail_mb: parseInt($("setCheckReportMailMb").value) || 10,
     notify_stall_minutes: parseInt($("setNotifyStallMin").value) || 10,
     ask_llm_enabled: $("setAskLlm") ? $("setAskLlm").checked : false,
     ask_llm_endpoint: $("setAskLlmEp") ? $("setAskLlmEp").value.trim() : "",
@@ -3424,29 +3607,17 @@ async function loadMounts() {
 }
 
 // ---- 폴더 탐색 ----
-// 지정 경로(mount_bases) 밖을 한 번 컨펌하면, 이후 탐색은 계속 허용(매번 묻지 않음).
-let _browseOutsideOK = false;
-async function doBrowse(path, _confirmed) {
+// 지정 경로(mount_bases)는 처음 여는 기본 경로일 뿐 — 그 밖도 비밀번호 · 확인창 없이 탐색한다(2.20.3 · 2.20.4).
+async function doBrowse(path) {
   $("browseErr").textContent = "";
-  const useConfirm = _confirmed || _browseOutsideOK;
   const sq = _seqNext("browse");
   try {
     const p = new URLSearchParams();
     if (path) p.set("path", path);
-    if (useConfirm) p.set("confirm", "1");
     const url = "/api/browse" + (p.toString() ? ("?" + p.toString()) : "");
     const j = await (await fetch(url, {cache:"no-store", headers: {"X-Op-Token": _opToken()}})).json();
     if (!_seqIs("browse", sq)) return;
     if (!j.ok) {
-      if (j.reason === "outside_base") {
-        const base = (j.allowed || []).join(", ") || "지정 경로";
-        if (confirm("지정한 경로(" + base + ")를 벗어났습니다.\n이 경로로 계속 탐색할까요?")) {
-          _browseOutsideOK = true;          // 이후엔 자유 탐색
-          return doBrowse(path, true);
-        }
-        $("browseErr").textContent = "지정 경로 밖이라 탐색을 취소했습니다.";
-        return;
-      }
       // 서버 코드(not_a_directory 등)를 사람 말로(32회차 점검)
       const _bx = {not_a_directory: "폴더가 아니거나 없는 경로입니다", permission_denied: "읽을 권한이 없습니다", not_found: "없는 경로입니다"};
       $("browseErr").textContent = "탐색 실패: " + (_bx[j.reason] || j.reason || j.error || ""); return;
@@ -3477,28 +3648,36 @@ async function doBrowse(path, _confirmed) {
 function updateStartButton(runningCount) {
   const btn = $("startBtn");
   if (!btn) return;
-  const scanning = runningCount > 0;
-  if (scanning) {
-    btn.textContent = runningCount > 1 ? `● 스캔 중… (${runningCount})` : "● 스캔 중…";
-    btn.classList.add("scanning");
-    btn.disabled = true;
-  } else {
-    btn.textContent = "▶ 이 디렉터리 스캔 시작";
-    btn.classList.remove("scanning");
-    btn.disabled = !canScan || _startBusy;   // 시작 요청 중엔 1.5초 갱신이 버튼을 다시 켜지 않게(28회차 점검: 두 번 시작)
-  }
-  // 스캔 진행 중에는 「새 스캔 시작」 카드 전체를 숨긴다.
+  // 2.18.0 — 스캔이 돌고 있어도 다른 경로는 함께 시작할 수 있다. 서버는 원래 같은 경로만 막았고(예약 스캔도 그렇게 함께
+  // 돌았다), 한 번에 하나로 묶은 것은 이 화면뿐이었다 — 스캔이 하나라도 돌면 이 카드를 숨기고 단추를 '● 스캔 중…'으로 막았다.
+  // 같은 경로는 시작할 때 막는다(_scanRunningOn · 서버도 거부).
+  btn.textContent = deleteNowOn() ? "▶ 찾고 바로 지우기 시작" : (findOnlyOn() ? "▶ 파일만 찾기 시작" : "▶ 이 디렉터리 스캔 시작");
+  btn.classList.remove("scanning");
+  btn.disabled = !canScan || _startBusy;   // 시작 요청 중엔 1.5초 갱신이 버튼을 다시 켜지 않게(28회차 점검: 두 번 시작)
   const card = $("startCard");
-  if (card) card.style.display = scanning ? "none" : "block";
-  const bs = $("browseSection");
-  if (bs) bs.style.display = scanning ? "none" : "block";
-  const si = $("scanInputs");
-  if (si) si.style.display = scanning ? "none" : "flex";   // (세로 배치 — flex-direction:column 은 인라인 스타일)
+  if (card) card.style.display = "block";
   // '디렉터리 분석' 화면의 스캔 선택기는 스캔 중에도 항상 보이게 — 과거 회차(#번호)를 불러와 분석.
   const ssc = $("scanSelectCard");
   if (ssc) ssc.style.display = "flex";
   const tdr = $("trendDiffRow");
-  if (tdr) tdr.style.display = scanning ? "none" : "grid";
+  if (tdr) tdr.style.display = runningCount > 0 ? "none" : "grid";
+  _startRunNote();
+}
+// 도는 스캔이 있을 때 새 스캔 카드에 보이는 안내 — 함께 돌리면 어떻게 되는지(측정한 사실)와 같은 경로는 안 된다는 것
+function _startRunNote() {
+  const el = $("startRunNote");
+  if (!el) return;
+  const n = runningSet ? runningSet.size : 0;
+  const auto = $("optAutotune") && $("optAutotune").checked;
+  const sig = n + "|" + (auto ? 1 : 0);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  if (!n) { el.style.display = "none"; el.innerHTML = ""; return; }
+  el.style.display = "";
+  el.innerHTML = `<span>지금 도는 스캔:</span> <b style="color:var(--text)">${n}</b> — `
+    + `<span>다른 경로는 함께 시작할 수 있습니다(같은 경로는 그 스캔이 끝나거나 멈춘 뒤에).</span> `
+    + `<span>같은 서버에서 함께 돌리면 서버의 CPU 를 나눠 써서 스캔마다 느려지고, 모두 끝나는 시간도 차례로 돌릴 때보다 빠르지 않을 수 있습니다.</span>`
+    + (auto ? ` <span style="color:var(--warn)">‘자동 추천’의 측정도 도는 스캔과 섞여 정확하지 않습니다 — ‘빠르게’나 ‘꼼꼼하게’를 직접 고르길 권합니다.</span>` : "");
 }
 
 // ── 새 스캔 '방식' 선택(자동 추천/빠르게/꼼꼼하게) — 실제 값은 세부 옵션(엔진·오토튜닝)이 단일 소스 ──
@@ -3521,6 +3700,7 @@ function syncScanMethod() {
       + ($("optOFS") && $("optOFS").checked ? " · 한 파일시스템만" : "")
       + ($("optAutoRestart") && $("optAutoRestart").checked ? " · 완료 후 반복" : "");
   }
+  _startRunNote();
 }
 document.querySelectorAll("#scanMethods .method").forEach(b => b.addEventListener("click", () => {
   const m = b.dataset.method;
@@ -3533,21 +3713,21 @@ document.querySelectorAll("#scanMethods .method").forEach(b => b.addEventListene
 });
 syncScanMethod();
 
-// 서버가 'outside_base'(지정 경로 밖)를 주면 컨펌을 받는다. 진행이면 true.
-function confirmOutside(j) {
-  const base = (j.allowed || []).join(", ") || "지정 경로";
-  return confirm("지정한 경로(" + base + ")를 벗어났습니다.\n이 경로로 진행할까요?");
-}
-async function reqAutotune(path, confirmOut) {
+// 지정 경로(mount_bases) 밖도 확인창 없이 시작한다(2.20.4 — 사용자 요청). 서버도 더는 '지정 경로 밖' 신호를 주지 않는다.
+async function reqAutotune(path) {
   return (await fetch("/api/autotune/start", {
     method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({path, then_scan: true, confirm_outside: confirmOut, find: findSpec()}),
+    body: JSON.stringify({path, then_scan: true, find: findSpec()}),
   })).json();
 }
-async function reqScanStart(path, confirmOut) {
+let _delConfirm = null;   // 찾으면 바로 지우기(2.20.0) — 시작 직전에 적은 스캔 경로(승인). 시작 요청에만 쓰고 비운다
+async function reqScanStart(path) {
+  const _dn = deleteNowOn();
   return (await fetch("/api/scan/start", {
     method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify({
+      delete_after: _dn, delete_confirm: _dn ? _delConfirm : undefined,
+      delete_max: _dn ? (deleteNowMax() || undefined) : undefined,
       path,
       backend: $("optBackend").value,
       size_mode: $("optSize").value,
@@ -3557,7 +3737,7 @@ async function reqScanStart(path, confirmOut) {
       exclude: excludeRules(),
       mounts: optMountsValue(),
       find: findSpec(),            // 파일 찾기(이름이 없으면 false — 이번 스캔은 찾지 않는다)
-      confirm_outside: confirmOut,
+      find_only: findOnlyOn(),     // 찾기만(2.19.0) — 용량·폴더 집계 없이 파일만
     }),
   })).json();
 }
@@ -3661,6 +3841,21 @@ function findSpec() {
   if (ex.length) sp.exclude = ex;                 // 제외할 이름(2.12.0)
   return sp;
 }
+function deleteNowOn() {               // 폼에서 '찾으면 바로 지우기'(2.20.0)를 골랐는가 — 찾을 조건이 있을 때만
+  return !!($("findDeleteNow") && $("findDeleteNow").checked && findSpec());
+}
+function deleteNowMax() {              // 지울 수의 상한(비우면 null — 2.20.1 부터 꼭 적는다) — 숫자가 아니면 NaN(시작 전 검사가 막는다)
+  const v = $("findDeleteMax") ? $("findDeleteMax").value.trim() : "";
+  if (!v) return null;
+  return /^\d+$/.test(v) && parseInt(v, 10) >= 1 ? parseInt(v, 10) : NaN;
+}
+function findOnlyOn() {                // 폼에서 '찾기만'(2.19.0)을 골랐는가 — 찾을 조건이 있을 때만 뜻이 있다
+  return !!($("findOnly") && $("findOnly").checked && findSpec());
+}
+// 찾기만(2.19.0) 스캔인가 — 서버가 준 표시(find_only, 단일 기준 manager.find_only) 하나로 가른다. 용량은 '0 B'가 아니라 '세지 않음'
+function isFindOnly(s) { return !!(s && s.find_only); }
+const FO_BYTES = "세지 않음(찾기만)";
+function scanBytesHtml(s) { return isFindOnly(s) ? `<span class="sub" title="찾기만 한 스캔 — 용량은 세지 않았습니다">${FO_BYTES}</span>` : fmtBytes(s.scanned_bytes); }
 function findCountOnly() {             // 폼에서 '목록 없이 수·용량만'을 골랐는가
   const b = document.querySelector('input[name="findList"]:checked');
   return !!b && b.value === "count";
@@ -3711,6 +3906,14 @@ async function findFormCheck(path) {
     if ($(id).validity && $(id).validity.badInput) return "기간의 " + nm + " 시각을 날짜와 시각까지 모두 적어 주세요(쓰지 않으려면 비워 두세요).";
   const per = findPeriod();
   const _fs = findSpec();
+  if ($("findOnly") && $("findOnly").checked && !_fs) return "‘찾기만’은 찾을 이름이나 기간을 적어야 합니다 — 무엇을 찾을지 적거나 ‘찾기만’을 끄세요.";
+  if ($("findDeleteNow") && $("findDeleteNow").checked) {     // 찾으면 바로 지우기(2.20.0) — 서버와 같은 규칙
+    if (!_fs || !_fs.patterns.length) return "‘찾으면 바로 지우기’는 찾을 이름을 적어야 합니다(기간만으로는 스캔 경로 전체를 한 번에 지우지 않습니다).";
+    if (_fs.list === false) return "‘찾으면 바로 지우기’는 목록을 남겨야 합니다 — ‘목록 없이 수·용량만’을 끄세요.";
+    if ($("optAutoRestart") && $("optAutoRestart").checked) return "‘찾으면 바로 지우기’는 반복 스캔과 함께 쓸 수 없습니다 — 반복을 끄세요.";
+    if (deleteNowMax() == null) return "지울 수의 상한을 적어 주세요 — 찾은 수가 그보다 많으면 지우지 않고 멈춥니다(넓은 조건으로 한꺼번에 지우지 않게).";
+    if (Number.isNaN(deleteNowMax())) return "지울 수의 상한은 1 이상의 숫자로 적어 주세요.";
+  }
   if (_fs && !per && !_fs.patterns.length) return "제외할 이름만으로는 찾을 수 없습니다 — 찾을 이름이나 기간을 함께 적어 주세요(찾지 않으려면 ‘제외할 이름’을 비우세요).";
   if (!per) return "";
   if (per.bad) return per.why;
@@ -3726,7 +3929,8 @@ function syncFindForm() {
   const per = findPeriod(), bad = !!(per && per.bad);
   const n = fs ? fs.patterns.length : 0;
   const nx = findExcludes().length, xonly = !bad && !per && !n && nx > 0;   // 제외할 이름만 적었다 — 찾을 조건이 없다
-  if (sum) sum.textContent = bad ? "기간을 고쳐 주세요" : findSpecShort(fs || null);
+  if (sum) sum.textContent = bad ? "기간을 고쳐 주세요" : findSpecShort(fs || null) + (fs && $("findOnly") && $("findOnly").checked ? " · 찾기만" : "")
+    + (fs && $("findDeleteNow") && $("findDeleteNow").checked ? " · 바로 지우기" : "");
   if ($("findExcludeErr")) {
     $("findExcludeErr").style.display = xonly ? "" : "none";
     $("findExcludeErr").textContent = xonly ? "제외할 이름만 적혀 있습니다 — 찾을 이름이나 기간을 함께 적어야 찾습니다." : "";
@@ -3740,6 +3944,8 @@ function syncFindForm() {
     else t = "이름 " + n + "개 중 하나에 맞고, " + findPeriodText(per) + " 파일";
     if (!bad && (per || n) && nx) t += " · 단, 제외할 이름 " + nx + "개에 맞는 파일은 뺍니다";
     if (!bad && (per || n)) t += findCountOnly() ? " — 목록 없이 수·용량만 셉니다" : " — 목록으로 저장합니다";
+    if (!bad && (per || n) && $("findOnly") && $("findOnly").checked) t += " · 찾기만(용량·폴더는 세지 않습니다)";
+    if (!bad && (per || n) && $("findDeleteNow") && $("findDeleteNow").checked) t += " · 끝나면 바로 지웁니다";
     $("findSummary").textContent = t;
     const u = $("findUtc");
     u.style.display = (per && !bad) ? "" : "none";
@@ -3754,7 +3960,7 @@ function syncFindForm() {
   _findBtNote();
   if (note) {
     const auto = $("optAutotune") && $("optAutotune").checked;
-    const thr = !!fs && !auto && $("optEngine") && $("optEngine").value !== "pscan";
+    const thr = !!fs && !auto && $("optEngine") && $("optEngine").value !== "pscan" && !findOnlyOn();
     note.style.display = thr ? "" : "none";
     note.textContent = thr ? "파일 찾기는 ‘빠르게’ 방식에서만 됩니다 — 이대로 시작하면 ‘빠르게’(빠른 병렬 스캔)로 진행하고, 폴더별 용량은 바로 아래 폴더까지만 저장됩니다." : "";
   }
@@ -3780,6 +3986,16 @@ if ($("findExclude")) $("findExclude").addEventListener("input", syncFindForm);
 ["findCase", "findMode"].forEach(id => { if ($(id)) $(id).addEventListener("change", () => { if ($("findNames")) $("findNames").dataset.touched = "1"; syncFindForm(); }); });
 ["optEngine", "optAutotune"].forEach(id => { if ($(id)) $(id).addEventListener("change", syncFindForm); });
 document.querySelectorAll('input[name="findList"]').forEach(b => b.addEventListener("change", syncFindForm));
+// 찾기만(2.19.0) — 폼 요약·시작 단추 문구(‘파일만 찾기 시작’)를 바로 바꾼다
+if ($("findOnly")) $("findOnly").addEventListener("change", () => { syncFindForm(); updateStartButton(runningSet ? runningSet.size : 0); });
+if ($("findDeleteNow")) $("findDeleteNow").addEventListener("change", () => { syncFindForm(); updateStartButton(runningSet ? runningSet.size : 0); });
+// 분석 배너의 ‘찾은 파일’ 바로가기(찾기만 스캔 안내) — 같은 선택 스캔으로 찾은 파일 화면을 연다
+document.addEventListener("click", (e) => {
+  const a = e.target.closest && e.target.closest("a[data-gofound]");
+  if (!a) return;
+  e.preventDefault();
+  showView("found");
+});
 document.querySelectorAll("#scanMethods .method").forEach(b => b.addEventListener("click", () => setTimeout(syncFindForm, 0)));
 function findStartNote(j) {          // 시작 결과 줄: 파일 찾기를 하는지 + 서버 알림(엔진을 바꿨거나 찾기를 건너뛴 사유)
   if (!j) return "";
@@ -3837,7 +4053,7 @@ function confirmScanStart(path, useAuto) {
   const lines = [
     "다음 옵션으로 스캔을 시작합니다.", "",
     "• 경로: " + path,
-    "• 엔진: " + (useAuto ? "오토튜닝 자동 선택(단일·멀티프로세스·2단 중 최적)" : selText("optEngine")),
+    "• 엔진: " + (findOnlyOn() ? "빠른 병렬 스캔(pscan) — 찾기만은 이 방식으로 돕니다" : (useAuto ? "오토튜닝 자동 선택(단일·멀티프로세스·2단 중 최적)" : selText("optEngine"))),
     "• 백엔드: " + selText("optBackend"),
     "• 용량 기준: " + selText("optSize"),
     "• 한 파일시스템(-x): " + (ofs ? "켜짐" : "꺼짐"),
@@ -3856,7 +4072,12 @@ function confirmScanStart(path, useAuto) {
     if (fsp.patterns.length) lines.push("   이름과 기간이 둘 다 맞는 파일만 찾습니다.");
     else lines.push("   ⚠ 이름 없이 기간만으로 찾습니다 — 맞는 파일이 아주 많을 수 있습니다.");
   }
-  if (fsp && !useAuto && engineVal !== "pscan")
+  if (fsp && deleteNowOn())
+    lines.push("   🗑 찾으면 바로 지우기: 찾기가 끝나면 찾은 파일을 모두 곧바로 지웁니다 — 되돌릴 수 없습니다"
+      + "(찾은 수가 " + fmtNum(deleteNowMax() || 0) + "개를 넘으면 지우지 않고 멈춤).");
+  if (fsp && findOnlyOn())
+    lines.push("   ⚡ 찾기만: 용량·폴더 집계 없이 파일만 찾습니다 — 이 스캔으로는 용량·디렉터리 분석을 볼 수 없습니다(찾은 파일·지우기는 됩니다).");
+  else if (fsp && !useAuto && engineVal !== "pscan")
     lines.push("   ⚠ 파일 찾기는 빠른 병렬 스캔(pscan)에서만 됩니다 — 엔진을 pscan 으로 바꿔 진행합니다.");
   if ($("optMounts") && $("optMounts").options.length && $("optMountsWrap").style.display !== "none") {
     const mv = optMountsValue(), reg = $("optMounts").options.length - 1;
@@ -3868,6 +4089,10 @@ function confirmScanStart(path, useAuto) {
     lines.push("",
       "ℹ pscan(멀티프로세스)은 1단계 폴더까지 결과를 보여 줍니다. 중지하면 끝난 작업 단위의 용량·소요 시간이 남고,",
       "   재개하면 남은 단위만 이어서 훑습니다.");
+  }
+  if (runningSet && runningSet.size) {
+    lines.push("", "ℹ 지금 도는 스캔 " + runningSet.size + "개와 함께 돕니다 — 같은 서버의 CPU 를 나눠 써서 스캔마다 느려집니다.");
+    if (useAuto) lines.push("   ‘자동 추천’의 측정도 도는 스캔과 섞여 정확하지 않습니다.");
   }
   lines.push("", "시작할까요?");
   return confirm(lines.join("\n"));
@@ -3908,24 +4133,31 @@ async function _startScanImpl() {
     $("startMsg").innerHTML = '<span class="err">이미 같은 경로를 스캔 중입니다(#' + _runId + '). 끝나거나 중지한 뒤 다시 시작하세요.</span>';
     return;
   }
-  const useAuto = $("optAutotune") && $("optAutotune").checked;
+  // 찾기만(2.19.0)은 방식이 정해져 있다(빠르게 — 이름이 맞은 파일만 stat) — ‘자동 추천’ 측정을 하지 않고 바로 시작한다
+  // (예전 경로로 두면 측정 뒤 보통 스캔이 돌아 찾기만이 빠졌다 — 2.19.0 리뷰)
+  // 찾으면 바로 지우기(2.20.0)도 같다 — 자동 추천 경로는 바로 지우기를 넘기지 않아, 지운다고 안내하고 지우지 않았다(2.20.0 리뷰)
+  const useAuto = $("optAutotune") && $("optAutotune").checked && !findOnlyOn() && !deleteNowOn();
   if (!confirmScanStart(path, useAuto)) {       // 시작 전 옵션 확인(콘펌)
     $("startMsg").textContent = "취소됨 — 시작하지 않았습니다.";
     return;
+  }
+  _delConfirm = null;
+  if (deleteNowOn()) {                          // 찾으면 바로 지우기(2.20.0) — 스캔 경로를 그대로 적어 승인(서버가 다시 본다)
+    const typed = window.prompt("찾기가 끝나면 찾은 파일을 모두 곧바로 지웁니다. 되돌릴 수 없습니다.\n"
+      + "승인하려면 스캔 경로를 그대로 적으세요:\n" + path, "");
+    if (typed == null) { $("startMsg").textContent = "취소됨 — 시작하지 않았습니다."; return; }
+    if (typed.trim().replace(/\/+$/, "") !== path.replace(/\/+$/, "")) {
+      $("startMsg").innerHTML = '<span class="err">적은 경로가 스캔 경로와 다릅니다 — 시작하지 않았습니다.</span>';
+      return;
+    }
+    _delConfirm = typed.trim();
   }
   $("startBtn").disabled = true;
   $("startMsg").textContent = useAuto ? "🔬 오토튜닝 측정 시작…" : "시작 요청 중…";
   try {
     if (useAuto) {
       // 오토튜닝: 최적 방법을 측정한 뒤 그 설정으로 본 스캔을 자동 시작(서버가 처리)
-      let j = await reqAutotune(path, false);
-      if (!j.ok && j.reason === "outside_base") {
-        if (!confirmOutside(j)) {
-          $("startMsg").textContent = "취소됨 — 지정 경로 밖.";
-          $("startBtn").disabled = false; return;
-        }
-        j = await reqAutotune(path, true);
-      }
+      const j = await reqAutotune(path);
       if (j.ok) {
         $("startMsg").innerHTML = '<span style="color:var(--accent2)">🔬 오토튜닝 측정을 시작했습니다 — 아래 진행을 확인하세요.</span>';
         _autotuneTracked = null; _autotuneSawRunning = true;   // 지금 시작한 측정 — 끝나면 그 스캔을 따라간다
@@ -3934,14 +4166,7 @@ async function _startScanImpl() {
         $("startMsg").innerHTML = '<span class="err">오토튜닝 시작 실패: ' + escHtml(j.error || j.reason || "") + '</span>';
       }
     } else {
-      let j = await reqScanStart(path, false);
-      if (!j.ok && j.reason === "outside_base") {
-        if (!confirmOutside(j)) {
-          $("startMsg").textContent = "취소됨 — 지정 경로 밖.";
-          $("startBtn").disabled = false; return;
-        }
-        j = await reqScanStart(path, true);
-      }
+      const j = await reqScanStart(path);
       if (j.ok) {
         const roTxt = (j.mount_readonly == null) ? ""
           : (j.mount_readonly
@@ -3949,7 +4174,7 @@ async function _startScanImpl() {
             : ' · <span style="color:var(--warn)">✏ 쓰기가능(rw)</span>');
         $("startMsg").innerHTML = `<span style="color:var(--ok)">✓ 스캔 #${j.scan_id} 시작됨: ${escHtml(j.root_path)}</span>${roTxt}${mountsStartNote(j)}${findStartNote(j)}`;
         selectedScan = j.scan_id; userPicked = true;
-        updateStartButton(1);   // 즉시 빨간 "스캔 중…"
+        _progPick = j.scan_id;  // 진행 패널은 방금 시작한 스캔을 따른다(다른 스캔이 함께 돌아도)
       } else {
         $("startMsg").innerHTML = '<span class="err">시작 실패: ' + escHtml(j.reason || j.error || "") + '</span>';
       }
@@ -4937,12 +5162,9 @@ async function scanExcludedFolder(path, btn, rules, outerScan) {
                + "\n• 제외 규칙: 바깥 스캔과 같은 " + rules.length + "개 — 단, 이 폴더 자신에 맞는 규칙은 이번 스캔에 적용하지 않습니다."
                + "\n• 끝나면 이 값이 저장소 합계에 더해집니다.\n\n시작할까요?")) return;
   if (btn) btn.disabled = true;
-  const body = (co) => JSON.stringify({path: path, exclude: rules, excluded_folder: true, confirm_outside: co});
+  const body = JSON.stringify({path: path, exclude: rules, excluded_folder: true});
   try {
-    let j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: body(false)})).json();
-    if (!j.ok && j.reason === "outside_base" && confirmOutside(j)) {
-      j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: body(true)})).json();
-    }
+    const j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: body})).json();
     if (j.ok) {
       showToast("스캔 #" + j.scan_id + " 시작: " + path + ((j.exclude_dropped || []).length ? " (이 폴더 자신에 맞는 규칙 " + j.exclude_dropped.length + "개는 적용 안 함)" : ""), 7000);
       if (outerScan != null) { selectedScan = outerScan; userPicked = true; }   // 보던 스캔(제외 목록)에 그대로 — 다음 폴더도 이어서
@@ -5114,10 +5336,38 @@ function renderMountCard() {
   $("mountCardBody").innerHTML = html;
 }
 // ── 하위 폴더별 작업 분배(2.4.0) ──
-// 진행 패널(현재 진행 상황·요약)과 작업 분배 카드가 따르는 스캔 — 도는 스캔 중 가장 최근 것(한 곳에서 정한다)
+// 진행 패널(현재 진행 상황·요약)과 작업 분배 카드가 따르는 스캔 — 한 곳에서 정한다. 도는 스캔이 여럿이면(2.18.0)
+// 진행 패널 위에서 고른 것, 고르지 않았거나 그 스캔이 끝났으면 가장 최근 것.
+let _progPick = null;
 function runningProgressScan() {
-  return (runningSet && runningSet.size > 0) ? Math.max(...runningSet) : null;
+  if (!runningSet || runningSet.size === 0) return null;
+  if (_progPick != null && runningSet.has(_progPick)) return _progPick;
+  return Math.max(...runningSet);
 }
+// 도는 스캔이 둘 이상이면 진행 패널 위에 고르는 줄을 보인다(하나면 숨긴다 — 예전과 같은 화면)
+function renderProgPick() {
+  const el = $("progPick");
+  if (!el) return;
+  const ids = runningSet ? [...runningSet].sort((a, b) => b - a) : [];
+  const cur = runningProgressScan();
+  const rows = ids.map(id => [id, ((allScans || []).find(x => x.id === id) || {}).root_path || ""]);
+  const sig = JSON.stringify([rows, cur]);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  if (ids.length < 2) { el.style.display = "none"; el.innerHTML = ""; return; }
+  el.style.display = "flex";
+  el.innerHTML = `<span class="sub">진행 상황에 보일 스캔:</span>` + rows.map(([id, rp]) =>
+    `<button type="button" class="chip${id === cur ? " on" : ""}" data-progpick="${id}" aria-pressed="${id === cur}">#${id}`
+    + (rp ? ` <span class="mono" translate="no" style="margin-left:6px; overflow-wrap:anywhere;">${escHtml(rp)}</span>` : "") + `</button>`).join("");
+}
+if ($("progPick")) $("progPick").addEventListener("click", e => {
+  const b = e.target.closest("button[data-progpick]");
+  if (!b) return;
+  _progPick = parseInt(b.dataset.progpick, 10);
+  renderProgPick();
+  renderDistCard();
+  poll();                               // 진행 패널을 바로 그 스캔으로(다음 1.5초 갱신을 기다리지 않게)
+});
 const _distSt = {sid: null, at: 0, busy: false, data: null};
 function renderDistCard() {
   const card = $("distCard");
@@ -5201,7 +5451,7 @@ function renderHistory(scans) {
       <td class="path" title="${escHtml(r.root_path)}">${escHtml(r.root_path)}</td>
       <td class="sub">${fmtClock(r.started_at)}</td>
       <td class="num">${durTxt}</td>
-      <td class="num">${fmtBytes(r.scanned_bytes)}</td>
+      <td class="num">${scanBytesHtml(r)}</td>
       <td class="num">${fmtNum(r.total_files)}</td>
       <td>${statusKo[r.status] || r.status}${r.mount_count ? ` <span class="badge" title="분산 마운트 ${fmtNum(r.mount_count)}개로 나눠 훑은 스캔 — '결과'의 '분산 마운트별 처리'에서 마운트별 값을 봅니다">분산 ${fmtNum(r.mount_count)}</span>` : ""}</td>
       <td><a href="#" class="goScan" data-scan="${r.id}">📊 #${r.id} 결과</a></td>
@@ -5335,7 +5585,7 @@ function renderHome(o, j) {
       </div>
       ${pc != null ? `<div class="bar" role="img" aria-label="진행률 약 ${pc.toFixed(0)}퍼센트"><span style="width:${pc.toFixed(1)}%"></span></div>` : ""}
       <dl class="rundl">
-        <div><dt>지금까지</dt><dd>${fmtBytes(r.scanned_bytes)}</dd></div>
+        <div><dt>지금까지</dt><dd>${scanBytesHtml(r)}</dd></div>
         <div><dt>파일</dt><dd>${fmtNum(r.total_files || 0)}개</dd></div>
         <div><dt>${isPs ? "작업 단위" : "폴더"}</dt><dd>${unitDd}</dd></div>
         <div><dt>최근 1시간</dt><dd>${r.recent_hour_files != null ? "파일 " + fmtNum(r.recent_hour_files) + "개" : "—"}</dd></div>
@@ -5384,7 +5634,7 @@ function renderHome(o, j) {
       items.push({k: "bad", t: escHtml(r.root_path) + " 마지막 스캔이 오류로 끝났습니다",
                   d: escHtml(sc.error || sc.note || "자세한 내용은 지난 스캔에서 확인하세요."), go: "scans", gl: "지난 스캔 보기"});
     }
-    if (r.capacity_partial && !runningSet.has(r.scan_id) && r.status !== "error") {
+    if (r.capacity_partial && !r.capacity_none && !runningSet.has(r.scan_id) && r.status !== "error") {   // 찾기만(2.19.0)뿐인 경로는 부분 값이 아니다
       items.push({k: "info", t: escHtml(r.root_path) + " 완료된 스캔이 아직 없습니다",
                   d: "용량은 지금까지 센 부분 값입니다. 끝까지 스캔하면 정확한 값으로 바뀝니다.", go: "scanrun", gl: "스캔하기"});
     }
@@ -5452,7 +5702,8 @@ function renderOverview(j) {
   mountBases = j.mount_bases || [];
   $("scanDisabledMsg").style.display = canScan ? "none" : "block";
   $("startForm").style.display = (canScan && canMutate()) ? "block" : "none";
-  updateStartButton(runningSet.size);   // 스캔 중이면 빨간 "스캔 중…" 버튼
+  updateStartButton(runningSet.size);   // 시작 카드 · 도는 스캔이 있을 때의 안내(2.18.0 — 스캔 중에도 다른 경로를 시작할 수 있다)
+  renderProgPick();                     // 도는 스캔이 둘 이상이면 진행 패널이 따를 스캔을 고르는 줄
 
   // 홈은 같은 응답으로 runningSet·_opTemp 를 갱신한 '뒤'에 그린다(예전엔 앞에서 불러 한 주기씩 늦었다)
   try { renderHome(o, j); } catch (e) { console.warn("renderHome", e); }
@@ -5465,8 +5716,10 @@ function renderOverview(j) {
       const cap = (r.capacity_bytes != null) ? r.capacity_bytes : r.scanned_bytes;
       const pct = r.fs_used_bytes ? (cap / r.fs_used_bytes * 100) : 0;
       // 최신 스캔이 완료가 아니면(진행·멈춤·오류) 용량은 마지막 완료 기준 — 최신 스캔의 값은 아래 줄에 따로
-      const capNote = (r.capacity_scan_id != null && r.capacity_scan_id !== r.scan_id)
-        ? `<div class="sub" title="용량은 마지막 완료 스캔(#${r.capacity_scan_id}) 기준">#${r.scan_id} ${statusKo[r.status] || escHtml(r.status)}: ${fmtBytes(r.scanned_bytes)}</div>`
+      const capNote = r.capacity_none
+        ? `<div class="sub" title="이 경로는 찾기만 한 스캔뿐입니다 — 용량을 센 적이 없습니다">#${r.scan_id} 찾기만 · 찾은 ${fmtNum((r.find && r.find.total) || 0)}개</div>`
+        : (r.capacity_scan_id != null && r.capacity_scan_id !== r.scan_id)
+        ? `<div class="sub" title="용량은 마지막 완료 스캔(#${r.capacity_scan_id}) 기준">#${r.scan_id} ${isFindOnly(r) ? "찾기만 · 찾은 " + fmtNum((r.find && r.find.total) || 0) + "개" : (statusKo[r.status] || escHtml(r.status)) + ": " + fmtBytes(r.scanned_bytes)}</div>`
         : (r.capacity_partial ? '<div class="sub" title="완료된 스캔이 아직 없어 부분 값입니다">부분 값</div>' : "");
       const errNote = r.capacity_error_dirs ? `<div class="sub" style="color:var(--warn)" title="이 스캔에서 읽지 못한 폴더·파일 수 — 그 항목의 용량은 합계에 없습니다(폴더 오류는 스캔 화면의 오류 목록, 파일 오류는 개수만 기록)">읽기 오류 ${fmtNum(r.capacity_error_dirs)}건 미포함</div>` : "";
       const depthNote = r.capacity_depth_limit ? `<div class="sub" title="최대 깊이 ${r.capacity_depth_limit} 로 자른 스캔 — 그보다 깊은 폴더의 용량은 합계에 없습니다">깊이 ${r.capacity_depth_limit}까지만</div>` : "";
@@ -5493,11 +5746,11 @@ function renderOverview(j) {
       return `<tr class="ovrow" data-scan="${r.scan_id}" style="cursor:pointer;" title="클릭: 이 스캔 결과를 ‘디렉터리 분석’에서 보기">
         <td class="path" title="${escHtml(r.root_path)}">${escHtml(r.root_path)}</td>
         <td>${escHtml(r.hostname || "—")}</td>
-        <td class="num">${fmtBytes(cap)}${capNote}${depthNote}${errNote}${nestNote}</td>
+        <td class="num">${r.capacity_none ? `<span class="sub">${FO_BYTES}</span>` : fmtBytes(cap)}${capNote}${depthNote}${errNote}${nestNote}</td>
         <td class="num">${fmtBytes(r.fs_used_bytes)}</td>
         <td class="num">${pct.toFixed(1)}%</td>
         <td class="num" title="${escHtml(scanDurTitle(r, running))}">${el == null ? "—" : fmtDur(el)}</td>
-        <td>${running && (r.status === "paused" || r.status === "done") ? "실행 중" : (statusKo[r.status] || r.status)}${loopBadge}${(!running && r.partial_agg_at && r.status !== "done") ? ' <span class="badge paused" title="지금까지 발견된 행으로 계산한 하한값(재개 전). 재개해 완료하면 정확한 값으로 바뀝니다. (짧은 날짜 — 표가 카드 밖으로 넓어지지 않게, 31회차)">부분 집계 ' + new Date(r.partial_agg_at * 1000).toLocaleString(_LOC, {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"}) + '</span>' : ''}</td>
+        <td><span style="white-space:nowrap;">${running && (r.status === "paused" || r.status === "done" || r.status === "found") ? "실행 중" : (statusKo[r.status] || r.status)}</span>${loopBadge}${(!running && r.partial_agg_at && r.status !== "done") ? ' <span class="badge paused" title="지금까지 발견된 행으로 계산한 하한값(재개 전). 재개해 완료하면 정확한 값으로 바뀝니다. (짧은 날짜 — 표가 카드 밖으로 넓어지지 않게, 31회차)">부분 집계 ' + new Date(r.partial_agg_at * 1000).toLocaleString(_LOC, {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"}) + '</span>' : ''}</td>
         <td>${act}</td>
       </tr>`;
     }).join("");
@@ -5538,7 +5791,7 @@ function renderOverview(j) {
   const scans = j.scans || [];
   sel.innerHTML = scans.map(s => {
     const t = s.started_at ? new Date(s.started_at * 1000).toLocaleString(_LOC) : "";
-    return `<option value="${s.id}">#${s.id} · ${escHtml(s.root_path)} · ${statusKo[s.status] || s.status} · ${t}</option>`;
+    return `<option value="${s.id}">#${s.id} · ${escHtml(s.root_path)} · ${statusKo[s.status] || s.status}${isFindOnly(s) ? " · 찾기만" : ""} · ${t}</option>`;
   }).join("");
 
   // 사용자가 직접 고르지 않았으면: 이전에 '완료'된 스캔이 있으면 그 데이터(정확한 값)를 기본으로 보여준다.
@@ -5647,8 +5900,24 @@ function foundRenderHead() {
     <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;" role="group" aria-label="찾는 이름으로 좁히기">${chips}</div>
     <div class="sub" style="margin-top:10px;">${f.period_only ? "" : `대소문자 ${f.case ? "구분" : "구분 안 함"} · ${f.mode === "contains" ? "이름에 들어 있을 때" : "이름 전체가 같을 때"}
       · `}${s.list_why ? "합계" : "목록"} 저장 위치 <span class="mono" style="overflow-wrap:anywhere;">${escHtml(f.dir || "")}</span></div>
+    ${_delAfterHtml(f.delete_after, s.running)}
     ${f.lost ? `<div class="sub" style="color:var(--warn); margin-top:6px;">찾았지만 목록에 남기지 못한 파일 ${fmtNum(f.lost)}개 — 저장 오류입니다. 위의 수에는 들어 있고 아래 목록과 CSV 에는 없습니다.</div>` : ""}
     ${f.err ? `<div class="sub" style="color:var(--warn); margin-top:6px;">${escHtml(f.err)}</div>` : ""}`);
+}
+// 찾으면 바로 지우기(2.20.0)로 시작한 스캔 — 승인 · 결과(시작함 · 지울 것 없음 · 하지 않은 까닭). 지우기의 진행은 아래 '지우기' 칸
+function _delAfterHtml(da, running) {
+  if (!da) return "";
+  const r = da.result;
+  const cap = da.max ? ` · 상한 ${fmtNum(da.max)}개` : "";
+  let t;
+  if (!r) t = running ? "찾기가 끝나면 찾은 파일을 모두 곧바로 지웁니다" : "끝까지 돌지 않아 아직 지우지 않았습니다(이어서 끝내면 지웁니다)";
+  else if (r.state === "preparing") t = (r.reason ? escHtml(r.reason) + " — " : "") + "지울 수를 세는 중입니다 — 곧 지우기를 시작합니다(서버가 그 사이 다시 시작됐다면 아래 ‘찾은 파일 지우기’에서 직접 지우세요)";
+  else if (r.state === "started") t = `찾기가 끝나 ${fmtNum(r.count || 0)}개를 지우기 시작했습니다 — 진행·결과는 아래 ‘찾은 파일 지우기’에 있습니다`;
+  else if (r.state === "nothing") t = "찾은 파일이 없어 지울 것이 없었습니다";
+  else t = "지우지 않았습니다 — " + escHtml(r.reason || "");
+  const color = r && r.state === "refused" ? "var(--warn)" : "var(--danger)";
+  return `<div style="margin-top:10px; border:1px solid var(--line); border-left:4px solid ${color}; border-radius:8px; padding:8px 12px;">
+    <b>🗑 찾으면 바로 지우기</b> <span class="sub">(시작 때 승인${da.at ? " " + new Date(da.at * 1000).toLocaleString(_LOC) : ""}${cap})</span><br><span>${t}</span></div>`;
 }
 async function foundLoadBody() {
   const seq = ++_fd.bseq, q = _foundQuery();
@@ -5849,9 +6118,13 @@ if ($("foundCard")) $("foundCard").addEventListener("click", (e) => {
   if (!c) return;
   if (c.dataset.fdel != null) { foundDelAct(c.dataset.fdel); return; }
   if (c.dataset.fexp != null) {
-    if (c.dataset.fexp === "open") _fd.exp = Object.assign({fmt: "csv", rm: "f", guard: true, todo: false, files: false, prefix: "", lines: "", pack: _foundPackSaved()}, _fd.expLast || {}, {chk: null});
+    if (c.dataset.fexp === "open") _fd.exp = Object.assign({fmt: "csv", rm: "f", guard: true, todo: false, files: false, prefix: "", lines: "", parts: "", pack: _foundPackSaved()}, _fd.expLast || {}, {chk: null});
     else if (c.dataset.fexp === "close") { _fd.expLast = _fd.exp; _fd.exp = null; }
     else if (c.dataset.fexp === "save") { foundSaveStart("list"); return; }                // 서버에 저장(2.9.0)
+    else if (c.dataset.fexp === "hint") {                                                  // 경로 앞부분의 제안을 칸에 넣는다(2.17.0)
+      const hp = _fd.sum && _fd.sum.prefix_hint;
+      if (_fd.exp && hp && hp.prefix) _fd.exp.prefix = hp.prefix;
+    }
     else if (c.dataset.fexp === "save-deleted") { e.preventDefault(); foundSaveStart("deleted"); return; }
     else if (c.dataset.fexp === "save-cancel") { foundSaveCancel(); return; }
     else if (c.dataset.fexp === "save-copy") { foundSaveCopy(); return; }
@@ -5885,7 +6158,7 @@ if ($("foundCard")) $("foundCard").addEventListener("change", (e) => {
     const k = c.dataset.fexpk;
     _fd.exp[k] = (c.type === "checkbox") ? !!c.checked : c.value;
     // 글자 칸은 다시 그리지 않는다 — 칸을 떠나며 생기는 change 가 판을 새로 그리면, 곧바로 누른 '내려받기'가 사라진다
-    if (k === "prefix" || k === "lines") { _foundExpLink(); return; }
+    if (k === "prefix" || k === "lines" || k === "parts") { _foundExpLink(); return; }
     if (k === "fmt") {                     // 형식마다 알맞은 기본값(표는 전부, 경로·스크립트는 지울 수 있는 파일만)
       const keep = c.value !== "csv";
       _fd.exp.todo = keep; _fd.exp.files = keep;
@@ -5917,7 +6190,7 @@ if ($("foundCard")) $("foundCard").addEventListener("input", (e) => {
     return;
   }
   if (c && c.id === "foundDelCount") { _fd.cnt = c.value; return; }
-  if (!c || !c.dataset || !_fd.exp || (c.dataset.fexpk !== "prefix" && c.dataset.fexpk !== "lines")) return;
+  if (!c || !c.dataset || !_fd.exp || (c.dataset.fexpk !== "prefix" && c.dataset.fexpk !== "lines" && c.dataset.fexpk !== "parts")) return;
   _fd.exp[c.dataset.fexpk] = c.value;
   _foundExpLink();                        // 글자를 칠 때마다 판을 다시 그리지 않는다(입력 중 커서가 튀지 않게)
 });
@@ -5947,9 +6220,20 @@ function _foundExpLines() {            // 양식의 '줄마다' 값 → 수(비�
   const max = (_fd.sum && _fd.sum.split && _fd.sum.split.max_lines) || 1e9;
   return (/^[0-9]{1,10}$/.test(v) && Number(v) <= max) ? Number(v) : -1;
 }
-function _foundExpPack() {             // 실제로 쓰는 압축 — 줄 수로 나누면 ZIP 이다(나눈 파일 여럿을 하나에 담는 형식)
+// 개수로 나눠 담기(2.17.0) — 항목을 K 조각으로 고르게 나눠 ZIP 하나에 담는다. 지우기 스크립트면 조각마다 혼자 실행되는
+// ‘노드용’이다(아이실론 노드마다 하나씩). 줄 수와 함께 쓰지 않는다.
+function _foundExpParts() {            // 양식의 ‘개로’ 값 → 수(비었으면 0 = 나누지 않음, 잘못된 값이면 -1)
+  const v = String((_fd.exp && _fd.exp.parts) || "").replace(/[\s,]/g, "");
+  if (v === "" || /^0+$/.test(v)) return 0;
+  const max = (_fd.sum && _fd.sum.split && _fd.sum.split.max_parts) || 9999;
+  return (/^[0-9]{1,5}$/.test(v) && Number(v) <= max) ? Number(v) : -1;
+}
+function _foundExpSplit() {            // 나누는가(줄 수로든 개수로든)
+  return _foundExpLines() > 0 || _foundExpParts() > 0;
+}
+function _foundExpPack() {             // 실제로 쓰는 압축 — 나누면 ZIP 이다(나눈 파일 여럿을 하나에 담는 형식)
   const x = _fd.exp;
-  return _foundExpLines() > 0 ? "zip" : (x && _foundPackOk(x.pack) ? x.pack : "");
+  return _foundExpSplit() ? "zip" : (x && _foundPackOk(x.pack) ? x.pack : "");
 }
 function _foundExpHref() {
   const x = _fd.exp;
@@ -5957,9 +6241,10 @@ function _foundExpHref() {
   if (x.fmt === "sh") q += "&rm=" + x.rm + "&guard=" + (x.guard ? 1 : 0);
   const p = (x.prefix || "").trim();
   if (p) q += "&prefix=" + encodeURIComponent(p);
-  const pk = _foundExpPack(), n = _foundExpLines();
+  const pk = _foundExpPack(), n = _foundExpLines(), k = _foundExpParts();
   if (pk) q += "&compress=" + pk;
   if (n > 0) q += "&lines=" + n;
+  if (k > 0) q += "&parts=" + k;
   return q;
 }
 function _foundExpBaseErr() {          // 양식만 보고 아는 사유(경로 앞부분 · 스캔 경로 전체의 지우기 스크립트)
@@ -5971,7 +6256,7 @@ function _foundExpBaseErr() {          // 양식만 보고 아는 사유(경로 
 }
 function _foundExpCheck() {            // 줄 수로 나눌 때의 서버 확인 → {state: "wait"·"ok"·"bad"·"fail", …} (나누지 않으면 null)
   const x = _fd.exp;
-  if (!x || _foundExpLines() <= 0 || _foundExpBaseErr()) { clearTimeout(_fd.chkTimer); _fd.chkSeq++; if (x) x.chk = null; return null; }
+  if (!x || !_foundExpSplit() || _foundExpLines() < 0 || _foundExpParts() < 0 || (_foundExpLines() > 0 && _foundExpParts() > 0) || _foundExpBaseErr()) { clearTimeout(_fd.chkTimer); _fd.chkSeq++; if (x) x.chk = null; return null; }
   const href = _foundExpHref();
   if (x.chk && x.chk.href === href) return x.chk;
   x.chk = {href, state: "wait"};
@@ -5994,10 +6279,12 @@ function _foundExpCheck() {            // 줄 수로 나눌 때의 서버 확인
   return x.chk;
 }
 function _foundExpSplitErr() {         // 줄 수로 나눠 담기의 사유(없으면 빈 글) — 서버가 거절하면 서버가 준 문장 그대로
-  const n = _foundExpLines();
+  const n = _foundExpLines(), k = _foundExpParts();
   if (n < 0) return "나눌 줄 수는 1 이상의 정수여야 합니다.";
+  if (k < 0) return "나눌 개수는 1 이상의 정수여야 합니다.";
+  if (n > 0 && k > 0) return "줄 수와 개수 가운데 하나만 적으세요.";
   const c = _foundExpCheck();
-  if (c && c.state === "bad") return c.reason || "이 줄 수로는 나눌 수 없습니다.";
+  if (c && c.state === "bad") return c.reason || "이렇게는 나눌 수 없습니다.";
   if (c && c.state === "fail") return "나눌 수 있는지 서버에 확인하지 못했습니다 — 잠시 뒤 다시 확인합니다.";
   return "";
 }
@@ -6011,6 +6298,7 @@ function _foundExpWait() {             // 서버의 확인을 기다리는 중 �
 }
 const _FOUND_PACK_HINT = {
   split: "줄 수로 나누면 ZIP 으로 묶습니다 — 나눈 파일 여럿을 하나에 담는 형식입니다.",
+  parts: "개수로 나누면 ZIP 으로 묶습니다 — 조각 여럿을 하나에 담는 형식입니다.",
   zip: "윈도우·맥에서 흔히 쓰는 형식입니다. 안의 파일이 1GiB(압축 전)를 넘으면 _2, _3 … 으로 나눠 담습니다.",
   gz: "리눅스에서 gunzip·zcat 으로 풉니다. 크기와 상관없이 파일 하나입니다.",
   "": "목록이 크면 압축해서 받으세요 — 경로가 비슷해 크기가 많이 줄어듭니다."};
@@ -6026,7 +6314,7 @@ function _foundExpLink() {              // 양식의 값에서 따라 나오는 
   const a = $("foundExpGo"), m = $("foundExpPrefixMsg"), b = $("foundExpSave");
   if (!a || !_fd.exp) return;
   const x = _fd.exp, base = _foundExpBaseErr(), split = base ? "" : _foundExpSplitErr();
-  const err = base || split, wait = !err && _foundExpWait(), n = _foundExpLines(), pk = _foundExpPack();
+  const err = base || split, wait = !err && _foundExpWait(), n = _foundExpLines(), k = _foundExpParts(), pk = _foundExpPack();
   if (m) m.textContent = base;
   if (err || wait) { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); a.style.opacity = "0.5"; }
   else { a.href = _foundExpHref(); a.removeAttribute("aria-disabled"); a.style.opacity = ""; }
@@ -6034,8 +6322,8 @@ function _foundExpLink() {              // 양식의 값에서 따라 나오는 
   if (b) { const why = _foundSaveBlock(); b.disabled = !!(err || wait || why); b.title = why; }
   // 압축 칸 — 줄 수로 나누는 동안은 ZIP 으로 고정한다(고른 값은 그대로 두었다가, 나누기를 지우면 되돌린다)
   const sel = $("foundExpPack"), hint = $("foundExpPackHint");
-  if (sel) { sel.value = pk; sel.disabled = n > 0; }
-  if (hint) hint.textContent = _FOUND_PACK_HINT[n > 0 ? "split" : pk];
+  if (sel) { sel.value = pk; sel.disabled = n > 0 || k > 0; }
+  if (hint) hint.textContent = _FOUND_PACK_HINT[k > 0 ? "parts" : (n > 0 ? "split" : pk)];
   const sm = $("foundExpSplitMsg");
   if (sm) {
     const c = x.chk;
@@ -6047,8 +6335,39 @@ function _foundExpLink() {              // 양식의 값에서 따라 나오는 
         + ((x.todo || x.files) ? ` <span>빼는 줄이 있으면 더 적습니다.</span>` : "")
         + (c.exact === false ? ` <span>항목 수는 넉넉히 잡은 값입니다.</span>` : "");
     }
+    else if (!base && k > 0 && c && c.state === "ok") {
+      h = `<span>이 범위의 항목 수</span> <b style="color:var(--text)">${fmtNum(c.most || 0)}</b> · <span>조각 수</span> <b style="color:var(--text)">${fmtNum(c.parts || 1)}</b> · <span>조각마다 약</span> <b style="color:var(--text)">${fmtNum(c.per || 0)}</b><span>줄</span> — <span>낼 때 정확히 세어 고르게 나눕니다(목록을 한 번 더 읽습니다).</span>`
+        + ((x.todo || x.files) ? ` <span>빼는 줄이 있으면 더 적습니다.</span>` : "")
+        + (c.exact === false ? ` <span>항목 수는 넉넉히 잡은 값입니다.</span>` : "");
+    }
     _setHtml(sm, h);
   }
+  // 노드별 지우기 스크립트의 안내(2.17.0) — 지우기 스크립트를 개수로 나눌 때만. 그때는 위의 ‘결과도 남기지 않습니다’ 안내를
+  // 숨긴다(노드용 조각은 끝에 요약을 남긴다 — 아래 안내가 그것을 말한다. 두 글이 어긋나지 않게)
+  const sn = $("foundExpShNote");
+  if (sn) sn.style.display = (x.fmt === "sh" && k > 0) ? "none" : "";
+  const nd = $("foundExpNode");
+  if (nd) _setHtml(nd, (x.fmt === "sh" && k > 0) ? _foundNodeGuide(!(x.prefix || "").trim(), !!x.guard) : "");
+}
+function _foundNodeGuide(noPrefix, guard) {
+  return `<div style="margin-top:6px; border-left:3px solid var(--accent); padding:6px 12px;">
+      <div><b>아이실론 노드에서 지우는 순서</b> <span class="sub">— 조각마다 혼자 실행되는 스크립트입니다(노드마다 하나씩)</span></div>
+      <ol style="margin:6px 0 0 18px; padding:0; display:grid; gap:6px;">
+        <li><span>‘경로 앞부분 바꾸기’에 클러스터에서 보는 경로를 적습니다.</span> <span class="sub">스캔 경로를 그 경로로 바꿔 씁니다. 틀린 경로면 조각은 아무것도 하지 않고 끝납니다(그 폴더가 없을 때).</span></li>
+        <li><span>‘압축해서 내려받기’나 ‘서버에 저장’으로 받은 ZIP 을 클러스터의 공유 폴더에 올려 풉니다.</span> <span class="sub">모든 노드에서 보이는 곳, 지울 폴더의 밖에 두세요.</span></li>
+        <li><span>노드마다 자기 몫을 실행합니다.</span>
+          <div class="mono" style="overflow-wrap:anywhere; margin-top:2px; user-select:all;">nohup sh /ifs/&lt;둔 곳&gt;/run_node.sh &gt; /dev/null 2&gt;&amp;1 &amp;</div>
+          <span class="sub">노드 이름 끝의 숫자를 조각 번호로 씁니다(cluster-3 이면 3번 조각). 번호를 직접 주려면 끝에 번호를 붙입니다.</span></li>
+        <li><span>진행과 결과는 조각 옆의 기록(.log)에 남습니다. 멈추려면 그 폴더에 STOP 이라는 파일을 만듭니다.</span> <span class="sub">모든 노드의 조각이 곧 멈춥니다. STOP 을 지우고 같은 명령을 다시 실행하면 이어서 합니다 — 앞에서 지운 줄은 건드리지 않고 ‘이미 지움(already)’으로 세고 다음 줄로 넘어갑니다.</span></li>
+        <li><span>지우지 않고 확인만 하려면 끝에 check 를 붙입니다.</span>
+          <div class="mono" style="overflow-wrap:anywhere; margin-top:2px; user-select:all;">sh /ifs/&lt;둔 곳&gt;/run_node.sh check</div>
+          <span class="sub">지우기 전에는 지울 파일이 몇 개 있는지, 지운 뒤에는 남은 것이 있는지 셉니다. 결과는 .check.log 에 남습니다.</span></li>
+      </ol>
+      ${noPrefix ? `<div class="note" style="margin-top:6px;">‘경로 앞부분 바꾸기’가 비어 있습니다 — 이 서버가 보는 경로 그대로 내보냅니다. 클러스터에서 실행할 것이면 클러스터의 경로를 적으세요.</div>` : ""}
+      <div class="sub" style="margin-top:6px;"><span>${guard
+        ? "조각은 일반 파일일 때만 지웁니다(폴더·링크로 바뀐 이름은 건너뜁니다)."
+        : "‘일반 파일일 때만’ 검사를 껐습니다 — 같은 이름이 폴더로 바뀌었으면 그 폴더를 통째로 지울 수 있습니다(rm -rf 일 때)."}</span> <span>링크로 바뀐 폴더나 스캔 경로 밖을 가리키는 줄은 언제나 건너뜁니다. 끝에 지움 · 이미 지움 · 없음 · 건너뜀 · 지우지 못함을 한 줄로 남깁니다. 지우기 직전에 크기·수정 시각·소유자를 다시 확인하지는 않습니다. 순서는 ZIP 안의 README.txt 에 자세히 있습니다. 실제 아이실론 클러스터에서 확인하지 못했습니다 — 먼저 조각 하나를 확인만(check) 해 보세요.</span></div>
+    </div>`;
 }
 function foundExpRender() {
   const el = $("foundExp");
@@ -6065,8 +6384,9 @@ function foundExpRender() {
   const sh = x.fmt === "sh";
   // 글자 칸에 치는 동안 판이 다시 그려져도(서버에 저장의 진행을 읽을 때마다 그린다) 커서를 잃지 않게 — 그리기 전의 자리를 기억한다
   const act = document.activeElement;
-  const keep = (act && el.contains(act) && act.tagName === "INPUT" && act.dataset && (act.dataset.fexpk === "prefix" || act.dataset.fexpk === "lines"))
+  const keep = (act && el.contains(act) && act.tagName === "INPUT" && act.dataset && (act.dataset.fexpk === "prefix" || act.dataset.fexpk === "lines" || act.dataset.fexpk === "parts"))
     ? {k: act.dataset.fexpk, a: act.selectionStart, b: act.selectionEnd} : null;
+  const hp = s.prefix_hint;
   _setHtml(el, `<div style="border:1px solid var(--line); border-left:4px solid var(--line-strong); border-radius:8px; padding:12px 14px; margin-top:14px;">
     <div><b>목록 내려받기</b> <span class="sub">— 범위: <span class="mono" style="overflow-wrap:anywhere;">${escHtml(_fd.path || "")}</span> 아래 전부${_fd.pi != null ? ` · 이름 <span class="mono">${escHtml(findPatLabel(pats[_fd.pi] || ""))}</span>` : ""}</span></div>
     <div role="radiogroup" aria-label="형식" style="margin-top:8px;">
@@ -6093,7 +6413,7 @@ function foundExpRender() {
           <option value="rf"${x.rm === "rf" ? " selected" : ""}>rm -rf</option></select></label>
       ${chk("guard", "일반 파일일 때만 지우는 검사 넣기", "— <span class=\"mono\">[ -f 경로 ] && [ ! -h 경로 ] &&</span> · 그 사이 폴더·링크로 바뀐 이름은 건너뜁니다")}
       ${x.rm === "rf" && !x.guard ? `<div class="sub" style="color:var(--danger);">rm -rf 에 검사가 없으면, 스캔 뒤 같은 이름이 폴더로 바뀐 경우 그 폴더를 통째로 지웁니다.</div>` : ""}
-      <div class="sub" style="color:var(--danger); margin-top:4px;">이 스크립트는 지우기 직전에 크기·수정 시각·소유자를 다시 확인하지 않고 결과도 남기지 않습니다 —
+      <div class="sub" id="foundExpShNote" style="color:var(--danger); margin-top:4px;">이 스크립트는 지우기 직전에 크기·수정 시각·소유자를 다시 확인하지 않고 결과도 남기지 않습니다 —
         스캔 때의 목록을 그대로 명령으로 바꾼 것입니다. 이 화면의 ‘지우기’는 파일마다 다시 확인하고 결과를 남깁니다.</div></div>` : ""}
     <div style="margin-top:8px;">
       ${chk("todo", "이미 끝난 줄 빼기", "— 지움 · 이미 없음 · 달라져서 건너뜀 · 경로가 바뀌어 건너뜀")}
@@ -6103,11 +6423,21 @@ function foundExpRender() {
       <input class="setinput mono" data-fexpk="prefix" value="${escHtml(x.prefix || "")}" placeholder="비우면 그대로" style="width:260px;" autocomplete="off" spellcheck="false" />
       <span class="sub">스캔 경로 <span class="mono" style="overflow-wrap:anywhere;">${escHtml(s.root_path || "")}</span> 를 이 경로로 바꿔 씁니다(다른 서버에서 쓸 때).</span></label>
     <div class="sub" id="foundExpPrefixMsg" style="color:var(--danger); margin-top:4px;" role="alert"></div>
+    ${hp && hp.prefix ? `<div class="sub" style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center;">
+      <span>마운트 정보로 본 서버 쪽 경로:</span> <span class="mono" translate="no" style="overflow-wrap:anywhere; color:var(--text);">${escHtml(hp.prefix)}</span>
+      <span class="mono" translate="no" style="overflow-wrap:anywhere;">(${escHtml(hp.device || "")} → ${escHtml(hp.mount || "")})</span>
+      <button type="button" data-fexp="hint" style="min-height:28px; padding:0 10px;">이 값 넣기</button>
+      <span>제안입니다 — 서버가 내보내는 경로와 실제 경로가 다를 수 있으니 클러스터에서 확인하세요.</span></div>` : ""}
     <label style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px;">나눠 담기
       <input class="setinput mono" data-fexpk="lines" id="foundExpLines" value="${escHtml(x.lines || "")}" placeholder="나누지 않음" inputmode="numeric" style="width:130px;" autocomplete="off" spellcheck="false" />
       <span>줄마다</span>
-      <span class="sub">항목(표의 행 · 경로 · 명령)을 이 수만큼씩 번호 붙인 파일(_0001, _0002 …)로 나눠, 전부를 ZIP 하나에 담습니다. 머리줄·주석은 세지 않습니다.</span></label>
+      <span class="sub">또는</span>
+      <input class="setinput mono" data-fexpk="parts" id="foundExpParts" value="${escHtml(x.parts || "")}" placeholder="나누지 않음" inputmode="numeric" style="width:110px;" autocomplete="off" spellcheck="false" />
+      <span>개로</span>
+      <span class="sub">항목(표의 행 · 경로 · 명령)을 이 수만큼씩 번호 붙인 파일(_0001, _0002 …)로 나눠, 전부를 ZIP 하나에 담습니다. 머리줄·주석은 세지 않습니다.</span>
+      <span class="sub">‘개로’는 항목을 그 개수의 조각으로 고르게 나눕니다(노드 수만큼 — 지우기 스크립트면 조각마다 혼자 실행됩니다). 둘 중 하나만 적습니다.</span></label>
     <div class="sub" id="foundExpSplitMsg" style="margin-top:4px;" role="status"></div>
+    <div id="foundExpNode"></div>
     <label style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px;">압축
       <select data-fexpk="pack" id="foundExpPack" class="optsel" style="width:auto;">
         <option value="">압축 안 함</option>
@@ -6172,7 +6502,8 @@ function foundSaveRender() {
   if (v) {
     const kind = `<span class="sub"> — </span><span class="sub">${v.what === "deleted" ? "지운 기록" : "찾은 목록"}</span><span class="sub"> · ${escHtml((v.fmt || "").toUpperCase())}${v.pack ? " · " + (v.pack === "zip" ? "ZIP" : "gzip") : ""}</span>`
       + (v.lines ? `<span class="sub"> · </span><span class="sub">파일마다 줄 수</span><span class="sub"> ${fmtNum(v.lines)}</span>`
-        + (v.parts ? `<span class="sub"> · </span><span class="sub">나눈 파일 수</span><span class="sub"> ${fmtNum(v.parts)}</span>` : "") : "");
+        + (v.parts ? `<span class="sub"> · </span><span class="sub">나눈 파일 수</span><span class="sub"> ${fmtNum(v.parts)}</span>` : "")
+        : (v.by_parts ? `<span class="sub"> · </span><span class="sub">조각 수</span><span class="sub"> ${fmtNum(v.parts || v.by_parts)}</span>` : ""));
     const size = `<span class="sub"> · ${fmtBytes(v.bytes || 0)} · ${fmtDurFine(v.secs || 0)}</span>`;
     if (v.state === "running") {
       h += box(`<div style="display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center;"><div><b>서버에 저장하는 중</b>${kind}${size}</div>
@@ -6213,8 +6544,9 @@ async function foundSaveStart(what) {
     if (x.fmt === "sh") { body.rm = x.rm; body.guard = !!x.guard; }
     const p = (x.prefix || "").trim();
     if (p) body.prefix = p;
-    pack = _foundExpPack();                       // 줄 수로 나누면 ZIP(내려받기와 같은 값)
+    pack = _foundExpPack();                       // 나누면 ZIP(내려받기와 같은 값)
     if (_foundExpLines() > 0) body.lines = _foundExpLines();
+    if (_foundExpParts() > 0) body.parts = _foundExpParts();
   }
   if (_foundPackOk(pack)) body.compress = pack;
   const sid = _fd.scan;
@@ -7158,7 +7490,7 @@ function render(d) {
   const badge = $("statusBadge");
   badge.className = "badge " + r.phase;
   const phaseKo = {discovering:"디렉터리 탐색 중", sizing:"상향식 집계 중",
-                   done:"완료", paused:"일시정지", error:"오류"};
+                   done:"완료", found:"찾기 끝남", paused:"일시정지", error:"오류"};
   badge.textContent = phaseKo[r.status] || phaseKo[r.phase] || r.status;
   $("phaseTxt").textContent = phaseKo[r.phase] || r.phase;
 
@@ -7186,7 +7518,13 @@ function render(d) {
           && !(_pa && _pa.running)) refreshTreeInPlace();
       window._paSeen = _paKey;
     }
-    if (_running) {
+    const _foSel = _sel ? isFindOnly(_sel) : isFindOnly(d.scan_meta);
+    if (_foSel) {
+      _an.style.display = "block";
+      _setAn('🔎 <b>찾기만 한 스캔</b>(#' + (_sel ? _sel.id : d.scan_id) + ') — 용량·폴더 집계 없이 파일만 찾았기 때문에 이 화면(폴더별 용량)에 보일 자료가 없습니다. '
+        + '찾은 파일은 <a href="#" data-gofound="1">디렉터리 분석 → 찾은 파일</a>에서 보고 지웁니다.');
+    }
+    else if (_running) {
       _an.style.display = "block";
       const _sid = _sel ? _sel.id : d.scan_id;
       const _ls = ((allScans || []).find(x => x.id === _sid) || {}).live_snap || null;   // 선택=실행 중이면 _sel 은 비어 있다
@@ -7302,9 +7640,10 @@ function render(d) {
   const dpct = p.disk_verified_pct_of_used || 0;
   $("diskPct").textContent = dpct.toFixed(1) + "%";
   $("diskBar").style.width = Math.min(100, dpct) + "%";
-  $("diskDetail").textContent =
-    `확인 ${fmtBytes(r.scanned_bytes)} / 사용 ${fmtBytes(r.fs_used_bytes)} ` +
-    `(전체 ${fmtBytes(r.fs_total_bytes)} 중 ${p.disk_verified_pct_of_total.toFixed(1)}%)`;
+  $("diskDetail").textContent = isFindOnly(d.scan_meta)
+    ? "찾기만 — 용량은 세지 않습니다(찾은 파일 수는 아래 ‘찾은 파일’)"
+    : `확인 ${fmtBytes(r.scanned_bytes)} / 사용 ${fmtBytes(r.fs_used_bytes)} ` +
+      `(전체 ${fmtBytes(r.fs_total_bytes)} 중 ${p.disk_verified_pct_of_total.toFixed(1)}%)`;
 
   // 요약
   $("discovered").textContent = fmtNum(r.discovered_dirs);
@@ -7906,9 +8245,9 @@ function setShowCat(cat) {
     });
   }
 })();
-const VIEWS = ["summary", "scanrun", "analysis", "found", "depth", "trouble", "tune", "throughput", "trends", "report", "scans", "settings", "gentest", "extra"];
+const VIEWS = ["summary", "scanrun", "analysis", "found", "check", "depth", "trouble", "tune", "throughput", "trends", "report", "scans", "settings", "gentest", "extra"];
 // 왼쪽 메뉴(그룹) → 하위 탭(뷰). 메뉴는 5개+설정으로 묶고, 화면(뷰)과 해시 주소(#summary 등)는 예전 그대로 둔다.
-const VIEW_GROUP = {summary: "home", scanrun: "scan", scans: "scan", throughput: "scan", analysis: "explore", found: "explore",
+const VIEW_GROUP = {summary: "home", scanrun: "scan", scans: "scan", throughput: "scan", analysis: "explore", found: "explore", check: "explore",
   report: "report", trends: "report", depth: "tools", trouble: "tools", tune: "tools", extra: "tools",
   gentest: "tools", settings: "settings"};
 const _groupLast = {};   // 메뉴별로 마지막에 본 하위 탭(다시 누르면 그 탭으로)
@@ -7950,6 +8289,386 @@ function mountRunsCard(viewName) {
     if ($("runsGoScan")) $("runsGoScan").style.display = "";
   }
 }
+// ---- 내용 점검(2.14.0) — 확장자가 말하는 형식과 실제 내용이 같은지 ----
+// 서버가 판정·집계를 다 하고(contentcheck.py) 화면은 그 값을 그리기만 한다. 고를 수 있는 값(깊이·표본·상한·종류)도 서버가 준다.
+const _ck = {opts: null, st: null, rid: null, picked: false, res: null, depth: "quick", amount: "all", kinds: null,
+  list: {v: "suspect", ext: null, under: null, off: 0, total: 0}, timer: null, extAll: false, formDone: false, busy: false,
+  wasActive: false, rulesDone: false, tick: 0, listSeq: 0, runHtml: ""};
+const CK_V = {ok: "정상", enc: "암호화 의심", mis: "내용 불일치", dmg: "손상", lock: "암호 걸림", empty: "빈 파일", unread: "못 읽음",
+  scr: "암호문처럼 보임"};
+const CK_VCLS = {enc: "error", mis: "paused", dmg: "error", lock: "", unread: "", scr: ""};
+const CK_STATE = {running: "점검 중", paused: "멈춤", done: "끝남", canceled: "그만둠", error: "오류", interrupted: "중단됨(서버가 다시 시작됨)"};
+const CK_CHIPS = [["suspect", "의심 전체"], ["enc", "암호화 의심"], ["mis", "내용 불일치"], ["dmg", "손상"], ["lock", "암호 걸림"],
+  ["unread", "못 읽음"], ["scr", "암호문처럼 보임"], ["", "모두"]];
+function _ckListReset() { _ck.list = {v: "suspect", ext: null, under: null, off: 0, total: 0}; _ck.extAll = false; }
+// 다시 그려도 키보드 포커스가 사라지지 않게 — 누르던 것(단추·줄)과 같은 것에 되돌린다(포탈의 ‘파일 찾기 종합’과 같은 방식)
+function _ckFocusKey() {
+  const a = document.activeElement, v = $("view-check");
+  if (!a || !v || !v.contains(a) || !a.dataset) return null;
+  for (const k of ["ckop", "ckext", "ckunder", "ckv", "ckclear", "ckshow", "ckdel"]) if (a.dataset[k] != null) return [k, a.dataset[k]];
+  return a.id ? ["#", a.id] : null;
+}
+function _ckRefocus(key) {
+  if (!key) return;
+  const a = document.activeElement;
+  if (a && a !== document.body && document.contains(a)) return;            // 포커스가 살아 있으면 건드리지 않는다
+  let el = null;
+  const find = (k, v) => { let r = null; document.querySelectorAll("#view-check [data-" + k + "]").forEach(x => { if (!r && x.dataset[k] === v) r = x; }); return r; };
+  if (key[0] === "#") el = $(key[1]);
+  else el = find(key[0], key[1]);
+  // ‘일시정지’를 누르면 그 자리가 ‘이어 하기’로 바뀐다(반대도) — 같은 자리의 단추에 둔다
+  if (!el && key[0] === "ckop" && (key[1] === "pause" || key[1] === "resume")) el = find("ckop", key[1] === "pause" ? "resume" : "pause");
+  if (el && !el.disabled) { try { el.focus({preventScroll: true}); } catch (e) {} }
+}
+function _ckWhen(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000), p = n => String(n).padStart(2, "0");
+  return isNaN(d.getTime()) ? "—" : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function _ckCap(b) { return b ? (b >= (1 << 30) ? (b / (1 << 30)) + " GiB" : Math.round(b / (1 << 20)) + " MiB") : "상한 없음"; }
+function _ckHow(r) { return (r.depth_name || r.depth || "") + " · " + (r.sample ? "확장자마다 " + fmtNum(r.sample) + "개" : "전부"); }
+function _ckPct(a, b) { return b ? (100 * a / b).toFixed(a && 100 * a / b < 0.1 ? 2 : 1) + "%" : "—"; }
+function _ckExtLabel(e) { return e === "" ? "(확장자 없음)" : e === "#" ? "(숫자뿐인 꼬리)" : e === "*" ? "(그 밖의 확장자)" : "." + e; }
+async function _ckGet(url) {
+  try { const r = await fetch(url); return await r.json(); } catch (e) { return null; }
+}
+async function _ckPost(op, body) {
+  try { const r = await fetch("/api/check/" + op, {method: "POST", body: JSON.stringify(body || {})}); return await r.json(); }
+  catch (e) { return {ok: false, reason: "서버에 연결할 수 없습니다: " + e}; }
+}
+function _ckFormInit() {
+  const o = _ck.opts;
+  if (!o || _ck.formDone) return;
+  _ck.formDone = true;
+  $("ckSample").innerHTML = o.samples.filter(n => n > 0).map(n => `<option value="${n}"${n === 2000 ? " selected" : ""}>${fmtNum(n)}개씩</option>`).join("");
+  $("ckCap").innerHTML = o.caps.map(c => `<option value="${c}"${c === o.default_cap ? " selected" : ""}>${_ckCap(c)}</option>`).join("");
+  $("ckWorkers").max = o.max_workers; $("ckWorkers").value = o.default_workers; $("ckRate").max = o.max_rate;
+  _ck.kinds = new Set(o.kinds.map(k => k[0]));
+  $("ckKinds").innerHTML = o.kinds.map(k => `<button type="button" class="chip on" data-ckkind="${escHtml(k[0])}" aria-pressed="true" title="규칙이 있는 확장자 ${fmtNum(k[2])}종">${escHtml(k[1])}</button>`).join("");
+  const miss = o.tool_formats.filter(f => o.tools.indexOf(f) < 0);
+  $("ckToolNote").textContent = "gz·bz2·xz·zip·tar 는 이 프로그램 안에서 끝까지 풉니다. "
+    + (o.tools.length ? "이 서버에 있는 검사 명령: " + o.tools.join(" · ") + ". " : "")
+    + (miss.length ? miss.join(" · ") + " 는 명령이 없어 표지와 구조만 봅니다." : "")
+    + (o.exclude_rules ? " 스캔 제외 규칙 " + fmtNum(o.exclude_rules) + "개를 따릅니다." : "")
+    + (o.one_fs ? " 다른 파일 시스템으로는 넘어가지 않습니다(설정)." : "");
+  const rp = o.report, rn = $("ckReportNote");
+  if (rn && rp) {
+    const parts = [];
+    if (rp.save) parts.push("엑셀 보고서를 서버에 저장합니다");
+    if (rp.mail) parts.push("끝남 메일에 붙입니다(" + rp.mail_mb + "MB 까지)");
+    rn.textContent = parts.length ? "점검이 다 끝나면 " + parts.join(" · ") + ". 설정 → 알림에서 바꿉니다." : "";
+    rn.title = rp.save ? "저장하는 곳: " + rp.dir : "";
+  }
+  _ckFormSync();
+}
+function _ckFormSync() {
+  document.querySelectorAll("[data-ckdepth]").forEach(b => { const on = b.dataset.ckdepth === _ck.depth; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  document.querySelectorAll("[data-ckamount]").forEach(b => { const on = b.dataset.ckamount === _ck.amount; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  $("ckSampleRow").style.display = _ck.amount === "sample" ? "flex" : "none";
+}
+async function checkStart() {
+  const msg = $("ckFormMsg"); msg.textContent = "";
+  const path = ($("ckPath").value || "").trim();
+  if (!path) { msg.textContent = "점검할 폴더를 적으세요."; $("ckPath").focus(); return; }
+  if (_ck.busy) return;
+  _ck.busy = true; $("ckStart").disabled = true;
+  const o = _ck.opts || {kinds: []};
+  const body = {path: path, depth: _ck.depth, sample: _ck.amount === "sample" ? (parseInt($("ckSample").value) || 2000) : 0,
+    cap: parseInt($("ckCap").value) || 0, workers: parseInt($("ckWorkers").value) || undefined, rate: parseInt($("ckRate").value) || 0,
+    unknown: $("ckUnknown").checked};
+  if (_ck.kinds && _ck.kinds.size < o.kinds.length) body.kinds = Array.from(_ck.kinds);   // 빈 목록 = 규칙 없는 확장자만
+  if (body.kinds && !body.kinds.length && !body.unknown) { msg.textContent = "볼 종류를 하나 이상 고르세요."; _ck.busy = false; $("ckStart").disabled = false; return; }
+  const r = await _ckPost("start", body);
+  _ck.busy = false; $("ckStart").disabled = false;
+  if (!r.ok) { if (!r.auth_cancelled) msg.textContent = r.reason || r.error || "시작하지 못했습니다."; return; }
+  _ck.rid = r.id; _ck.picked = false; _ckListReset(); $("ckFormCard").open = false;
+  await checkLoad(true);
+}
+async function checkOp(op) {
+  const r = await _ckPost(op, {});
+  if (!r.ok && !r.auth_cancelled) showToast(escHtml(r.reason || r.error || "하지 못했습니다."), 3500);
+  await checkLoad(false);
+}
+function _ckRunRender() {
+  const card = $("ckRunCard"), st = _ck.st, j = st && st.job;
+  if (!st || !st.active || !j) { card.style.display = "none"; _ck.runHtml = ""; return; }
+  const n = j.n || {}, counting = j.phase === "count", fkey = _ckFocusKey() || _ck.hint;
+  const pct = (!counting && j.est) ? Math.min(100, 100 * (n.seen || 0) / j.est) : null;
+  card.style.display = "";
+  const html = `<div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 12px; align-items:center;">
+      <div><span class="badge ${j.state === "paused" ? "paused" : "sizing"}">${escHtml(j.state === "paused" ? "멈춤" : (counting ? "파일 세는 중" : "점검 중"))}</span>
+        <b class="mono" translate="no" style="margin-left:8px; overflow-wrap:anywhere;">${escHtml(j.root)}</b>
+        <span class="sub" style="margin-left:6px;">${escHtml(_ckHow({depth_name: (_ck.opts && (_ck.opts.depths.find(d => d[0] === j.depth) || [])[1]) || j.depth, sample: j.sample}))}</span></div>
+      <div style="display:flex; gap:8px;">
+        ${j.state === "paused" ? '<button type="button" data-ckop="resume">이어 하기</button>' : '<button type="button" data-ckop="pause">일시정지</button>'}
+        <button type="button" class="stopbtn" data-ckop="cancel">그만두기</button></div></div>
+    ${pct != null ? `<div class="bar" style="margin-top:12px;" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.floor(pct)}"><span style="width:${pct.toFixed(1)}%"></span></div>` : ""}
+    <div class="sub" style="margin-top:10px; display:flex; flex-wrap:wrap; gap:4px 18px;">
+      ${counting ? `<span>이름만 훑어 센 파일 <b>${fmtNum(j.est || 0)}</b></span>` : `<span>본 파일 <b>${fmtNum(n.seen)}</b>${j.est ? " / " + fmtNum(j.est) + (pct != null ? " (" + Math.floor(pct) + "%)" : "") : ""}</span>
+      <span>점검함 <b>${fmtNum(n.checked)}</b></span><span>의심 <b style="color:${j.suspect ? "var(--danger)" : "inherit"}">${fmtNum(j.suspect)}</b></span>
+      <span>암호 걸림 <b>${fmtNum(n.lock)}</b></span><span>1초에 ${fmtNum(Math.round(j.speed || 0))}개</span>`}
+      <span>걸린 시간 ${escHtml(fmtDur(j.secs || 0))}</span></div>
+    ${j.cur ? `<div class="sub mono" translate="no" style="margin-top:4px; overflow-wrap:anywhere;">${escHtml(j.cur)}</div>` : ""}`;
+  if (html === _ck.runHtml) return;                 // 같은 내용이면 다시 그리지 않는다(누르는 중인 단추가 바뀌지 않게)
+  _ck.runHtml = html; card.innerHTML = html; _ckRefocus(fkey);
+}
+function _ckTile(label, value, sub, color) {
+  return `<div class="kpi"><div class="kl">${label}</div><div class="kv2"${color ? ` style="color:${color}"` : ""}>${value}</div><div class="ks">${sub || ""}</div></div>`;
+}
+function _ckResRender() {
+  const r = _ck.res, box = $("ckResult"), fkey = _ckFocusKey();
+  if (!r) { box.style.display = "none"; return; }
+  box.style.display = "";
+  const n = r.n || {}, d = r.diff || {}, w = r.walk || {};
+  const live = r.state === "running" || r.state === "paused";
+  $("ckResHead").innerHTML = `<div style="display:flex; flex-wrap:wrap; gap:6px 12px; align-items:baseline;">
+      <b class="mono" translate="no" style="font-size:15px; overflow-wrap:anywhere;">${escHtml(r.root)}</b>
+      <span class="badge ${r.state === "done" ? "done" : (r.state === "error" || r.state === "interrupted" ? "error" : "paused")}">${escHtml(CK_STATE[r.state] || r.state)}</span></div>
+    <div class="sub" style="margin-top:4px;">${_ckWhen(r.started)} 시작 · ${escHtml(fmtDur(r.secs || 0))} · ${escHtml(_ckHow(r))}${r.err ? ' · <span class="err">' + escHtml(r.err) + "</span>" : ""}</div>
+    <div style="margin-top:12px; display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center;">${live
+      ? '<span class="sub">점검이 끝나면 엑셀 보고서로 내려받을 수 있습니다.</span>'
+      : `<a id="ckXlsx" data-ckxlsx="1" href="/api/check/export?id=${encodeURIComponent(r.id)}&fmt=xlsx" style="display:inline-flex; align-items:center; min-height:40px; padding:0 16px; border-radius:10px; background:var(--accent); color:#fff; font-weight:600; font-size:13.5px; text-decoration:none;">엑셀 보고서 내려받기(.xlsx)</a>
+         <span class="sub">요약 · 확장자별 · 의심 파일 · 폴더별 · 까닭별 · 수정 시각 · 점검 기록을 시트로 나눠 담습니다.</span>`}</div>${_ckReportHtml(r)}`;
+  if (r.report_pending) _ckReportWait(r.id);
+  const dtxt = d.first ? "이 폴더의 첫 점검" : (d.delta == null ? "" : "지난번보다 " + (d.delta > 0 ? "+" : "") + fmtNum(d.delta) + (d.same ? "" : " (방식이 다름)"));
+  $("ckTiles").innerHTML =
+    _ckTile("점검함", fmtNum(n.checked), "본 파일 " + fmtNum(n.seen) + "개 가운데" + (n.empty ? " · 빈 파일 " + fmtNum(n.empty) : ""))
+    + _ckTile("의심", fmtNum(r.suspect), `암호화 의심 ${fmtNum(n.enc)} · 내용 불일치 ${fmtNum(n.mis)} · 손상 ${fmtNum(n.dmg)}` + (dtxt && !live ? "<br>" + escHtml(dtxt) : ""), r.suspect ? "var(--danger)" : "")
+    + _ckTile("암호 걸림", fmtNum(n.lock), "사람이 암호를 건 압축·문서 — 의심에 넣지 않음")
+    + _ckTile("못 읽음", fmtNum(n.unread), "권한이 없거나 읽다가 오류")
+    + _ckTile("암호문처럼 보임", fmtNum(n.scr), "규칙이 없는 확장자 — 의심에 넣지 않음");
+  const notes = [];
+  if (n.part) notes.push(`정상 가운데 ${fmtNum(n.part)}개는 끝까지는 보지 못했습니다(크기 상한을 넘었거나 검사 명령이 없음).`);
+  if (w.excluded) notes.push(`제외 규칙으로 건너뛴 폴더 ${fmtNum(w.excluded)}개.`);
+  if (w.other_fs) notes.push(`다른 파일 시스템이라 건너뛴 폴더 ${fmtNum(w.other_fs)}개.`);
+  if (w.dir_err) notes.push(`열지 못한 폴더 ${fmtNum(w.dir_err)}개.`);
+  if (r.kinds) notes.push("고른 종류만 점검했습니다.");
+  if (r.unknown === false) notes.push("규칙이 없는 확장자는 내용을 보지 않았습니다.");
+  if (r.list_err) notes.push("목록을 적다가 오류가 나서 일부만 남았습니다: " + r.list_err);
+  if ((r.bugs || []).length) notes.push(`점검 중 뜻밖의 오류 ${fmtNum(r.bugs.length)}건(그 묶음은 건너뜀): ${r.bugs[0]}`);
+  if (r.state === "interrupted" || r.state === "canceled") notes.push("끝까지 돌지 않은 점검입니다 — 수는 그때까지의 값입니다.");
+  if (r.sample) notes.push("표본 점검입니다 — 의심 수는 고른 파일 안에서 센 값이고, 전체로는 의심 비율에 전체 수를 곱해 어림합니다.");
+  $("ckResNote").textContent = notes.join(" ");
+  // 확장자 표
+  let rows = r.rows || [];
+  if ($("ckOnlySus").checked) rows = rows.filter(x => x.suspect || x.lock);
+  const cut = _ck.extAll ? rows : rows.slice(0, 30);
+  const num = (v, cls) => `<td class="num"${v && cls ? ` style="color:var(--${cls}); font-weight:600;"` : ""}>${v ? fmtNum(v) : '<span class="sub">0</span>'}</td>`;
+  $("ckExtRows").innerHTML = cut.length ? cut.map(x => `<tr data-ckext="${escHtml(x.ext)}" tabindex="0" role="button" style="cursor:pointer;${_ck.list.ext === x.ext ? " background:var(--panel2);" : ""}" title="이 확장자의 의심 파일 보기">
+      <td class="mono" translate="no"><b>${escHtml(_ckExtLabel(x.ext))}</b></td>
+      <td class="sub">${x.rule ? escHtml(x.rule.join(" · ")) : "규칙 없음"}</td>
+      <td class="num">${fmtNum(x.seen)}</td><td class="num">${fmtNum(x.checked)}</td><td class="num">${fmtNum(x.ok)}</td>
+      ${num(x.enc, "danger")}${num(x.mis, "warn")}${num(x.dmg, "danger")}${num(x.lock)}${num(x.unread)}${num(x.scr)}
+      <td class="num">${x.checked ? _ckPct(x.suspect, x.checked) : "—"}</td></tr>`).join("")
+    : `<tr><td colspan="12" class="sub">${(r.rows || []).length ? "의심·암호 걸림이 있는 확장자가 없습니다." : "아직 점검한 파일이 없습니다."}</td></tr>`;
+  const more = $("ckExtMore");
+  more.style.display = rows.length > 30 ? "" : "none";
+  more.textContent = _ck.extAll ? "앞의 30종만 보기" : `나머지 ${fmtNum(rows.length - 30)}종 더 보기`;
+  // 폴더
+  const fl = r.folders || [];
+  $("ckFolderRows").innerHTML = fl.length ? fl.slice(0, 15).map(f => `<tr data-ckunder="${escHtml(f[0])}" tabindex="0" role="button" style="cursor:pointer;" title="이 폴더의 의심 파일 보기">
+      <td class="mono" translate="no" style="overflow-wrap:anywhere;">${escHtml(f[0])}</td><td class="num">${fmtNum(f[1])}</td>
+      <td class="num">${f[2] == null ? "—" : fmtNum(f[2])}</td><td class="num">${(f[2] && !r.sample) ? _ckPct(f[1], f[2]) : "—"}</td></tr>`).join("")
+    : '<tr><td colspan="4" class="sub">의심 파일이 없습니다.</td></tr>';
+  $("ckFolderNote").textContent = (fl.length > 15 ? `의심이 많은 순으로 15곳만 보입니다(모두 ${fmtNum(fl.length)}곳 이상). ` : "")
+    + (r.folders_cut ? "의심 파일이 있는 폴더가 너무 많아 적은 곳은 세지 않았습니다. " : "") + (r.sample ? "표본 점검이라 비율은 보이지 않습니다." : "");
+  _ckHoursRender(r.hours || []);
+  _ckRefocus(fkey);
+}
+function _ckHoursRender(hours) {
+  const box = $("ckHours");
+  if (!hours.length) { box.innerHTML = '<div class="sub">의심 파일이 없습니다.</div>'; return; }
+  const days = {};                       // 이 브라우저의 날짜별 합 — 가장 많은 날을 시간별로 그린다
+  hours.forEach(h => { const d = new Date(h[0] * 3600000), k = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    (days[k] = days[k] || {n: 0, h: new Array(24).fill(0)}); days[k].n += h[1]; days[k].h[d.getHours()] += h[1]; });
+  const keys = Object.keys(days).sort((a, b) => days[b].n - days[a].n);
+  const top = days[keys[0]], mx = Math.max.apply(null, top.h) || 1, total = hours.reduce((s, h) => s + h[1], 0);
+  box.innerHTML = `<div class="sub" style="margin-bottom:8px;"><b translate="no">${escHtml(keys[0])}</b> — 이날 바뀐 의심 파일 ${fmtNum(top.n)}개(전체 ${fmtNum(total)}개 가운데 ${_ckPct(top.n, total)})</div>
+    <div style="display:flex; align-items:flex-end; gap:2px; height:110px;" role="img" aria-label="${escHtml(keys[0])} 의 시간별 의심 파일 수">
+      ${top.h.map((v, i) => `<div title="${i}시 — ${fmtNum(v)}개" style="flex:1; min-width:4px; height:${v ? Math.max(3, Math.round(100 * v / mx)) : 1}%; background:${v ? "var(--clay)" : "var(--line)"}; border-radius:2px 2px 0 0;"></div>`).join("")}</div>
+    <div class="sub" style="display:flex; justify-content:space-between; margin-top:4px;"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>23시</span></div>
+    ${keys.length > 1 ? `<div class="sub" style="margin-top:8px;">그다음으로 많은 날: ${keys.slice(1, 4).map(k => `<span class="pill" translate="no">${escHtml(k)} · ${fmtNum(days[k].n)}</span>`).join(" ")}</div>` : ""}`;
+}
+function _ckListQuery() {
+  const l = _ck.list;
+  return "id=" + encodeURIComponent(_ck.rid) + (l.v ? "&v=" + l.v : "") + (l.ext != null ? (l.ext === "" ? "&noext=1" : "&ext=" + encodeURIComponent(l.ext)) : "")
+    + (l.under ? "&under=" + encodeURIComponent(l.under) : "");
+}
+async function _ckListLoad() {
+  if (!_ck.rid) return;
+  const l = _ck.list, rid = _ck.rid, seq = ++_ck.listSeq, fkey = _ckFocusKey();
+  $("ckChips").innerHTML = CK_CHIPS.map(c => `<button type="button" class="chip${l.v === c[0] ? " on" : ""}" data-ckv="${c[0]}" aria-pressed="${l.v === c[0]}">${c[1]}</button>`).join("");
+  $("ckFilters").innerHTML = (l.ext != null ? `<button type="button" class="pill" data-ckclear="ext" title="이 조건 풀기" style="cursor:pointer; min-height:28px;"><span translate="no">${escHtml(_ckExtLabel(l.ext))}</span> ✕</button>` : "")
+    + (l.under ? `<button type="button" class="pill" data-ckclear="under" title="이 조건 풀기" style="cursor:pointer; min-height:28px; overflow-wrap:anywhere;"><span translate="no">${escHtml(l.under)}</span> ✕</button>` : "");
+  $("ckCsv").href = "/api/check/export?" + _ckListQuery();
+  _ckRefocus(fkey);
+  const j = await _ckGet("/api/check/files?" + _ckListQuery() + "&offset=" + l.off + "&limit=100");
+  if (rid !== _ck.rid || seq !== _ck.listSeq) return;      // 그 사이 다른 기록·다른 조건을 골랐다 — 이 응답은 버린다
+  if (!j || !j.ok) { $("ckListRows").innerHTML = `<tr><td colspan="5" class="sub">${escHtml((j && j.reason) || "목록을 불러오지 못했습니다.")}</td></tr>`; return; }
+  l.total = j.total;
+  $("ckListRows").innerHTML = j.rows.length ? j.rows.map(x => `<tr>
+      <td class="mono" translate="no" style="overflow-wrap:anywhere; min-width:260px; width:46%;">${escHtml(x.path)}</td>
+      <td style="white-space:nowrap;"><span class="badge ${CK_VCLS[x.v] || ""}">${escHtml(CK_V[x.v] || x.v)}</span></td>
+      <td class="sub" style="min-width:220px;">${escHtml(x.why)}</td>
+      <td class="num" style="white-space:nowrap;">${x.size >= 0 ? fmtBytes(x.size) : "—"}</td>
+      <td style="white-space:nowrap;">${_ckWhen(x.mtime)}</td></tr>`).join("")
+    : '<tr><td colspan="5" class="sub">이 조건에 맞는 파일이 없습니다.</td></tr>';
+  $("ckPrev").disabled = l.off <= 0; $("ckNext").disabled = l.off + 100 >= j.total;
+  const cut = _ck.res && (_ck.res.list_cut || []).length;
+  $("ckListNote").textContent = (j.total ? `${fmtNum(l.off + 1)}–${fmtNum(Math.min(j.total, l.off + 100))} / ${fmtNum(j.total)}` : "")
+    + (cut ? " · 너무 많아 목록에는 일부만 남겼습니다(수는 위 표가 정확합니다)" : "");
+}
+async function _ckRunsLoad() {
+  const j = await _ckGet("/api/check/runs?limit=40");
+  const tb = $("ckRunRows");
+  if (!j || !j.ok) { tb.innerHTML = '<tr><td colspan="9" class="sub">기록을 불러오지 못했습니다.</td></tr>'; return; }
+  tb.innerHTML = j.runs.length ? j.runs.map(r => {
+    const d = r.diff, live = r.state === "running" || r.state === "paused";
+    const delta = !d ? "—" : (d.first ? "처음" : ((d.delta > 0 ? "+" : "") + fmtNum(d.delta) + (d.same ? "" : " *")));
+    const up = (d && d.up && d.up.length) ? d.up.slice(0, 3).map(u => `<span class="mono" translate="no">${escHtml(_ckExtLabel(u[0]))}</span> +${fmtNum(u[1])}`).join(" · ") : (d && !d.first ? "없음" : "—");
+    return `<tr${r.id === _ck.rid ? ' style="background:var(--panel2);"' : ""}>
+      <td style="white-space:nowrap;">${_ckWhen(r.started)}${r.state !== "done" ? ` <span class="badge ${live ? "sizing" : "paused"}">${escHtml(CK_STATE[r.state] || r.state)}</span>` : ""}</td>
+      <td class="mono" translate="no" style="overflow-wrap:anywhere;">${escHtml(r.root)}</td><td style="white-space:nowrap;">${escHtml(_ckHow(r))}</td>
+      <td class="num">${fmtNum(r.checked)}</td><td class="num"${r.suspect ? ' style="color:var(--danger); font-weight:600;"' : ""}>${fmtNum(r.suspect)}</td>
+      <td class="num" style="white-space:nowrap;${d && d.delta > 0 ? " color:var(--danger); font-weight:600;" : ""}"${d && !d.first && !d.same ? ' title="지난번과 점검 방식이 달라 그대로 견주기 어렵습니다"' : ""}>${delta}</td>
+      <td class="num">${fmtNum(r.lock)}</td><td>${up}</td>
+      <td style="white-space:nowrap;"><button type="button" data-ckshow="${escHtml(r.id)}" style="min-height:32px; padding:0 10px;">보기</button>
+        ${live ? "" : `<a data-ckxlsx="1" href="/api/check/export?id=${encodeURIComponent(r.id)}&fmt=xlsx" title="엑셀 보고서 내려받기(.xlsx)" style="display:inline-flex; align-items:center; min-height:32px; padding:0 10px; border:1px solid var(--line-strong); border-radius:10px; color:var(--text); font-weight:600; font-size:13.5px; text-decoration:none;">엑셀</a>
+        <button type="button" data-ckdel="${escHtml(r.id)}" class="stopbtn" style="min-height:32px; padding:0 10px;" title="이 기록 지우기(파일은 건드리지 않습니다)">지우기</button>`}</td></tr>`; }).join("")
+    : '<tr><td colspan="9" class="sub">아직 점검한 기록이 없습니다. 위에서 폴더를 골라 시작하세요.</td></tr>';
+}
+async function _ckRulesLoad() {
+  if (_ck.rulesDone) return;
+  const j = await _ckGet("/api/check/rules");
+  if (!j || !j.ok) return;
+  _ck.rulesDone = true;
+  $("ckRuleRows").innerHTML = j.rules.map(r => `<tr><td>${escHtml(r.name)}</td><td class="mono" translate="no" style="overflow-wrap:anywhere;">${escHtml(r.exts.join(" "))}</td>
+      <td style="white-space:nowrap;">${r.real ? '<span class="badge done">실물 확인</span>' : '<span class="badge">형식 문서</span>'}</td></tr>`).join("")
+    + `<tr><td>판단하지 않음(원래 암호문·압축)</td><td class="mono" translate="no" style="overflow-wrap:anywhere;">${escHtml((j.nojudge || []).join(" "))}</td><td></td></tr>`;
+}
+// 끝난 점검의 엑셀 보고서를 서버에 저절로 저장한 자리(2.16.0 — 설정 ‘내용 점검이 끝나면’). 저장은 끝난 뒤 몇 초 걸릴 수 있어,
+// 아직이면 잠시 뒤 결과를 다시 묻는다(몇 번만).
+function _ckReportHtml(r) {
+  const rp = r.report;
+  if (rp && rp.path) return `<div class="sub" style="margin-top:8px; display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center;">
+      <span>서버에 저장됨:</span> <span class="mono" translate="no" style="overflow-wrap:anywhere; user-select:all; color:var(--text);">${escHtml(rp.path)}</span>
+      <span>(${fmtBytes(rp.bytes || 0)})</span>
+      <button type="button" id="ckReportCopy" data-ckcopy="${escHtml(rp.path)}" style="min-height:30px; padding:0 10px;">경로 복사</button>
+      <span id="ckReportCopyMsg" role="status"></span></div>`;
+  if (rp && rp.err) return `<div class="sub err" style="margin-top:8px;">엑셀 보고서를 서버에 저장하지 못했습니다 — ${escHtml(rp.err)}</div>`;
+  // (다시 묻기를 다 썼는데도 소식이 없으면 ‘저장하는 중’을 붙잡아 두지 않는다 — 서버가 그 사이 다시 떴을 수 있다)
+  const spent = _ck.repWait && _ck.repWait.rid === r.id && _ck.repWait.n >= 20;
+  if (r.report_pending && !spent) return '<div class="sub" style="margin-top:8px;">엑셀 보고서를 서버에 저장하는 중입니다…</div>';
+  return "";
+}
+function _ckReportWait(rid) {
+  if (_ck.repWait && _ck.repWait.rid === rid) { if (_ck.repWait.n >= 20 || _ck.repWait.timer) return; }
+  else _ck.repWait = {rid: rid, n: 0, timer: null};
+  const w = _ck.repWait;
+  w.timer = setTimeout(async () => {
+    w.timer = null; w.n++;
+    const vis = $("view-check") && $("view-check").style.display !== "none";
+    if (!vis || _ck.rid !== rid) return;
+    if (_ck.res && _ck.res.id === rid && _ck.res.report) return;          // 그 사이 다른 갱신이 소식을 가져왔다 — 다시 그리지 않는다
+    const res = await _ckGet("/api/check/result?id=" + encodeURIComponent(rid));
+    if (_ck.rid === rid && res && res.ok) { _ck.res = res; _ckResRender(); }
+  }, 3000);
+}
+// 엑셀 보고서(2.15.0) — 큰 점검은 만드는 데 몇 초 걸린다. 그동안 단추에 알리고, 실패하면(기록이 지워짐 · 다른 보고서를 만드는 중)
+// 화면을 떠나지 않고 까닭을 보인다. 받은 파일의 이름은 서버가 정한 것을 쓴다.
+async function checkXlsx(a) {
+  if (a.dataset.busy) return;
+  const label = a.textContent;
+  a.dataset.busy = "1"; a.textContent = "보고서를 만드는 중…"; a.style.opacity = ".6";
+  try {
+    const r = await fetch(a.getAttribute("href"));
+    if (!r.ok) {
+      let j = null;
+      try { j = await r.json(); } catch (e) {}
+      showToast(escHtml((j && (j.reason || j.error)) || "보고서를 받지 못했습니다."), 4000);
+      return;
+    }
+    const blob = await r.blob();
+    const m = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
+    const url = URL.createObjectURL(blob), t = document.createElement("a");
+    t.href = url; t.download = m ? m[1] : "content_check.xlsx";
+    document.body.appendChild(t); t.click(); t.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (e) { showToast("보고서를 받지 못했습니다: " + escHtml(String(e)), 4000); }
+  finally { delete a.dataset.busy; a.textContent = label; a.style.opacity = ""; }
+}
+async function checkLoad(first) {
+  const st = await _ckGet("/api/check/status");
+  if (!st || !st.ok) { if (first) $("ckRunRows").innerHTML = '<tr><td colspan="9" class="sub">서버에서 값을 받지 못했습니다.</td></tr>'; return; }
+  _ck.st = st; _ck.opts = st.options; _ckFormInit();
+  if (first && !$("ckPath").value && st.job && st.job.root) $("ckPath").value = st.job.root;
+  const ended = _ck.wasActive && !st.active;
+  _ck.wasActive = st.active;
+  if (!_ck.picked && st.job) { if (_ck.rid !== st.job.id) _ckListReset(); _ck.rid = st.job.id; }
+  _ckRunRender();
+  _ck.tick++;
+  const liveSel = st.active && st.job && _ck.rid === st.job.id;
+  if (_ck.rid && (first || ended || (liveSel && _ck.tick % 2 === 0))) {
+    const rid = _ck.rid, res = await _ckGet("/api/check/result?id=" + encodeURIComponent(rid));
+    if (rid === _ck.rid) { _ck.res = (res && res.ok) ? res : null; _ckResRender(); if (_ck.res) await _ckListLoad(); }
+  } else if (!_ck.rid) { _ck.res = null; _ckResRender(); }
+  if (first || ended || (st.active && _ck.tick % 4 === 0)) await _ckRunsLoad();
+  checkPoll();
+}
+function checkPoll() {                       // 도는 동안만, 이 화면이 보이는 동안만 묻는다
+  const vis = $("view-check") && $("view-check").style.display !== "none";
+  const want = vis && _ck.st && _ck.st.active;
+  if (want && !_ck.timer) _ck.timer = setInterval(() => checkLoad(false), 2000);
+  if (!want && _ck.timer) { clearInterval(_ck.timer); _ck.timer = null; }
+}
+function checkLeave() { if (_ck.timer) { clearInterval(_ck.timer); _ck.timer = null; } }
+document.addEventListener("click", async (e) => {
+  const view = $("view-check");
+  if (!view || !e.target.closest || !view.contains(e.target)) return;
+  const t = e.target.closest("[data-ckcopy],[data-ckxlsx],[data-ckdepth],[data-ckamount],[data-ckkind],[data-ckop],[data-ckext],[data-ckunder],[data-ckv],[data-ckclear],[data-ckshow],[data-ckdel],#ckStart,#ckPrev,#ckNext,#ckExtMore");
+  if (!t) return;
+  const ds = t.dataset;
+  if (ds.ckcopy) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(ds.ckcopy); ok = true; } catch (err) { ok = false; }   // http 로 연 화면에서는 브라우저가 막는다
+    const m = $("ckReportCopyMsg"); if (m) m.textContent = ok ? "복사했습니다." : "복사하지 못했습니다 — 위 경로를 눌러 골라 복사하세요.";
+  }
+  else if (ds.ckxlsx) { e.preventDefault(); await checkXlsx(t); }       // (기다리기 전에 막는다 — 링크로 떠나지 않게)
+  else if (ds.ckdepth) { _ck.depth = ds.ckdepth; _ckFormSync(); }
+  else if (ds.ckamount) { _ck.amount = ds.ckamount; _ckFormSync(); }
+  else if (ds.ckkind) { if (_ck.kinds.has(ds.ckkind)) _ck.kinds.delete(ds.ckkind); else _ck.kinds.add(ds.ckkind);
+    t.classList.toggle("on", _ck.kinds.has(ds.ckkind)); t.setAttribute("aria-pressed", _ck.kinds.has(ds.ckkind)); }
+  else if (ds.ckop) { _ck.hint = ["ckop", ds.ckop]; t.disabled = true; await checkOp(ds.ckop); _ck.hint = null; }
+  else if (ds.ckext != null) {
+    _ck.list.ext = (_ck.list.ext === ds.ckext) ? null : ds.ckext; _ck.list.off = 0;
+    const row = ((_ck.res && _ck.res.rows) || []).find(x => x.ext === ds.ckext);
+    if (_ck.list.ext != null && row && !row.suspect && _ck.list.v === "suspect") _ck.list.v = "";
+    _ckResRender(); await _ckListLoad();
+  }
+  else if (ds.ckunder) { _ck.list.under = ds.ckunder; _ck.list.off = 0; await _ckListLoad(); $("ckChips").scrollIntoView({block: "center"}); }
+  else if (ds.ckv != null) { _ck.list.v = ds.ckv; _ck.list.off = 0; await _ckListLoad(); }
+  else if (ds.ckclear) { _ck.list[ds.ckclear] = null; _ck.list.off = 0; _ckResRender(); await _ckListLoad(); }
+  else if (ds.ckshow) { _ck.rid = ds.ckshow; _ck.picked = true; _ckListReset();
+    await checkLoad(true); $("ckResult").scrollIntoView({block: "start"}); }
+  else if (ds.ckdel) {
+    if (!confirm("이 점검 기록을 지울까요? 점검한 파일은 건드리지 않습니다.")) return;
+    const r = await _ckPost("delete", {id: ds.ckdel});
+    if (!r.ok) { if (!r.auth_cancelled) showToast(escHtml(r.reason || r.error || "지우지 못했습니다."), 3500); return; }
+    if (_ck.rid === ds.ckdel) { _ck.rid = null; _ck.picked = false; _ck.res = null; }
+    await checkLoad(true);
+  }
+  else if (t.id === "ckStart") await checkStart();
+  else if (t.id === "ckPrev") { _ck.list.off = Math.max(0, _ck.list.off - 100); await _ckListLoad(); }
+  else if (t.id === "ckNext") { _ck.list.off += 100; await _ckListLoad(); }
+  else if (t.id === "ckExtMore") { _ck.extAll = !_ck.extAll; _ckResRender(); }
+});
+document.addEventListener("keydown", (e) => {                 // 줄(확장자·폴더)을 키보드로도 누를 수 있게
+  if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches || !e.target.matches("#view-check tr[role=button]")) return;
+  e.preventDefault(); e.target.click();
+});
+document.addEventListener("change", (e) => { if (e.target && e.target.id === "ckOnlySus") { _ck.extAll = false; _ckResRender(); } });
+document.addEventListener("toggle", (e) => { if (e.target && e.target.id === "ckRulesCard" && e.target.open) _ckRulesLoad(); }, true);
+
 function showView(name) {
   if (VIEWS.indexOf(name) < 0) name = "summary";
   VIEWS.forEach(v => {
@@ -7990,6 +8709,7 @@ function showView(name) {
   applyReadOnlyUI();
   if (name === "analysis" || name === "report" || name === "found") mountScanControls(name);
   if (name === "found") foundLoad(true);
+  if (name === "check") checkLoad(true); else checkLeave();     // 내용 점검(2.14.0) — 이 화면이 보일 때만 진행 상태를 묻는다
   if (name === "scanrun" || name === "summary") mountRunsCard(name);
   if (name === "report") loadReport(true);
   if (name === "trouble") { if (typeof tsRun === "function") tsRun(); if (typeof tsHistLoad === "function") tsHistLoad(); }

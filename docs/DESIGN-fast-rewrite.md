@@ -42,6 +42,10 @@
 - 한계(정직): 하드링크 dedup 은 프로세스 경계를 못 넘음(단위 내만). 1단계 분할이라
   한 자식이 거대하면 straggler — 실제 구현은 **작업 훔치기/더 깊은 분할**로 개선.
 
+> **이후 달라진 것:** 하드링크 dedup 은 1.99.41 부터 단위 사이에서도 조정자가 병합한다. straggler 는 적응형 깊이
+> 분할(1.52.0)과 오래 걸리는 단위의 하위 폴더를 노는 프로세스가 나눠 받는 분할(1.99.50)로 줄였다. 파일이 한 폴더에
+> 납작하게 몰린 경우는 여전히 나눌 수 없다(§3).
+
 ```bash
 python3 -m isilon_usage pscan /mnt/hadoop --processes 8           # 병렬 스캔
 python3 -m isilon_usage pscan /mnt/hadoop --compare              # 1·2·4·8 확장성 비교
@@ -115,7 +119,7 @@ OneFS Platform API(PAPI, HTTPS, 보통 8080) 예:
 GET https://<cluster>:8080/platform/1/quota/quotas?path=/ifs/data&recurse-path-children=true
   → 각 디렉터리의 usage.{fs_logical,fs_physical,inodes}  (걷지 않고 즉시)
 ```
-- 본 도구의 **글로벌 포탈(HQ)** 이 이미 스토리지 어레이 상태(`isilon.py`)를 PAPI로
+- 본 도구가 이미 스토리지 어레이 상태(`isilon_api.py`)를 PAPI로
   조회한다 → 같은 클라이언트에 **quota usage 수집기**를 더해, 대시보드/리포트가
   "스캔 결과"처럼 소비하면 된다(스키마 재사용). 워킹 엔진만 FSA/쿼터로 대체.
 - ⚠ 이 부분은 **실제 아이실론 + InsightIQ/SmartQuotas 라이선스**가 있어야 검증 가능
@@ -132,6 +136,9 @@ GET https://<cluster>:8080/platform/1/quota/quotas?path=/ifs/data&recurse-path-c
 | 5 | 현재 스레드 스캐너 + fold-depth + 튜닝 | 제한적 | 지금 당장 |
 | ✗ | DB 엔진 교체 / 저장형식 변경 | ~0 | (측정상 무의미) |
 
+> **이후 달라진 것:** 3순위(멀티노드 + 멀티프로세스 워킹)는 2.0.0 의 **분산 마운트**로 나왔다(§3). 1·2순위(쿼터 · FSA)와
+> 4순위(`dwalk` 멀티호스트)는 아직 구현하지 않았다 — 실제 클러스터로 검증하지 못했다.
+
 **중요**: 이 도구의 가치는 **대시보드·리포트·모니터링·멀티DC 포탈**이다(잘 만듦).
 재작성 = 전부 버리기가 아니라 **느린 워킹 엔진만 교체**(프로세스 병렬 또는 FSA/쿼터),
 **리포트 계층은 재사용**. pscan PoC 가 그 교체의 첫 조각이다.
@@ -141,3 +148,9 @@ GET https://<cluster>:8080/platform/1/quota/quotas?path=/ifs/data&recurse-path-c
 2. 프로세스별 결과를 **per-run DB 로 병합**(기존 스키마 재사용) → 대시보드가 그대로 소비.
 3. **재개**(프론티어를 DB에) + fold-depth 통합.
 4. (클러스터 권한 있으면) **SmartQuotas/FSA 수집기**를 포탈에 추가 — 가장 빠른 길.
+
+> **이후 달라진 것(이 ‘다음 단계’가 어디까지 됐나):**
+> 1 — 적응형 깊이 분할(1.52.0) · 오래 걸리는 단위 나누기(1.99.50)로 나왔다.
+> 2 — pscan 결과(루트 + 1단계 폴더)를 표준 per-run DB 로 기록한다(1.40.0) — 대시보드가 그대로 쓴다.
+> 3 — 작업 단위마다 저장해 중지·재개가 된다(1.99.50).
+> 4 — SmartQuotas/FSA 수집기는 **아직 없다**(실제 클러스터가 없어 검증하지 못했다).

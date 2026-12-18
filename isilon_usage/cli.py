@@ -31,6 +31,7 @@ from . import monitor as monmod
 from . import manager as mgrmod
 from . import settings as setmod
 from . import excludes as exclmod
+from . import contentcheck as checkmod
 from . import rmlist as rmlistmod
 from .scanner import run_scan, partial_aggregate
 from .server import serve, build_status
@@ -398,7 +399,7 @@ def cmd_reset_password(args: argparse.Namespace) -> int:
         print(f"  임시 비밀번호: {res['password']}")
     print("  실행 중인 서버는 다음 요청부터 새 비밀번호를 씁니다(기존 로그인은 만료).")
     print("  로그인 후 '%s'에서 새 비밀번호로 바꾸세요."
-          % ("설정 → 보안·감사 → 접속 보안" if portal else "설정 → 작업 보호"))
+          % ("노드·설정 → 계정 · 보안 → 접속 보안" if portal else "설정 → 보안·연동 → 작업 보호"))
     return 0
 
 
@@ -1355,6 +1356,12 @@ def build_parser() -> argparse.ArgumentParser:
                                      "먼저 --dry-run 으로 검증하고, --delete 로 지운다(작업은 SSH 가 끊겨도 계속 돈다).")
     rmlistmod.add_arguments(prm)
     prm.set_defaults(func=rmlistmod.cli_main)
+
+    pck = sub.add_parser("check", help="내용 점검 — 폴더의 파일이 확장자가 말하는 형식과 같은지(글인지 · 압축이 온전한지 · 암호가 걸렸는지)",
+                         description="정한 폴더 아래 파일의 내용을 읽어 확장자가 말하는 형식과 같은지 보고, 확장자마다 몇 개가 "
+                                     "의심스러운지 찍는다. 파일을 고치거나 지우지 않는다. 끝 코드: 0 의심 없음 · 1 의심 있음 · 2 오류.")
+    checkmod.add_arguments(pck)
+    pck.set_defaults(func=checkmod.cli_main)
 
     pvr = sub.add_parser("version", help="버전/환경 정보 출력")
     pvr.set_defaults(func=cmd_version)

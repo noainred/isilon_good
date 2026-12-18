@@ -435,14 +435,17 @@ def _sanitize_overall(ov) -> dict:
         for k in ("root_path", "status", "phase", "fs_source", "eta_basis", "nested_in", "excluded_from", "current_dir"):
             if k in r and r[k] is not None and not isinstance(r[k], str):
                 r[k] = str(r[k])
-        if "slow" in r:
-            r["slow"] = r["slow"] is True       # 참/거짓만(다른 값은 거짓)
+        for k in ("slow", "find_only", "capacity_none"):   # 참/거짓만(다른 값은 거짓) — 찾기만 표시(2.19.0)도
+            if k in r:
+                r[k] = r[k] is True
         if "find" in r:
             r["find"] = _sanitize_find(r["find"])
         roots.append(r)
     out["roots"] = roots
     if "find_delete" in out:
         out["find_delete"] = _sanitize_find_delete(out["find_delete"])
+    if "content_check" in out:
+        out["content_check"] = _sanitize_check(out["content_check"])
     return out
 
 
@@ -513,6 +516,23 @@ def _sanitize_find(fi):
             "deleted": _count(fi.get("deleted")),           # 구버전 엣지(2.2 이하)는 없음 → None('모름')
             "err": _short(fi.get("err"), 300), "ok": fi.get("ok", True) is not False,
             "complete": fi.get("complete") is True}
+
+
+CHECK_DEPTHS = ("quick", "spread", "deep")
+
+
+def _sanitize_check(d):
+    """엣지가 보낸 내용 점검 요약(contentcheck.Runner.summary — 마지막으로 끝난 점검의 수) → 포탈이 믿고 쓸 모양.
+    아니면 None. 경로·파일 이름은 엣지가 보내지 않는다 — 포탈에는 수만 모은다(2.14.0)."""
+    if not isinstance(d, dict):
+        return None
+    out = {"running": d.get("running") is True, "at": _ts(d.get("at")),
+           "depth": d.get("depth") if d.get("depth") in CHECK_DEPTHS else None, "sample": _count(d.get("sample")) or 0}
+    for k in ("checked", "suspect", "enc", "mis", "dmg", "lock"):
+        out[k] = _count(d.get(k))
+    if out["at"] is None and not out["running"]:
+        return None
+    return out
 
 
 def _sanitize_find_delete(d):
@@ -2255,7 +2275,7 @@ class PortalController:
             self._enroll_limit.succeeded(client)
         elif self._auth.required():
             return {"ok": False, "_status": 401,
-                    "reason": "포탈 설정(설치·구성)에서 enroll_token 을 정하고, 엣지 설치 때 --enroll <토큰> 으로 넘기세요."}
+                    "reason": "포탈의 노드·설정 → 계정 · 보안 → 엣지 자기등록 토큰에서 enroll_token 을 정하고, 엣지 설치 때 --enroll <토큰> 으로 넘기세요."}
         bad = _non_str_field(raw, ("url", "id", "region", "path", "token"))
         if bad:
             return {"ok": False, "reason": "%s 는 문자열이어야 합니다" % bad}
@@ -3224,6 +3244,7 @@ class PortalController:
                 # 용량 = 마지막 완료 스캔(멈춤·오류·진행 중 부분 값 아님). capacity_partial=완료 스캔이 아직 없음
                 "scanned_bytes": _root_capacity(r),
                 "capacity_partial": bool(r.get("capacity_partial")),
+                "capacity_none": bool(r.get("capacity_none")),   # 찾기만(2.19.0) 스캔뿐인 루트 — 용량을 센 적이 없다
                 # 합계가 덜 센 값인 이유(있으면) — 깊이 제한 스캔·접근 불가 폴더(29회차 점검: 사용량 API 에 표시 없음)
                 "capacity_depth_limit": int(r.get("capacity_depth_limit") or 0),
                 "capacity_error_dirs": int(r.get("capacity_error_dirs") or 0),
@@ -3464,6 +3485,8 @@ class PortalController:
             "deleted_unknown": sum(1 for r in rows if r.get("roots") and r.get("deleted") is None),
             "stale_nodes": sum(1 for r in rows if r.get("stale") and r.get("roots")),
             "duplicates": dups,
+            "check_nodes": sum(1 for r in rows if (r.get("check") or {}).get("at")),
+            "check_suspect": sum((r.get("check") or {}).get("suspect") or 0 for r in rows),
         }
         plist = sorted(pats.values(), key=lambda x: (-x["total"], x["pattern"]))
         for x in plist:
@@ -3548,11 +3571,14 @@ class PortalController:
             "found_bytes": sum(r["found_bytes"] for r in roots),
             "deleted": (sum(dels) if dels else None),
             "rate": (sum(r["rate"] for r in running if r["rate"]) or None) if running else None,
-            "last_done_at": max([r["finished_at"] or 0 for r in roots if r["status"] == "done"] or [0]) or None,
+            # 끝까지 돈 스캔 — 용량 스캔 완료(done) · 찾기만 끝남(found, 2.19.0)
+            "last_done_at": max([r["finished_at"] or 0 for r in roots if r["status"] in ("done", "found")] or [0]) or None,
             "lost": sum(r["lost"] for r in roots),
             "incomplete": sum(1 for r in roots if r["status"] in ("paused", "error") or
-                              (r["status"] == "done" and not r["complete"])),
+                              (r["status"] in ("done", "found") and not r["complete"])),
             "find_delete": fd,
+            # 내용 점검(2.14.0) — 엣지가 마지막으로 끝낸 점검의 수(연결이 끊겼으면 마지막으로 받은 값). 구버전 엣지는 None
+            "check": ov.get("content_check") if isinstance(ov.get("content_check"), dict) else None,
         }
 
     FIND_STATE_KO = {"deleting": "지우기", "finding": "찾는 중", "stopped": "멈춤·오류", "done": "끝남",
@@ -3801,7 +3827,8 @@ class PortalController:
         옵션:
           - one_file_system: -x(한 파일시스템)
           - autotune: 엣지가 최적 엔진을 자동 측정(autotune/start) 후 본 스캔
-          - restart_busy: 이미 스캔 중이면 멈추고 다시 시작(끄면 진행 중 노드는 건너뜀).
+          - restart_busy: 그 경로를 이미 스캔 중이면 멈추고 다시 시작(끄면 건너뜀). 다른 경로의 스캔은 상관없다 —
+            엣지는 경로가 다르면 스캔을 함께 돌린다(2.18.0).
             pscan(멀티프로세스)은 엣지 1.99.50 부터 중지된다(그 전 버전 엣지는 거부 — 사유로 남는다).
         엣지가 로그인 비밀번호로 보호돼 있으면 포탈엔 그 토큰이 없어 시작할 수 없다(사유 반환).
         """
@@ -3815,7 +3842,17 @@ class PortalController:
         roots = (cache.get("overall") or {}).get("roots") or []
         if not roots:
             return {"ok": False, "reason": "이전 스캔 기록이 없습니다(먼저 한 번 스캔)."}
-        busy = [r for r in roots if r.get("status") in ("discovering", "sizing")]
+
+        def _target(rs):
+            """다시 스캔할 경로(가장 최근 루트)와, 그 경로를 지금 스캔 중인 루트들.
+            2.18.0: 엣지는 경로가 다르면 스캔을 함께 돌린다(같은 경로만 막는다 — 엣지·예약과 같은 정책). 예전엔 그 노드에서
+            아무 스캔이나 돌면 '이미 스캔 진행 중'으로 건너뛰었고, ‘멈추고 다시 시작’은 다른 경로의 스캔까지 멈췄다."""
+            lst = max(rs, key=lambda r: int(r.get("scan_id") or 0))
+            p = (lst.get("root_path") or "").strip()
+            key = p.rstrip("/") or "/"
+            return p, [r for r in rs if r.get("status") in ("discovering", "sizing")
+                       and ((r.get("root_path") or "").strip().rstrip("/") or "/") == key]
+        path, busy = _target(roots)
         if busy and not restart_busy:
             # 캐시가 낡았을 수 있다(방금 끝난 짧은 스캔이 최대 한 폴링 주기 동안 '진행 중'으로 남음) — 한 번 새로 받아
             # 다시 본다. 예전엔 이미 끝난 노드를 '이미 스캔 진행 중'으로 거부했다(19회차 점검). 중지 쪽과 같은 규칙.
@@ -3824,13 +3861,13 @@ class PortalController:
                     with self._lock:
                         cache = dict(self._cache.get(node_id, {}))
                     roots = (cache.get("overall") or {}).get("roots") or roots
-                    busy = [r for r in roots if r.get("status") in ("discovering", "sizing")]
+                    path, busy = _target(roots)
             except Exception:  # noqa: BLE001
                 pass
         if busy:
             if not restart_busy:
-                return {"ok": False, "reason": "이미 스캔 진행 중(건너뜀)."}
-            # 진행 중 스캔을 멈추고 재시작 — 각 진행 스캔에 stop 푸시(베스트에포트).
+                return {"ok": False, "reason": "이미 같은 경로를 스캔 중입니다(%s — 건너뜀)." % path}
+            # 같은 경로의 진행 중 스캔만 멈추고 다시 시작한다(다른 경로의 스캔은 그대로 둔다) — stop 푸시(베스트에포트).
             stopped = 0
             for r in busy:
                 sid = int(r.get("scan_id") or 0)
@@ -3839,8 +3876,6 @@ class PortalController:
                     stopped += 1
             if stopped:
                 time.sleep(1.0)   # 워커가 stop 신호를 받고 멈출 시간(그 뒤 재시작)
-        last = max(roots, key=lambda r: int(r.get("scan_id") or 0))
-        path = (last.get("root_path") or "").strip()
         if not path:
             return {"ok": False, "reason": "마지막 스캔 경로를 알 수 없습니다."}
         endpoint = "/api/autotune/start" if autotune else "/api/scan/start"

@@ -226,7 +226,7 @@ def check_e_review() -> None:
     finally:
         shutil.rmtree(d, ignore_errors=True)
     h = _read("dashboard.html")
-    assert "JSON.stringify({path: path, exclude: rules, excluded_folder: true, confirm_outside: co})" in h          # E2
+    assert "JSON.stringify({path: path, exclude: rules, excluded_folder: true})" in h          # E2(2.20.4 — 지정 경로 밖 확인 없음)
     assert "if (_pickChosen && $(\"exclPickTarget\").value)" in h and "  _pickChosen = true;" in h                 # E3
     assert '"excluded_from": r.get("excluded_from"),' in _read("portal.py") and "r.excluded_from?" in _read("portal.html")   # E5
     assert "excluded_from" in _read("cli.py") and "r.excluded_from ?" in h

@@ -921,6 +921,11 @@ def check_e_server() -> None:
                 assert us["scan_busy"] is True and us["auto_blocked"] is True and "지우는 중" in us["auto_reason"], us
                 w = settle(sid)
             assert w["state"] == "waiting" and w["done"] == 500 and _tmps(root) == 100, w
+            # 상태가 '기다림'으로 바뀐 직후에는 끝 처리(마지막 기록 · 다시 세기 — 2.16.1 의 _ending)가 잠깐 남아 그동안도 미룬다.
+            # 그 틈을 기다린다(바로 보면 바쁜 러너에서 가끔 실패했다 — 2.18.1 CI)
+            _t_end = time.time() + 10
+            while ctl._upgrade_busy() != (False, None) and time.time() < _t_end:
+                time.sleep(0.05)
             assert ctl._upgrade_busy() == (False, None) and "지우는 중" not in ctl.upgrade_status()["auto_reason"]
             ctl.settings["upgrade_watch_dir"] = ""
             assert UPG.auto_status_reason(source_mode="github", auto=True, available=True, busy=True,

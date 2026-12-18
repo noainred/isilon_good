@@ -66,7 +66,7 @@ def parse_recipients(raw: str) -> list:
     return out
 
 
-def send_email(settings: dict, subject: str, body: str, *, timeout: float = 20.0) -> bool:
+def send_email(settings: dict, subject: str, body: str, *, timeout: float = 20.0, attachments=None) -> bool:
     """설정의 SMTP 로 완료/오류 메일을 보낸다(베스트 에포트, 실패해도 무시).
 
     notify_email(받는 사람)과 smtp_host 가 모두 있어야 보낸다.
@@ -92,6 +92,11 @@ def send_email(settings: dict, subject: str, body: str, *, timeout: float = 20.0
         msg["To"] = ", ".join(recipients)
         msg["Subject"] = re.sub(r"[\r\n]+", " ", _clean(subject))
         msg.set_content(_clean(body))
+        # 붙임 파일(2.16.0 — 내용 점검의 엑셀 보고서): [(이름, 내용, 큰 종류, 작은 종류)…]. 큰 파일은 보내는 데 오래 걸린다
+        for name, data, maintype, subtype in (attachments or ()):
+            msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
+        if attachments:
+            timeout = max(timeout, 90.0)
     except Exception:  # noqa: BLE001 — 알림은 best-effort
         return False
     try:
