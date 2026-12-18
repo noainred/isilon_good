@@ -1033,7 +1033,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
         <div class="sub" style="margin-top:4px;">저장하는 곳은 내보내기 폴더 아래의 content_check 폴더입니다(최근 60개만 남깁니다). 메일에 붙이는 보고서에는 의심 파일의 경로와 이름이 들어 있습니다.</div>
       </div>
 
-      <div data-scat="scan"><label style="display:block; margin-top:12px;">웹에서 스캔 허용 경로(mount_bases) — 한 줄에 하나, 비우면 전체 허용
+      <div data-scat="scan"><label style="display:block; margin-top:12px;">기본 경로(mount_bases) — 폴더 탐색기가 처음 여는 곳, 한 줄에 하나(스캔은 그 밖도 됩니다)
         <textarea id="setMounts" rows="3" class="setinput mono" style="width:100%; resize:vertical;"
                   placeholder="/mnt/isilon"></textarea>
       </label></div>
@@ -3607,29 +3607,17 @@ async function loadMounts() {
 }
 
 // ---- 폴더 탐색 ----
-// 지정 경로(mount_bases) 밖을 한 번 컨펌하면, 이후 탐색은 계속 허용(매번 묻지 않음).
-let _browseOutsideOK = false;
-async function doBrowse(path, _confirmed) {
+// 지정 경로(mount_bases)는 처음 여는 기본 경로일 뿐 — 그 밖도 비밀번호 · 확인창 없이 탐색한다(2.20.3 · 2.20.4).
+async function doBrowse(path) {
   $("browseErr").textContent = "";
-  const useConfirm = _confirmed || _browseOutsideOK;
   const sq = _seqNext("browse");
   try {
     const p = new URLSearchParams();
     if (path) p.set("path", path);
-    if (useConfirm) p.set("confirm", "1");
     const url = "/api/browse" + (p.toString() ? ("?" + p.toString()) : "");
     const j = await (await fetch(url, {cache:"no-store", headers: {"X-Op-Token": _opToken()}})).json();
     if (!_seqIs("browse", sq)) return;
     if (!j.ok) {
-      if (j.reason === "outside_base") {
-        const base = (j.allowed || []).join(", ") || "지정 경로";
-        if (confirm("지정한 경로(" + base + ")를 벗어났습니다.\n이 경로로 계속 탐색할까요?")) {
-          _browseOutsideOK = true;          // 이후엔 자유 탐색
-          return doBrowse(path, true);
-        }
-        $("browseErr").textContent = "지정 경로 밖이라 탐색을 취소했습니다.";
-        return;
-      }
       // 서버 코드(not_a_directory 등)를 사람 말로(32회차 점검)
       const _bx = {not_a_directory: "폴더가 아니거나 없는 경로입니다", permission_denied: "읽을 권한이 없습니다", not_found: "없는 경로입니다"};
       $("browseErr").textContent = "탐색 실패: " + (_bx[j.reason] || j.reason || j.error || ""); return;
@@ -3725,19 +3713,15 @@ document.querySelectorAll("#scanMethods .method").forEach(b => b.addEventListene
 });
 syncScanMethod();
 
-// 서버가 'outside_base'(지정 경로 밖)를 주면 컨펌을 받는다. 진행이면 true.
-function confirmOutside(j) {
-  const base = (j.allowed || []).join(", ") || "지정 경로";
-  return confirm("지정한 경로(" + base + ")를 벗어났습니다.\n이 경로로 진행할까요?");
-}
-async function reqAutotune(path, confirmOut) {
+// 지정 경로(mount_bases) 밖도 확인창 없이 시작한다(2.20.4 — 사용자 요청). 서버도 더는 '지정 경로 밖' 신호를 주지 않는다.
+async function reqAutotune(path) {
   return (await fetch("/api/autotune/start", {
     method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({path, then_scan: true, confirm_outside: confirmOut, find: findSpec()}),
+    body: JSON.stringify({path, then_scan: true, find: findSpec()}),
   })).json();
 }
 let _delConfirm = null;   // 찾으면 바로 지우기(2.20.0) — 시작 직전에 적은 스캔 경로(승인). 시작 요청에만 쓰고 비운다
-async function reqScanStart(path, confirmOut) {
+async function reqScanStart(path) {
   const _dn = deleteNowOn();
   return (await fetch("/api/scan/start", {
     method: "POST", headers: {"Content-Type": "application/json"},
@@ -3754,7 +3738,6 @@ async function reqScanStart(path, confirmOut) {
       mounts: optMountsValue(),
       find: findSpec(),            // 파일 찾기(이름이 없으면 false — 이번 스캔은 찾지 않는다)
       find_only: findOnlyOn(),     // 찾기만(2.19.0) — 용량·폴더 집계 없이 파일만
-      confirm_outside: confirmOut,
     }),
   })).json();
 }
@@ -4174,14 +4157,7 @@ async function _startScanImpl() {
   try {
     if (useAuto) {
       // 오토튜닝: 최적 방법을 측정한 뒤 그 설정으로 본 스캔을 자동 시작(서버가 처리)
-      let j = await reqAutotune(path, false);
-      if (!j.ok && j.reason === "outside_base") {
-        if (!confirmOutside(j)) {
-          $("startMsg").textContent = "취소됨 — 지정 경로 밖.";
-          $("startBtn").disabled = false; return;
-        }
-        j = await reqAutotune(path, true);
-      }
+      const j = await reqAutotune(path);
       if (j.ok) {
         $("startMsg").innerHTML = '<span style="color:var(--accent2)">🔬 오토튜닝 측정을 시작했습니다 — 아래 진행을 확인하세요.</span>';
         _autotuneTracked = null; _autotuneSawRunning = true;   // 지금 시작한 측정 — 끝나면 그 스캔을 따라간다
@@ -4190,14 +4166,7 @@ async function _startScanImpl() {
         $("startMsg").innerHTML = '<span class="err">오토튜닝 시작 실패: ' + escHtml(j.error || j.reason || "") + '</span>';
       }
     } else {
-      let j = await reqScanStart(path, false);
-      if (!j.ok && j.reason === "outside_base") {
-        if (!confirmOutside(j)) {
-          $("startMsg").textContent = "취소됨 — 지정 경로 밖.";
-          $("startBtn").disabled = false; return;
-        }
-        j = await reqScanStart(path, true);
-      }
+      const j = await reqScanStart(path);
       if (j.ok) {
         const roTxt = (j.mount_readonly == null) ? ""
           : (j.mount_readonly
@@ -5193,12 +5162,9 @@ async function scanExcludedFolder(path, btn, rules, outerScan) {
                + "\n• 제외 규칙: 바깥 스캔과 같은 " + rules.length + "개 — 단, 이 폴더 자신에 맞는 규칙은 이번 스캔에 적용하지 않습니다."
                + "\n• 끝나면 이 값이 저장소 합계에 더해집니다.\n\n시작할까요?")) return;
   if (btn) btn.disabled = true;
-  const body = (co) => JSON.stringify({path: path, exclude: rules, excluded_folder: true, confirm_outside: co});
+  const body = JSON.stringify({path: path, exclude: rules, excluded_folder: true});
   try {
-    let j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: body(false)})).json();
-    if (!j.ok && j.reason === "outside_base" && confirmOutside(j)) {
-      j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: body(true)})).json();
-    }
+    const j = await (await fetch("/api/scan/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: body})).json();
     if (j.ok) {
       showToast("스캔 #" + j.scan_id + " 시작: " + path + ((j.exclude_dropped || []).length ? " (이 폴더 자신에 맞는 규칙 " + j.exclude_dropped.length + "개는 적용 안 함)" : ""), 7000);
       if (outerScan != null) { selectedScan = outerScan; userPicked = true; }   // 보던 스캔(제외 목록)에 그대로 — 다음 폴더도 이어서

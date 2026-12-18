@@ -186,6 +186,8 @@
     "쓸 수 있는지 확인": "Check writable", "예약·포털·반복 스캔에서도 찾기": "Also in scheduled, portal and repeating scans",
     "찾을 이름 — 한 줄에 하나(비우면 찾지 않습니다)": "Names to find — one per line (leave empty to skip)",
     "기본으로 찾을 이름 — 한 줄에 하나": "Default names to find — one per line",
+    "기본 경로(mount_bases) — 폴더 탐색기가 처음 여는 곳, 한 줄에 하나(스캔은 그 밖도 됩니다)":
+      "Default paths (mount_bases) — where the folder browser opens, one per line (scans may go outside them)",
     "스캔하면서 이름으로 찾은 파일의 목록입니다. 찾을 이름은 ‘새 스캔·진행’에서 스캔을 시작할 때 적습니다.":
       "Files found by name during a scan. Enter the names when starting a scan in ‘New scan’.",
     // --- 파일 찾기: 기간 조건(2.5.0) ---

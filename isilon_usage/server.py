@@ -2327,21 +2327,16 @@ class ScanController:
         return self._under_bases(path or "/")   # 심볼릭 링크 해소(path_allowed 와 같은 정책)
 
     def scan_path_check(self, path: str, confirm_outside: bool = False):
-        """스캔/측정 대상 경로를 검사한다.
+        """스캔/측정 대상 경로를 검사한다 — 디렉터리가 아니거나 접근할 수 없으면 거부.
 
-        - 디렉터리가 아니거나 접근 불가 → 하드 거부(되돌릴 수 없음).
-        - mount_bases(지정 경로)가 설정돼 있고 그 '밖'이며 confirm_outside 가
-          아니면 → reason="outside_base"(사용자 컨펌으로 진행 가능한 '소프트' 신호).
-          지정 경로는 기본값/가드일 뿐, 사용자가 컨펌하면 다른 경로도 허용한다.
+        mount_bases(지정 경로)는 기본 경로일 뿐 제한이 아니다: 그 밖도 비밀번호(2.20.3)도 확인창(2.20.4)도 없이
+        스캔한다(사용자 요청). 예전 'outside_base' 확인 신호는 없앴고, confirm_outside 는 예전 호출과 맞추려고만 받는다.
         반환: (ok, err_dict_or_None). err_dict 는 그대로 응답으로 보낼 수 있다.
         """
         ap = os.path.abspath(path)
         if not os.path.isdir(ap):
             return False, {"ok": False,
                            "reason": "디렉터리가 아니거나 접근할 수 없습니다."}
-        if self.mount_bases and not self.browse_allowed(ap) and not confirm_outside:
-            return False, {"ok": False, "reason": "outside_base",
-                           "path": ap, "allowed": self.mount_bases}
         return True, None
 
     # ----- 실측 워커 보정(시범 탐색) -----
@@ -2430,9 +2425,6 @@ class ScanController:
             return {"ok": False, "error": "측정할 경로를 지정하세요."}
         ok, err = self.scan_path_check(path, confirm_outside)
         if not ok:
-            # 지정 경로 밖이면 컨펌 신호(outside_base)를 그대로 전달해 클라가 묻게 한다.
-            if err.get("reason") == "outside_base":
-                return err
             return {"ok": False, "error": err.get("reason")}
         path = os.path.abspath(path)
         if find is not None and find and not isinstance(find, dict):
@@ -5887,28 +5879,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
             if path == "/api/browse":
                 qpath = qs.get("path", [""])[0]
-                confirm = qs.get("confirm", ["0"])[0] in ("1", "true", "yes", "on")
                 ctrl = self.controller
                 if not qpath and ctrl and ctrl.mount_bases:
-                    qpath = ctrl.mount_bases[0]
-                # confirm=1 로 지정 경로(mount_bases) 밖을 여는 것도 로그인 없이(2.20.3 — 사용자 요청). 예전엔 비밀번호를
-                # 요구했는데, 이 요청은 GET 이라 화면이 로그인 창을 띄우지 않아(POST 의 401 만 로그인을 띄운다) 밖으로 나갈
-                # 길이 없었다 — '탐색 실패: 작업 비밀번호가 필요합니다'만 보였다. 확인창 한 번(outside_base)은 그대로다.
-                # 지정 경로(mount_bases) 밖이면 하드 차단 대신 '컨펌 가능' 신호를 준다.
-                # 사용자가 컨펌하면 클라이언트가 confirm=1 로 다시 호출 → 자유 탐색 허용.
-                if (ctrl and ctrl.mount_bases and not confirm
-                        and not ctrl.browse_allowed(qpath or "/")):
-                    self._send_json({"ok": False, "reason": "outside_base",
-                                     "path": os.path.abspath(qpath or "/"),
-                                     "allowed": ctrl.mount_bases})
-                    return
-                result = browse_dir(qpath)
-                # 컨펌 전에는 지정 경로 밖으로 '위로' 올라가지 못하게 묶는다(컨펌하면 자유).
-                if (ctrl and ctrl.mount_bases and not confirm and result.get("ok")
-                        and result.get("parent")
-                        and not ctrl.browse_allowed(result["parent"])):
-                    result["parent"] = result["path"]
-                self._send_json(result)
+                    qpath = ctrl.mount_bases[0]         # 지정 경로(mount_bases)는 처음 여는 '기본 경로'
+                # 지정 경로 밖도 비밀번호(2.20.3) · 확인창(2.20.4) 없이 연다(사용자 요청). 예전엔 밖이면 'outside_base' 를
+                # 돌려줘 확인을 받고 confirm=1 로 다시 불렀고, 확인 전에는 '위로'가 지정 경로에서 멈췄다 — 이제 그대로 올라간다.
+                # (confirm 인자는 예전 화면과 맞추려고 받기만 한다.) 탐색은 디렉터리 이름만 나열한다 — 파일 내용은 읽지 않는다.
+                self._send_json(browse_dir(qpath))
                 return
 
             if path == "/api/status":
@@ -6413,7 +6390,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "reason": "확인할 스캔 경로(절대 경로)를 주세요."}, status=400)
                 return
             _tp = os.path.abspath(_tp)
-            if not os.path.isdir(_tp):      # 스캔 시작과 같은 검사(지정 경로 밖도 확인을 거치면 스캔할 수 있으므로 여기서 막지 않는다)
+            if not os.path.isdir(_tp):      # 스캔 시작과 같은 검사(지정 경로 밖도 스캔할 수 있으므로 여기서 막지 않는다)
                 self._send_json({"ok": False, "reason": "디렉터리가 아니거나 접근할 수 없습니다.", "path": _tp}, status=400)
                 return
             from . import ftimes as _ftimes
@@ -6944,8 +6921,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             # 인증은 '설정'과 되돌릴 수 없는 작업(삭제·정리·업그레이드 설치 등)에만 — 스캔 시작·중지·재개 등
             # 일반 작업은 자유. 비밀번호가 아직 없으면 need_setup 으로 '처음 비밀번호 만들기'를 유도한다.
             # 토큰은 커스텀 헤더(X-Op-Token)로만 받으므로 다른 사이트(CSRF)가 위조할 수 없다.
-            # 지정 경로(mount_bases) 밖 스캔(confirm_outside)은 로그인 없이 — 확인창 한 번(outside_base)만 거친다(2.20.3,
-            # 사용자 요청: "다른 경로를 검색하는 경우도 비밀번호 입력하지 않고 자유롭게"). 21회차 점검 때 탐색과 같은 등급으로
+            # 지정 경로(mount_bases) 밖 스캔은 로그인 없이(2.20.3) · 확인창도 없이(2.20.4) 시작한다(사용자 요청: "다른 경로를
+            # 검색하는 경우도 비밀번호 입력하지 않고 자유롭게", "확인창도 없애기"). 21회차 점검 때 탐색과 같은 등급으로
             # 로그인을 요구했었다 — 지정 경로는 이제 기본 경로(처음 여는 곳)일 뿐 권한 경계가 아니다(SECURITY.md).
             # 찾으면 바로 지우기(2.20.0) — 스캔 시작이지만 끝나면 파일을 지운다: 지우기 시작과 같은 등급(로그인한 사람만)
             _prot = path in OP_PROTECTED_POSTS or (path == "/api/scan/start" and _truthy(body.get("delete_after")))

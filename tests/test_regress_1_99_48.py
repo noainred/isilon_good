@@ -2224,7 +2224,7 @@ def check_bd_round20_stress() -> None:
 
 
 def check_be_round21_sec_regress() -> None:
-    """GG1 CSRF: 'text/plain; x=application/json'·Content-Type 없음 통과, 다른 사이트 Origin GG2 지정 경로 밖 스캔(2.20.3 부터 확인만, 비밀번호 없이)
+    """GG1 CSRF: 'text/plain; x=application/json'·Content-Type 없음 통과, 다른 사이트 Origin GG2 지정 경로 밖 스캔(2.20.4 부터 비밀번호 · 확인 없이)
     GG3 벤치마크 표시 미이스케이프·로그 토큰·감사 로그 0644 GG4 동시 설치가 서로의 단계 폴더를 지움 GG5 큰 응답 한 번 쓰기
     GG6 끝난 스캔의 'no such table' 을 '초기화 중'으로 숨김 GG7 설치 경로 심볼릭 링크·지워진 작업 폴더."""
     import io
@@ -2267,11 +2267,8 @@ def check_be_round21_sec_regress() -> None:
         assert st != 403, st
         ctl = httpd.RequestHandlerClass.controller                                                          # GG2
         ctl.setup_op_password("test1234")
-        # 2.20.3: 지정 경로 밖 스캔은 비밀번호 없이 — 확인(confirm_outside) 한 번만 거친다(사용자 요청).
+        # 2.20.3 비밀번호 없이 · 2.20.4 확인창도 없이 — 지정 경로 밖 스캔도 그대로 시작한다(사용자 요청).
         st, j = post("/api/scan/start", _json.dumps({"path": out}).encode(), {"Content-Type": "application/json"})
-        assert st == 400 and j.get("reason") == "outside_base", (st, j)
-        st, j = post("/api/scan/start", _json.dumps({"path": out, "confirm_outside": True}).encode(),
-                     {"Content-Type": "application/json"})
         assert st == 200 and j.get("ok"), (st, j)
         for _ in range(100):
             if not ctl.running_ids():
