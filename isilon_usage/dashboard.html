@@ -83,6 +83,7 @@ header#topbar{ position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap;
 .controls{ display:flex; gap:10px; align-items:center; font-size:13px; color:var(--muted); }
 .controls label{ display:inline-flex; align-items:center; gap:6px; min-height:36px; }
 #iuLangBtn{ min-height:36px; }
+#ckFormCard[open] .ck-closed-hint{ display:none; }   /* 내용 점검 — 접혀 있을 때만 ‘누르면 펼칩니다’(2.20.5) */
 
 /* ── 하위 탭 ── */
 #subnav{ display:flex; flex-wrap:wrap; gap:4px 24px; margin:16px 32px 0; max-width:1380px; border-bottom:1px solid var(--line); }
@@ -467,8 +468,20 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <h1 class="page-title">내용 점검</h1>
   <p class="page-desc">정한 폴더의 파일을 열어, 확장자가 말하는 형식과 실제 내용이 같은지 봅니다. 결과는 확장자마다 전체 가운데 몇 개가 의심스러운지로 남습니다.</p>
   <div class="card" id="ckRunCard" style="display:none; margin-bottom:16px;" role="status"></div>
-  <details class="card" id="ckFormCard" style="margin-bottom:16px;" open>
-    <summary style="cursor:pointer; font-family:var(--serif); font-size:19px;">새 점검 시작</summary>
+  <!-- 볼 점검(2.20.5) — 지난 점검을 맨 위에서 고른다. 아래 ‘점검 기록’ 표와 같은 목록(/api/check/runs)·같은 ‘보기’ 동작을 쓴다 -->
+  <div class="card" id="ckPickCard" style="display:none; margin-bottom:16px;">
+    <div style="display:flex; align-items:center; gap:10px 12px; flex-wrap:wrap;">
+      <label for="ckPick" style="font-weight:600;">볼 점검</label>
+      <select id="ckPick" style="flex:1 1 300px; min-width:0; min-height:40px; background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px 10px; font-size:13.5px;"></select>
+      <button type="button" id="ckPickOlder" title="한 번 앞의 점검(더 오래된 것)" style="min-height:40px;">‹ 이전</button>
+      <button type="button" id="ckPickNewer" title="한 번 뒤의 점검(더 최근 것)" style="min-height:40px;">다음 ›</button>
+      <button type="button" class="primary" id="ckPickNew" style="min-height:40px;">＋ 새 점검</button>
+    </div>
+    <div class="sub" style="margin-top:10px;"><span>지난 점검을 골라 결과를 다시 봅니다(최신순)</span> · <span id="ckPickCount"></span> ·
+      <a href="#" id="ckPickToRuns" class="link">기록 표로 ↓</a> <span>— 지난번 대비 변화 · 엑셀 · 지우기</span></div>
+  </div>
+  <details class="card" id="ckFormCard" style="margin-bottom:16px;">
+    <summary style="cursor:pointer; font-family:var(--serif); font-size:19px;">새 점검 시작 <span class="sub ck-closed-hint" style="font-family:var(--sans); font-size:13px;">— 누르면 펼칩니다</span></summary>
     <div style="display:flex; flex-direction:column; gap:20px; margin-top:16px;">
       <div class="scan-step">
         <label for="ckPath" class="step-title"><span class="stepno">1</span>점검할 폴더</label>
@@ -524,6 +537,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   </details>
   <div id="ckResult" style="display:none;">
     <div class="card" style="margin-bottom:16px;">
+      <div id="ckOld" role="status" style="display:none; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:14px; padding:10px 14px; border-radius:10px; background:var(--warn-weak); color:var(--warn-ink);"></div>
       <div id="ckResHead"></div>
       <div class="kpis" id="ckTiles" style="margin-top:14px; margin-bottom:0; grid-template-columns:repeat(auto-fit, minmax(170px,1fr));"></div>
       <div class="sub" id="ckResNote" style="margin-top:12px;"></div>
@@ -8293,7 +8307,7 @@ function mountRunsCard(viewName) {
 // 서버가 판정·집계를 다 하고(contentcheck.py) 화면은 그 값을 그리기만 한다. 고를 수 있는 값(깊이·표본·상한·종류)도 서버가 준다.
 const _ck = {opts: null, st: null, rid: null, picked: false, res: null, depth: "quick", amount: "all", kinds: null,
   list: {v: "suspect", ext: null, under: null, off: 0, total: 0}, timer: null, extAll: false, formDone: false, busy: false,
-  wasActive: false, rulesDone: false, tick: 0, listSeq: 0, runHtml: ""};
+  wasActive: false, rulesDone: false, tick: 0, listSeq: 0, runHtml: "", runs: null, pickHtml: "", formAuto: false};
 const CK_V = {ok: "정상", enc: "암호화 의심", mis: "내용 불일치", dmg: "손상", lock: "암호 걸림", empty: "빈 파일", unread: "못 읽음",
   scr: "암호문처럼 보임"};
 const CK_VCLS = {enc: "error", mis: "paused", dmg: "error", lock: "", unread: "", scr: ""};
@@ -8305,6 +8319,7 @@ function _ckListReset() { _ck.list = {v: "suspect", ext: null, under: null, off:
 function _ckFocusKey() {
   const a = document.activeElement, v = $("view-check");
   if (!a || !v || !v.contains(a) || !a.dataset) return null;
+  if (a.dataset.ckstay) return ["#", "ckPick"];     // ‘최신 점검 보기’는 누르면 사라진다 — 포커스는 맨 위 선택 줄로(아래 표로 튀지 않게)
   for (const k of ["ckop", "ckext", "ckunder", "ckv", "ckclear", "ckshow", "ckdel"]) if (a.dataset[k] != null) return [k, a.dataset[k]];
   return a.id ? ["#", a.id] : null;
 }
@@ -8473,6 +8488,7 @@ function _ckResRender() {
   $("ckFolderNote").textContent = (fl.length > 15 ? `의심이 많은 순으로 15곳만 보입니다(모두 ${fmtNum(fl.length)}곳 이상). ` : "")
     + (r.folders_cut ? "의심 파일이 있는 폴더가 너무 많아 적은 곳은 세지 않았습니다. " : "") + (r.sample ? "표본 점검이라 비율은 보이지 않습니다." : "");
   _ckHoursRender(r.hours || []);
+  _ckPickRender();
   _ckRefocus(fkey);
 }
 function _ckHoursRender(hours) {
@@ -8521,7 +8537,17 @@ async function _ckListLoad() {
 async function _ckRunsLoad() {
   const j = await _ckGet("/api/check/runs?limit=40");
   const tb = $("ckRunRows");
-  if (!j || !j.ok) { tb.innerHTML = '<tr><td colspan="9" class="sub">기록을 불러오지 못했습니다.</td></tr>'; return; }
+  if (!j || !j.ok) {
+    tb.innerHTML = '<tr><td colspan="9" class="sub">기록을 불러오지 못했습니다.</td></tr>';
+    if (!_ck.formAuto) { _ck.formAuto = true; $("ckFormCard").open = true; }   // 기록을 모르면 새 점검 칸을 펴 둔다
+    return;
+  }
+  _ck.runs = j.runs;
+  // 새 점검 칸: 기록이 있으면 처음 한 번 접어 두고(지난 결과가 위로), 기록이 하나도 없으면 펴 둔다(할 수 있는 게 새 점검뿐)
+  if (!j.runs.length) $("ckFormCard").open = true;
+  else if (!_ck.formAuto) $("ckFormCard").open = false;
+  _ck.formAuto = true;
+  _ckPickRender();
   tb.innerHTML = j.runs.length ? j.runs.map(r => {
     const d = r.diff, live = r.state === "running" || r.state === "paused";
     const delta = !d ? "—" : (d.first ? "처음" : ((d.delta > 0 ? "+" : "") + fmtNum(d.delta) + (d.same ? "" : " *")));
@@ -8536,6 +8562,60 @@ async function _ckRunsLoad() {
         ${live ? "" : `<a data-ckxlsx="1" href="/api/check/export?id=${encodeURIComponent(r.id)}&fmt=xlsx" title="엑셀 보고서 내려받기(.xlsx)" style="display:inline-flex; align-items:center; min-height:32px; padding:0 10px; border:1px solid var(--line-strong); border-radius:10px; color:var(--text); font-weight:600; font-size:13.5px; text-decoration:none;">엑셀</a>
         <button type="button" data-ckdel="${escHtml(r.id)}" class="stopbtn" style="min-height:32px; padding:0 10px;" title="이 기록 지우기(파일은 건드리지 않습니다)">지우기</button>`}</td></tr>`; }).join("")
     : '<tr><td colspan="9" class="sub">아직 점검한 기록이 없습니다. 위에서 폴더를 골라 시작하세요.</td></tr>';
+}
+// 볼 점검(2.20.5) — 아래 ‘점검 기록’ 표와 같은 목록(_ck.runs, 최신순)으로 맨 위 선택 줄을 그린다.
+// 고르면 표의 ‘보기’와 같은 checkShow 로 결과를 바꾼다. 같은 폴더에 더 새 점검이 있으면 결과 위에 ‘지난 점검’ 안내를 띄운다.
+function _ckLatestOf(runs) {
+  const m = {};
+  runs.forEach(r => { if (!(r.root in m)) m[r.root] = r.id; });
+  return m;
+}
+function _ckPickLabel(r, i, latestOf) {
+  const live = r.state === "running" || r.state === "paused";
+  const st = r.state !== "done" ? " · " + (CK_STATE[r.state] || r.state) : "";
+  // 도는 중인 점검은 수가 계속 바뀌므로 넣지 않는다(목록이 다시 그려져 펼친 드롭다운이 닫히지 않게)
+  const mid = live ? (CK_STATE[r.state] || r.state) : "의심 " + fmtNum(r.suspect) + " / " + fmtNum(r.checked) + st;
+  return _ckWhen(r.started) + " · " + mid + " · " + r.root
+    + (i === 0 ? " (최신)" : (latestOf[r.root] !== r.id ? " · 지난 점검" : ""));
+}
+function _ckPickRender() {
+  const card = $("ckPickCard"), sel = $("ckPick"), runs = _ck.runs;
+  if (!card || !runs) return;
+  card.style.display = runs.length ? "" : "none";
+  const latestOf = _ckLatestOf(runs);
+  let opts = runs.map((r, i) => `<option value="${escHtml(r.id)}">${escHtml(_ckPickLabel(r, i, latestOf))}</option>`).join("");
+  const known = runs.some(r => r.id === _ck.rid);
+  if (_ck.rid && !known && _ck.res && _ck.res.id === _ck.rid)     // 목록(최근 40개) 밖의 기록을 보는 중 — 그 줄을 덧붙인다
+    opts += `<option value="${escHtml(_ck.rid)}">${escHtml(_ckWhen(_ck.res.started) + " · " + _ck.res.root)}</option>`;
+  if (opts !== _ck.pickHtml) { _ck.pickHtml = opts; sel.innerHTML = opts; }
+  sel.value = _ck.rid || "";
+  const i = runs.findIndex(r => r.id === _ck.rid);
+  $("ckPickOlder").disabled = i < 0 || i >= runs.length - 1;
+  $("ckPickNewer").disabled = i <= 0;
+  $("ckPickCount").textContent = (runs.length >= 40 ? "최근 기록 " : "기록 ") + fmtNum(runs.length) + "개";
+  // 같은 폴더의 더 새 점검이 있으면 — 지금 보는 것이 지난 점검이라고 알린다
+  const box = $("ckOld"), r = _ck.res, lid = r && latestOf[r.root];
+  const nw = lid && lid !== r.id ? runs.find(x => x.id === lid) : null;
+  if (!nw) { if (box.style.display !== "none") { box.style.display = "none"; box.innerHTML = ""; box.dataset.html = ""; } return; }
+  const live = nw.state === "running" || nw.state === "paused";
+  // (문장은 한 덩어리로 흐르게 하되, 영어 사전이 바꿀 수 있게 고정 문구는 따로 둔다)
+  const html = `<span><b>지난 점검을 보는 중입니다</b> <span>— 이 폴더의 최신 점검은</span> <b translate="no">${escHtml(_ckWhen(nw.started))}</b>
+    ${live ? `· <span>${escHtml(CK_STATE[nw.state] || nw.state)}</span>` : `· <span>의심</span> <b>${fmtNum(nw.suspect)}</b>`}</span>
+    <button type="button" data-ckshow="${escHtml(nw.id)}" data-ckstay="1" style="min-height:34px;">최신 점검 보기</button>`;
+  if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+  box.style.display = "flex";
+}
+// 기록 하나를 골라 결과로 보여 준다 — 표의 ‘보기’ · 선택 줄 · ‘최신 점검 보기’가 함께 쓴다
+async function checkShow(id, scroll) {
+  if (!id) return;
+  _ck.rid = id; _ck.picked = true; _ckListReset();
+  await checkLoad(true);
+  if (scroll) $("ckResult").scrollIntoView({block: "start"});
+}
+function _ckPickStep(d) {                 // d = +1 더 오래된 것(이전) · -1 더 최근 것(다음)
+  const runs = _ck.runs || [], i = runs.findIndex(r => r.id === _ck.rid), k = i + d;
+  if (i < 0 || k < 0 || k >= runs.length) return;
+  checkShow(runs[k].id, false);
 }
 async function _ckRulesLoad() {
   if (_ck.rulesDone) return;
@@ -8625,7 +8705,7 @@ function checkLeave() { if (_ck.timer) { clearInterval(_ck.timer); _ck.timer = n
 document.addEventListener("click", async (e) => {
   const view = $("view-check");
   if (!view || !e.target.closest || !view.contains(e.target)) return;
-  const t = e.target.closest("[data-ckcopy],[data-ckxlsx],[data-ckdepth],[data-ckamount],[data-ckkind],[data-ckop],[data-ckext],[data-ckunder],[data-ckv],[data-ckclear],[data-ckshow],[data-ckdel],#ckStart,#ckPrev,#ckNext,#ckExtMore");
+  const t = e.target.closest("[data-ckcopy],[data-ckxlsx],[data-ckdepth],[data-ckamount],[data-ckkind],[data-ckop],[data-ckext],[data-ckunder],[data-ckv],[data-ckclear],[data-ckshow],[data-ckdel],#ckStart,#ckPrev,#ckNext,#ckExtMore,#ckPickOlder,#ckPickNewer,#ckPickNew,#ckPickToRuns");
   if (!t) return;
   const ds = t.dataset;
   if (ds.ckcopy) {
@@ -8648,8 +8728,12 @@ document.addEventListener("click", async (e) => {
   else if (ds.ckunder) { _ck.list.under = ds.ckunder; _ck.list.off = 0; await _ckListLoad(); $("ckChips").scrollIntoView({block: "center"}); }
   else if (ds.ckv != null) { _ck.list.v = ds.ckv; _ck.list.off = 0; await _ckListLoad(); }
   else if (ds.ckclear) { _ck.list[ds.ckclear] = null; _ck.list.off = 0; _ckResRender(); await _ckListLoad(); }
-  else if (ds.ckshow) { _ck.rid = ds.ckshow; _ck.picked = true; _ckListReset();
-    await checkLoad(true); $("ckResult").scrollIntoView({block: "start"}); }
+  else if (ds.ckshow) await checkShow(ds.ckshow, !ds.ckstay);   // 아래 표의 ‘보기’는 결과로 올라가고, 결과 위 안내의 단추는 그 자리
+  else if (t.id === "ckPickOlder") _ckPickStep(1);
+  else if (t.id === "ckPickNewer") _ckPickStep(-1);
+  else if (t.id === "ckPickNew") { const f = $("ckFormCard"); f.open = true; f.scrollIntoView({block: "start"});
+    try { $("ckPath").focus({preventScroll: true}); } catch (err) {} }
+  else if (t.id === "ckPickToRuns") { e.preventDefault(); $("ckRunsCard").scrollIntoView({block: "start"}); }   // (# 주소는 화면 이동에 쓰여 막는다)
   else if (ds.ckdel) {
     if (!confirm("이 점검 기록을 지울까요? 점검한 파일은 건드리지 않습니다.")) return;
     const r = await _ckPost("delete", {id: ds.ckdel});
@@ -8666,7 +8750,10 @@ document.addEventListener("keydown", (e) => {                 // 줄(확장자·
   if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches || !e.target.matches("#view-check tr[role=button]")) return;
   e.preventDefault(); e.target.click();
 });
-document.addEventListener("change", (e) => { if (e.target && e.target.id === "ckOnlySus") { _ck.extAll = false; _ckResRender(); } });
+document.addEventListener("change", (e) => {
+  if (e.target && e.target.id === "ckOnlySus") { _ck.extAll = false; _ckResRender(); }
+  else if (e.target && e.target.id === "ckPick") checkShow(e.target.value, false);
+});
 document.addEventListener("toggle", (e) => { if (e.target && e.target.id === "ckRulesCard" && e.target.open) _ckRulesLoad(); }, true);
 
 function showView(name) {
