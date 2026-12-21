@@ -73,6 +73,7 @@ header#topbar{ position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap;
 .controls{ display:flex; gap:10px; align-items:center; font-size:13px; color:var(--muted); }
 .controls label{ display:inline-flex; align-items:center; gap:6px; min-height:36px; }
 #iuLangBtn{ min-height:36px; }
+#ckFormCard[open] .ck-closed-hint{ display:none; }   /* 내용 점검 — 접혀 있을 때만 ‘누르면 펼칩니다’(2.20.5) */
 
 /* ── 하위 탭 ── */
 #subnav{ display:flex; flex-wrap:wrap; gap:4px 24px; margin:16px 32px 0; max-width:1380px; border-bottom:1px solid var(--line); }
