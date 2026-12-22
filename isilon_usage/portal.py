@@ -471,6 +471,7 @@ def _sanitize_forecast(f):
         b = _num(f.get(k))
         out[k] = int(b) if (b is not None and 0 <= b < 1e21) else 0
     out["fs_at"] = _ts(f.get("fs_at"))      # 사용량을 잰 스캔의 시각(2.24.0 — 오래된 값이면 화면에 적는다)
+    out["full_now"] = f.get("full_now") is True   # 잰 값으로 이미 가득 참(아니면 0 은 '추세로 센 날이 지남')
     return out
 
 
@@ -610,6 +611,7 @@ def _sanitize_find(fi):
             "size": _sanitize_size(fi.get("size")),         # 크기 · 소유자(2.23.0) — 구버전 엣지는 없음(None)
             "owner": _sanitize_owner(fi.get("owner")),
             "cond_text": _short(fi.get("cond_text"), 300),  # 이름 밖의 조건 한 줄(엣지가 만든 글 — 엣지의 시각)
+            "cond_bad": fi.get("cond_bad") is True,         # 엣지가 스캔 기록의 조건을 읽지 못함(아무 파일도 고르지 않음 — 2.24.0)
             "count_only": fi.get("count_only") is True,     # 목록 없이 수·용량만(2.7.0) — 구버전 엣지는 없음(False)
             # 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다. 구버전 엣지는 없음(빈 목록)
             "exclude": ([x[:FIND_PAT_LEN] for x in fi["exclude"] if isinstance(x, str) and x][:FIND_EXCL_MAX]
@@ -3795,11 +3797,13 @@ class PortalController:
                 if atfull is not None:
                     dfull = round(max(0.0, (atfull - now) / 86400.0), 1)
                 pct = round(100.0 * used / tot, 1) if tot > 0 else None
+                over90 = bool(tot > 0 and used >= tot * 0.9)     # 엣지 forecast_capacity 의 over90_now 와 같은 식(반올림 전)
                 rows.append({
                     "node": nid, "region": n.get("region") or "", "url": netutil.mask_url_secret(n.get("url") or ""),
                     "root_path": r.get("root_path"), "nested_in": r.get("nested_in"), "stale": not is_on,
                     "fs_total_bytes": tot, "fs_used_bytes": used, "used_pct": pct,
-                    "over90": pct is not None and pct >= 90,      # 이미 90% 넘음(늘지 않아 예상일이 없어도)
+                    "over90": over90,      # 잰 값으로 이미 90% 넘음(늘지 않아 예상일이 없어도)
+                    "full_now": bool(f.get("full_now")),   # 잰 값으로 이미 가득 참 — 아니면 0 일은 '예상일 지남'(다시 스캔해 확인)
                     "growth_per_day": f.get("growth_per_day"), "days_to_90pct": d90, "days_to_full": dfull,
                     "at_90pct": at90, "at_full": atfull, "fs_at": f.get("fs_at"),
                     "points": f.get("points"), "enough": f.get("enough"), "reason": f.get("reason"),
@@ -3814,8 +3818,11 @@ class PortalController:
                 grp = 1 if t is not None else (2 if x["enough"] else 3)
             return (grp, t if t is not None else 0, -(x["used_pct"] or 0), x["node"] or "", x["root_path"] or "")
         rows.sort(key=_key)
-        # 칩은 연결된 엣지의, 다른 경로 안에 들지 않은 경로만 — 같은 파일시스템의 바깥 · 안쪽 경로가 두 번 세어졌다(2.24.0 리뷰)
-        live = [x for x in rows if not x["stale"] and not x["nested_in"]]
+        # 칩은 연결된 엣지의 경로만, 같은 파일시스템은 한 번만 — 다른 경로 안에 든 경로는 바깥 경로와 파일시스템 크기가
+        # 같을 때만 뺀다(따로 마운트한 다른 파일시스템이면 센다 — 2.24.0 리뷰). 엣지 주간 보고와 같은 기준(fs_counted)
+        live = mgrmod.fs_counted([x for x in rows if not x["stale"]], key=lambda x: (x["node"], x["root_path"]),
+                                 outer=lambda x: (x["node"], x["nested_in"]) if x["nested_in"] else None,
+                                 total=lambda x: x["fs_total_bytes"])
         totals = {
             "roots": len(rows),
             "predicted": sum(1 for x in rows if x["at_90pct"] is not None or x["at_full"] is not None),

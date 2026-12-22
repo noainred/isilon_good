@@ -1218,6 +1218,13 @@ class Scanner:
         )
         if status == "done" and self._pagg_col:
             fields["partial_agg_at"] = None   # 완전 집계가 끝났으니 '부분 집계 값' 표시를 지운다
+        if status == "done":
+            # 파일시스템 사용량을 끝날 때 다시 잰다(2.24.0) — 시작 때 잰 값을 끝난 시각의 값으로 써 용량 예측이 스캔에 걸린
+            # 시간(큰 트리는 며칠)만큼 늦게 셌다. 끝난 시각 = 잰 시각이 되게(pscan 은 원래 끝날 때 잰다). 못 재면 시작 때 값 그대로
+            t_, u_, f_ = self._statvfs()
+            if t_ > 0:
+                self._fs_total, self._fs_used, self._fs_free = t_, u_, f_
+                fields.update(fs_total_bytes=t_, fs_used_bytes=u_, fs_free_bytes=f_)
         fields.update(
             processed_dirs=self._processed,
             scanned_bytes=self._scanned_bytes,

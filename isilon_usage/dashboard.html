@@ -5091,7 +5091,10 @@ async function _loadReportNow() {
     if (fc.ok && el) {
       if (!fc.enough) {
         // 서버가 이유를 주면 그대로(예: 하루 이상 걸친 이력 필요) — 3회인데 '3회뿐, 2회 이상 필요'로 모순됐다(22회차 점검)
-        el.innerHTML = '<span class="sub">' + escHtml(fc.reason || ('완료 스캔이 ' + (fc.points || 0) + '회뿐입니다 — 같은 루트를 2회 이상 스캔하면 추세가 계산됩니다.')) + '</span>';
+        el.innerHTML = '<span class="sub">' + escHtml(fc.reason || ('완료 스캔이 ' + (fc.points || 0) + '회뿐입니다 — 같은 루트를 2회 이상 스캔하면 추세가 계산됩니다.')) + '</span>'
+          // 추세는 아직 없어도 잰 값으로 이미 넘은 것은 적는다(포탈 '용량 소진 예측'과 같게 — 2.24.0 리뷰)
+          + (fc.full_now ? '<br>FS 가득 참: <b style="color:var(--danger)">이미 넘음</b>'
+             : fc.over90_now ? '<br>FS 90% 도달: <b style="color:var(--warn)">이미 넘음</b>' : '');
       } else {
         const g = fc.growth_per_day || 0;
         let html = '증가 추세: <b style="color:' + (g > 0 ? "var(--warn)" : "var(--ok)") + '">'
@@ -5099,13 +5102,15 @@ async function _loadReportNow() {
           + ' <span class="sub">(' + fc.points + '회 스캔 기준)</span><br>';
         // 증가가 아주 작으면 '197656일 후(2568년)' 같은 값이 나왔다 — 10년 넘으면 '10년 넘게'로(34회차 점검)
         const _far = (days) => days > 3650;
-        // 0 = 이미 넘음(2.24.0 — 서버가 '사용량을 잰 뒤 지난 날수'를 빼고, 이미 넘은 것은 늘지 않아도 0 으로 준다)
-        const _when = (days) => days <= 0 ? '<b>이미 넘음</b>' : _far(days) ? '<b>10년 넘게</b>'
+        // 0 = 잰 값으로 넘었으면 '이미 넘음', 아니면 추세로 센 날이 이미 지났다(2.24.0 — 서버가 '사용량을 잰 뒤 지난 날수'를
+        // 뺀다. 85% 로 잰 지 오래된 곳이 '이미 넘음'으로 나왔다 — 리뷰). 다시 스캔하면 확인된다
+        const _when = (days, measured) => days <= 0 ? (measured ? '<b>이미 넘음</b>' : '<b>예상일 지남</b> <span class="sub">(다시 스캔하면 확인됩니다)</span>')
+          : _far(days) ? '<b>10년 넘게</b>'
           : ('<b>약 ' + Math.round(days) + '일 후</b> (' + new Date(Date.now() + days * 86400000).toLocaleDateString(_LOC) + ')');
         if (fc.days_to_90pct != null && (g > 0 || fc.days_to_90pct === 0)) {
-          html += 'FS 90% 도달: <span style="color:var(--warn)">' + _when(fc.days_to_90pct) + '</span><br>';
+          html += 'FS 90% 도달: <span style="color:var(--warn)">' + _when(fc.days_to_90pct, fc.over90_now) + '</span><br>';
           if (fc.days_to_full != null) {
-            html += 'FS 가득 참: <span style="color:var(--danger)">' + _when(fc.days_to_full) + '</span>';
+            html += 'FS 가득 참: <span style="color:var(--danger)">' + _when(fc.days_to_full, fc.full_now) + '</span>';
           }
           if (g <= 0) html += '<br><span class="sub">증가 추세는 없습니다</span>';
         } else {
@@ -6170,6 +6175,9 @@ function foundRenderHead() {
   const _ot = findOtherText(f);           // 이름 밖의 조건(기간 · 크기 · 소유자 — 2.23.0)
   const cond = _ot ? `<div style="margin-top:10px;"><span class="sub">찾은 조건 — </span><b>${f.period_only ? "이름과 상관없이 — " : "이름이 맞고 — "}${escHtml(_ot)}${f.period_only ? " — 모든 파일" : " — 파일"}</b>
       ${f.period ? `<span class="sub mono" style="margin-left:6px;">UTC ${escHtml(_findRange(f.period, true, false))}</span>` : ""}</div>` : "";
+  // 스캔 기록의 조건을 읽지 못했으면(깨진 기록) 그 조건은 아무 파일도 고르지 않았다 — 조건 없이 0개로 보이지 않게(2.24.0 리뷰)
+  const bad = f.cond_bad ? `<div style="margin-top:8px; color:var(--danger);"><b>⚠ <span>스캔 기록의 찾기 조건을 읽지 못해 아무 파일도 고르지 않았습니다</span></b>
+      ${f.cond_text ? `<span class="sub">— ${escHtml(f.cond_text)}</span>` : ""}</div>` : "";
   const fx = f.exclude || [];              // 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다
   const excl = fx.length ? `<div class="sub" style="margin-top:6px;">제외한 이름 ${fmtNum(fx.length)}개 — ${fx.slice(0, 8).map(x => `<span class="mono" translate="no" style="color:var(--text);">${escHtml(x)}</span>`).join(" · ")}${fx.length > 8 ? " …" : ""}
       <span>(조건에 맞아도 이 이름이면 찾지 않았습니다 · 대소문자 구분 없이)</span></div>` : "";
@@ -6180,7 +6188,7 @@ function foundRenderHead() {
       ${s.list_why ? "" : `<button type="button" data-fexp="${_fd.exp ? "close" : "open"}" aria-expanded="${!!_fd.exp}">목록 내려받기…</button>`}
     </div>
     ${s.list_why ? `<div style="margin-top:10px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; padding:10px 12px;">${escHtml(s.list_why)} 이름별·폴더별 수와 용량은 아래에서 볼 수 있습니다.</div>` : ""}
-    ${cond}
+    ${cond}${bad}
     ${excl}
     <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;" role="group" aria-label="찾는 이름으로 좁히기">${chips}</div>
     <div class="sub" style="margin-top:10px;">${f.period_only ? "" : `대소문자 ${f.case ? "구분" : "구분 안 함"} · ${f.mode === "contains" ? "이름에 들어 있을 때" : "이름 전체가 같을 때"}

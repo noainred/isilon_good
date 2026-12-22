@@ -2135,7 +2135,9 @@ function _foRootRows(r){
     const cond=(ponly?"":((x.case?"":"대소문자 무시 · ")+(x.mode==="contains"?"이름에 들어 있음":"이름 전체가 같음")))
       +(x.period?((ponly?"":" · ")+"기간: "+_foPeriod(x.period)+" (이 브라우저의 시각)"):"")
       +[_foSize(x.size), _foOwner(x.owner)].filter(Boolean).map(t=>" · "+_he(t)).join("")
-      +(x.count_only?" · 목록 없이 수·용량만(파일 목록·지우기 없음)":"");   // 2.7.0
+      +(x.count_only?" · 목록 없이 수·용량만(파일 목록·지우기 없음)":"")   // 2.7.0
+      // 엣지가 스캔 기록의 조건을 읽지 못함 — 그 조건은 아무 파일도 고르지 않았다(조건 없이 0개로 보이지 않게, 2.24.0 리뷰)
+      +(x.cond_bad?` · <b style="color:var(--danger);">⚠ <span>찾기 조건을 읽지 못해 아무 파일도 고르지 않음</span></b>${x.cond_text?" — "+_he(x.cond_text):""}`:"");
     // 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다(엣지의 ‘찾은 파일’과 같은 값)
     const excl=(x.exclude||[]).length?`<div class="sub" style="margin-top:4px;">제외한 이름 ${fmtNum(x.exclude.length)}개 — ${x.exclude.slice(0,8).map(p=>`<span class="mono" translate="no">${_he(p)}</span>`).join(" · ")}${x.exclude.length>8?" …":""}</div>`:"";
     return `<div style="padding:8px 0; border-top:1px solid var(--line);">
@@ -2260,7 +2262,8 @@ async function loadForecast(force) {
   catch (e) { /* 다음 갱신에 다시 */ }
   finally { _fc.busy = false; }
 }
-function _fcDays(d) { return d == null ? "—" : d === 0 ? "이미 넘음" : d < 1 ? "하루 안" : `${Math.round(d).toLocaleString()}일 뒤`; }
+// 0 = 잰 값으로 넘었으면 '이미 넘음', 아니면 추세로 센 날이 이미 지났다는 뜻(다시 스캔하면 확인됨 — 2.24.0 리뷰: 85% 막대 옆에 '이미 넘음')
+function _fcDays(d, measured) { return d == null ? "—" : d === 0 ? (measured ? "이미 넘음" : "예상일 지남") : d < 1 ? "하루 안" : `${Math.round(d).toLocaleString()}일 뒤`; }
 function _fcDate(ts) {
   if (!ts) return "";
   const d = new Date(ts * 1000), p = x => String(x).padStart(2, "0");
@@ -2283,7 +2286,7 @@ function _fcRender() {
     `<span class="sub"><span>예측한 경로</span> ${t.predicted} / ${t.roots}</span>`].join(" ");
   const pred = j.rows.filter(x => x.over90 || x.at_90pct != null || x.at_full != null);
   const shown = _fc.all ? j.rows : pred.slice(0, 8);
-  const cell = (d, ts) => `<span style="white-space:nowrap;">${_fcDays(d)}</span>${ts && d ? `<div class="sub" style="white-space:nowrap;">${_fcDate(ts)}</div>` : ""}`;
+  const cell = (d, ts, measured) => `<span style="white-space:nowrap;">${_fcDays(d, measured)}</span>${ts && (d || !measured) ? `<div class="sub" style="white-space:nowrap;">${_fcDate(ts)}</div>` : ""}`;
   $("fcBody").innerHTML = shown.length ? shown.map(x => {
     const pct = x.used_pct, col = pct == null ? "" : pct >= 90 ? "var(--danger)" : pct >= 80 ? "var(--warn)" : "";
     const g = x.growth_per_day;
@@ -2297,7 +2300,7 @@ function _fcRender() {
       + `<td data-l="사용률">${pct == null ? "—" : `<div class="pm-bar"><i style="width:${Math.min(100, pct)}%;${col ? " background:" + col + ";" : ""}"></i></div><div class="sub">${pct}% · ${fmtBytes(x.fs_used_bytes)} / ${fmtBytes(x.fs_total_bytes)}${_fcAge(x.fs_at, j.now)}</div>`}</td>`
       + `<td class="num" data-l="하루 증가" style="white-space:nowrap;">${gtxt}</td>`
       + `<td data-l="90% 도달"${(x.over90 || (x.days_to_90pct != null && x.days_to_90pct <= 30)) && !x.stale ? ' style="color:var(--danger); font-weight:700;"' : ""}>${x.over90 ? "이미 넘음" : cell(x.days_to_90pct, x.at_90pct)}</td>`
-      + `<td data-l="가득 참"${x.days_to_full != null && x.days_to_full <= 90 && !x.stale ? ' style="color:var(--danger); font-weight:700;"' : ""}>${cell(x.days_to_full, x.at_full)}</td>`
+      + `<td data-l="가득 참"${x.days_to_full != null && x.days_to_full <= 90 && !x.stale ? ' style="color:var(--danger); font-weight:700;"' : ""}>${cell(x.days_to_full, x.at_full, x.full_now)}</td>`
       + `<td data-l="근거" class="sub">${_he(why)}</td></tr>`;
   }).join("") : `<tr><td colspan="6" class="sub">${j.rows.length ? "아직 예측할 수 있는 경로가 없습니다 — 같은 경로를 하루 이상 간격으로 두 번 이상 끝까지 스캔하면 나옵니다." : "받은 경로가 없습니다."}</td></tr>`;
   const rest = j.rows.length - shown.length;
