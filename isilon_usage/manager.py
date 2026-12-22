@@ -582,8 +582,8 @@ def find_info(s) -> Optional[dict]:
             "dir": opt.get("dir") if isinstance(opt.get("dir"), str) else None,
             "n": n, "total": sum(n), "bytes": _i(st.get("bytes")), "parts": _i(st.get("parts")),
             "lost": max(0, _i(st.get("lost"))),
-            "period": _ff._period_of(spec), "period_only": _ff.period_only(spec),
-            "size": _ff.size_of(spec), "owner": _ff.owner_of(spec),   # 크기 · 소유자(2.23.0) — 없으면 None
+            # 기간 · 크기 · 소유자(2.23.0) — 없으면 None. 읽지 못한 조건도 None + cond_bad(찾을 때는 아무 파일도 고르지 않았다 — 2.24.0)
+            **_ff.shown_cond(spec), "period_only": _ff.period_only(spec),
             "cond_text": _ff.extra_cond_text(spec)[3:],   # 이름 밖의 조건 한 줄(이 엣지의 시각 — 포탈 · 알림이 같은 글)
             "count_only": _ff.count_only(spec),     # 목록 없이 수·용량만 센 스캔(2.7.0)
             "exclude": excl,                        # 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다

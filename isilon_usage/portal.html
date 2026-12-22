@@ -2266,6 +2266,11 @@ function _fcDate(ts) {
   const d = new Date(ts * 1000), p = x => String(x).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+function _fcAge(at, now) {               // 사용량을 잰 스캔이 이틀 넘게 지났으면 적는다(2.24.0 — 날수는 그때부터 이어 센 것)
+  if (!at || !now) return "";
+  const d = Math.floor((now - at) / 86400);
+  return d >= 2 ? ` · <span style="white-space:nowrap;">${d.toLocaleString()}일 전 스캔</span>` : "";
+}
 function _fcRender() {
   const j = _fc.j; if (!j || !$("fcBody")) return;
   const t = j.totals;
@@ -2289,7 +2294,7 @@ function _fcRender() {
       : x.enough ? "늘지 않아 예측 없음" : (x.reason || `완료 스캔 ${x.points}회 — 2회 이상 필요`);
     return `<tr><td><b translate="no">${_he(x.node)}</b> <span class="mono" translate="no" style="overflow-wrap:anywhere;">${_he(x.root_path || "")}</span>`
       + `${x.stale ? ' <span class="badge error">연결 끊김 — 마지막 값</span>' : ""}${link}</td>`
-      + `<td data-l="사용률">${pct == null ? "—" : `<div class="pm-bar"><i style="width:${Math.min(100, pct)}%;${col ? " background:" + col + ";" : ""}"></i></div><div class="sub">${pct}% · ${fmtBytes(x.fs_used_bytes)} / ${fmtBytes(x.fs_total_bytes)}</div>`}</td>`
+      + `<td data-l="사용률">${pct == null ? "—" : `<div class="pm-bar"><i style="width:${Math.min(100, pct)}%;${col ? " background:" + col + ";" : ""}"></i></div><div class="sub">${pct}% · ${fmtBytes(x.fs_used_bytes)} / ${fmtBytes(x.fs_total_bytes)}${_fcAge(x.fs_at, j.now)}</div>`}</td>`
       + `<td class="num" data-l="하루 증가" style="white-space:nowrap;">${gtxt}</td>`
       + `<td data-l="90% 도달"${(x.over90 || (x.days_to_90pct != null && x.days_to_90pct <= 30)) && !x.stale ? ' style="color:var(--danger); font-weight:700;"' : ""}>${x.over90 ? "이미 넘음" : cell(x.days_to_90pct, x.at_90pct)}</td>`
       + `<td data-l="가득 참"${x.days_to_full != null && x.days_to_full <= 90 && !x.stale ? ' style="color:var(--danger); font-weight:700;"' : ""}>${cell(x.days_to_full, x.at_full)}</td>`

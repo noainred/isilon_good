@@ -1076,7 +1076,7 @@ def list_errors(pconn, run_id: int, *, limit: int = 1000) -> dict:
 
 
 FORECAST_KEYS = ("points", "enough", "growth_per_day", "days_to_90pct", "days_to_full", "reason",
-                 "fs_total_bytes", "fs_used_bytes")          # (사용률도 예측이 쓴 파일시스템 숫자 그대로 — 같은 값)
+                 "fs_total_bytes", "fs_used_bytes", "fs_at")   # (사용률도 예측이 쓴 파일시스템 숫자 그대로 — 같은 값)
 
 
 def attach_forecast(mconn, overall: dict) -> None:
@@ -1195,18 +1195,27 @@ def forecast_capacity(mconn, scan_row) -> dict:
            FROM scans WHERE root_path=? AND status='done' AND scanned_bytes>0
              AND COALESCE(size_mode,'')=? AND COALESCE(opt_max_depth,0)=?
            ORDER BY id""", (root, _sm, _md))]
+    # 파일시스템 사용량은 그 값을 기록한 가장 새 스캔에서(2.24.0) — 예전에는 상태와 무관하게 가장 새 스캔을 봐서, 다시 스캔하는
+    # 동안(pscan 은 끝날 때 기록 — 진행 중엔 0) 90% 넘은 파일시스템이 예측에서 통째로 빠졌다('늘지 않음'). 시각도 함께 —
+    # 예측 날수는 그 스캔 때의 사용량에서 센 것이므로 지난 날수만큼 빼야 '지금부터'가 된다
     latest = mconn.execute(
-        "SELECT fs_total_bytes, fs_used_bytes, fs_free_bytes FROM scans "
-        "WHERE root_path=? ORDER BY id DESC LIMIT 1", (root,)).fetchone()
+        "SELECT fs_total_bytes, fs_used_bytes, fs_free_bytes, COALESCE(finished_at, started_at) AS ts FROM scans "
+        "WHERE root_path=? AND fs_total_bytes>0 ORDER BY id DESC LIMIT 1", (root,)).fetchone()
     fs_total = int(latest["fs_total_bytes"] or 0) if latest else 0
     fs_used = int(latest["fs_used_bytes"] or 0) if latest else 0
     fs_free = int(latest["fs_free_bytes"] or 0) if latest else 0
+    fs_at = float(latest["ts"] or 0) if latest else None
     out = {"ok": True, "root_path": root, "points": len(pts),
            "history": [{"ts": p["ts"], "bytes": p["scanned_bytes"]} for p in pts[-50:]],
            "fs_total_bytes": fs_total, "fs_used_bytes": fs_used,
-           "fs_free_bytes": fs_free,
+           "fs_free_bytes": fs_free, "fs_at": fs_at,
            "enough": len(pts) >= 2, "growth_per_day": None,
            "days_to_90pct": None, "days_to_full": None}
+    # 이미 넘은 것은 추세와 무관하게 0(2.24.0) — 100% 찬 파일시스템이 '가득 참: —'으로 90일 안 칩에서 빠졌다
+    if fs_total > 0 and fs_used >= fs_total * 0.9:
+        out["days_to_90pct"] = 0.0
+    if fs_total > 0 and fs_free <= 0:
+        out["days_to_full"] = 0.0
     if len(pts) < 2:
         return out
     # 최소제곱 기울기(bytes/sec). 시각 범위가 0 이면 추세 없음.
@@ -1227,23 +1236,27 @@ def forecast_capacity(mconn, scan_row) -> dict:
     per_day = slope * 86400.0
     out["growth_per_day"] = int(per_day)
     if per_day > 0 and fs_total > 0:
-        to90 = (fs_total * 0.9 - fs_used) / per_day
+        age = max(0.0, (time.time() - fs_at) / 86400.0) if fs_at else 0.0   # 사용량을 잰 뒤 지난 날수
+        to90 = (fs_total * 0.9 - fs_used) / per_day - age
         out["days_to_90pct"] = round(max(0.0, to90), 1)
         if fs_free > 0:
-            out["days_to_full"] = round(max(0.0, fs_free / per_day), 1)
+            out["days_to_full"] = round(max(0.0, fs_free / per_day - age), 1)
     return out
 
 
 def prev_done_scan(mconn, row):
     """같은 경로 · 같은 크기 기준(apparent/disk) · 같은 최대 깊이의 바로 앞 완료 스캔(없으면 None) — '분석 리포트'의 변화 기준.
-    (29회차 점검: 기준이 다르면 엉뚱한 증가)"""
-    r = mconn.execute(
-        """SELECT * FROM scans WHERE root_path=? AND id<? AND status='done'
-           AND COALESCE(size_mode,'')=COALESCE(?,'')
-           AND COALESCE(opt_max_depth,0)=COALESCE(?,0)
-           ORDER BY id DESC LIMIT 1""",
-        (row["root_path"], row["id"], row["size_mode"], dict(row).get("opt_max_depth"))).fetchone()
-    return dict(r) if r is not None else None
+    (29회차 점검: 기준이 다르면 엉뚱한 증가) 찾기만 한 스캔(용량을 세지 않음)은 건너뛴다(2.24.0 — 비교가 '찾기만 한 스캔이라
+    견줄 수 없음'으로 끝났다)."""
+    for r in mconn.execute(
+            """SELECT * FROM scans WHERE root_path=? AND id<? AND status='done'
+               AND COALESCE(size_mode,'')=COALESCE(?,'')
+               AND COALESCE(opt_max_depth,0)=COALESCE(?,0)
+               ORDER BY id DESC""",
+            (row["root_path"], row["id"], row["size_mode"], dict(row).get("opt_max_depth"))):
+        if not mgrmod.find_only(r):
+            return dict(r)
+    return None
 
 
 def split_changes(rows, limit: int) -> dict:
@@ -1442,6 +1455,12 @@ class ScanController:
     def __init__(self, data_dir: str, *, lock_settings: bool = False):
         self.data_dir = data_dir
         self.lock_settings = lock_settings
+        # 주간 사용량 보고(2.24.0): 보내기는 한 번에 하나(_wr_lock) · 기록 파일 읽고 쓰기도 하나씩(_wr_state_lock) ·
+        # 기록을 못 써도(디스크 가득) 같은 슬롯을 다시 보내지 않게 메모리에도 마지막 예약 시각을 둔다
+        self._wr_lock = threading.Lock()
+        self._wr_state_lock = threading.Lock()
+        self._wr_busy = False
+        self._wr_mem_last_run = 0.0
         self.settings = setmod.load(data_dir)
         self._scans: Dict[int, dict] = {}   # manager scan_id -> {stop, thread}
         self._partial_jobs: Dict[int, dict] = {}   # scan_id -> 멈춘 자료 집계(부분 집계) 작업
@@ -4547,7 +4566,7 @@ class ScanController:
         cfg = wrmod.normalize_settings(self.settings.get("weekly_report"))
         st = wrmod.load_state(self.data_dir)
         now = time.time()
-        return {"ok": True, "cfg": cfg, "state": st, "next_run": wrmod.next_run(cfg, st, now), "now": now,
+        return {"ok": True, "cfg": cfg, "state": st, "next_run": wrmod.next_run(cfg, self._wr_effective(st), now), "now": now,
                 "to": wrmod.recipients(self.settings, cfg), "why": wrmod.cannot_send(self.settings, cfg),
                 "busy": bool(getattr(self, "_wr_busy", False))}
 
@@ -4558,12 +4577,21 @@ class ScanController:
         finally:
             mconn.close()
 
-    def weekly_report_send(self, *, scheduled: bool = False, ip: str = "") -> dict:
+    def _wr_effective(self, st: dict) -> dict:
+        """기록 + 메모리의 마지막 예약 시각(기록을 못 쓴 경우) — 예약 판단은 이것으로."""
+        return dict(st, last_run=max(wrmod.last_run_of(st), self._wr_mem_last_run))
+
+    def _wr_state_update(self, upd: dict) -> bool:
+        """기록 파일을 읽고 고쳐 쓴다(하나씩) — 예약 슬롯 기록과 보내기 결과 기록이 서로의 값을 덮지 않게."""
+        with self._wr_state_lock:
+            st = wrmod.load_state(self.data_dir)
+            st.update(upd)
+            return wrmod.save_state(self.data_dir, st)
+
+    def weekly_report_send(self, *, scheduled: bool = False, ip: str = "", _locked: bool = False) -> dict:
         """보고를 만들어 보낸다(한 번에 하나). scheduled 면 '지난 기록'(last_*)에, 아니면 '지금 보내기 기록'(manual_*)에 남긴다."""
-        lk = getattr(self, "_wr_lock", None)
-        if lk is None:
-            lk = self._wr_lock = threading.Lock()
-        if not lk.acquire(False):
+        lk = self._wr_lock
+        if not _locked and not lk.acquire(False):
             return {"ok": False, "why": "보고를 이미 만들고 있습니다 — 잠시 뒤에 다시 해 주세요."}
         self._wr_busy = True
         try:
@@ -4573,11 +4601,9 @@ class ScanController:
                 res = wrmod.send(settings, rep)
             except Exception as e:  # noqa: BLE001 — 보고 하나의 실패가 예약 루프를 멈추지 않게
                 res = {"ok": False, "to": 0, "why": "보고를 만들지 못했습니다: %s" % str(e)[:200]}
-            st = wrmod.load_state(self.data_dir)
             key = "last" if scheduled else "manual"
-            st.update({key + "_at": time.time(), key + "_ok": bool(res.get("ok")), key + "_why": res.get("why"),
-                       key + "_to": int(res.get("to") or 0), key + "_note": res.get("note") or ""})
-            wrmod.save_state(self.data_dir, st)
+            self._wr_state_update({key + "_at": time.time(), key + "_ok": bool(res.get("ok")), key + "_why": res.get("why"),
+                                   key + "_to": int(res.get("to") or 0), key + "_note": res.get("note") or ""})
             self._finddel_audit("weekly_report_mail", bool(res.get("ok")), detail="%s · 받는 사람 %d명%s" % (
                 "예약" if scheduled else "지금 보내기", int(res.get("to") or 0),
                 (" · " + res["why"]) if res.get("why") else ""), ip=ip)
@@ -4593,14 +4619,23 @@ class ScanController:
         cfg = wrmod.normalize_settings(self.settings.get("weekly_report"))
         if not cfg["on"]:
             return
-        st = wrmod.load_state(self.data_dir)
-        if not wrmod.due(cfg, st, now):
+        if not wrmod.due(cfg, self._wr_effective(wrmod.load_state(self.data_dir)), now):
             return
-        # 보내기 전에 이번 슬롯을 기록한다 — 메일이 실패해도 20초마다 다시 보내지 않는다(실패는 기록 · 화면에 남는다)
-        st["last_run"] = now
-        wrmod.save_state(self.data_dir, st)
-        threading.Thread(target=self.weekly_report_send, kwargs={"scheduled": True}, name="weekly-report",
-                         daemon=True).start()
+        # '지금 보내기'가 도는 중이면 이번 확인은 넘긴다 — 슬롯을 기록하지 않으므로 다음 확인(20초 뒤)에 보낸다.
+        # (예전에는 슬롯을 먼저 기록한 뒤 스레드가 잠금을 못 얻어 그 주의 보고가 아무 기록 없이 사라졌다 — 2.24.0 리뷰)
+        if not self._wr_lock.acquire(False):
+            return
+        try:
+            # 보내기 전에 이번 슬롯을 기록한다 — 메일이 실패해도 20초마다 다시 보내지 않는다(실패는 기록 · 화면에 남는다).
+            # 기록 파일을 못 써도 메모리에 남겨 다시 보내지 않는다(다시 시작하면 그 슬롯을 한 번 더 보낼 수 있다)
+            self._wr_mem_last_run = now
+            if not self._wr_state_update({"last_run": now}):
+                self._log("weekly report: 기록 파일(%s)을 쓰지 못했습니다 — 이번 슬롯은 메모리에만 남깁니다" % wrmod.STATE_FILE)
+            threading.Thread(target=self.weekly_report_send, kwargs={"scheduled": True, "_locked": True},
+                             name="weekly-report", daemon=True).start()
+        except BaseException:
+            self._wr_lock.release()
+            raise
 
     FIND_NOTICE_NAMES = 20       # 알림에 이름별로 적는 수(많이 찾은 순) — 나머지는 '그 밖에 N개 이름'으로
 
@@ -6373,6 +6408,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     except Exception:   # noqa: BLE001
                         res["atime_info"] = {"opt": "unknown", "reliable": None}
                 self._send_json(res)
+                return
+
+            if path in ("/api/report/weekly", "/api/report/weekly/xlsx") and self.controller is None:
+                self._send_json({"ok": False, "reason": "이 서버는 웹 스캔/설정이 비활성입니다."})
                 return
 
             if path == "/api/report/weekly":       # 주간 사용량 보고(2.24.0) — 상태, ?preview=1 이면 지금 보낼 글까지

@@ -595,6 +595,8 @@
     "보고 상태를 읽지 못했습니다.": "Could not read the report status.",
     "꺼져 있습니다 — ‘매주 보내기’를 켜고 저장하면 보냅니다": "Off — turn on 'Send weekly' and save to send",
     "받는 사람 없음": "No recipients",
+    // 분석 리포트의 용량 예측 — 이미 넘은 파일시스템(2.24.0)
+    "증가 추세는 없습니다": "No growth trend", "증가 추세 없음 — 당분간 소진 위험 낮음": "No growth trend — low risk of running out for now",
     // 포탈 '현황' 용량 소진 예측(2.22.0)
     "용량 소진 예측": "Capacity runway forecast",
     "— 가장 먼저 찰 곳부터 · 각 엣지가 완료 스캔 기록으로 계산한 값": "— soonest to fill first · computed by each edge from its completed scans",
