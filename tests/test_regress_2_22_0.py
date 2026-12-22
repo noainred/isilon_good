@@ -84,6 +84,14 @@ def _root(path, d90, dfull, used_pct=50.0, enough=True, points=4, growth=1e11):
                          "fs_total_bytes": tot, "fs_used_bytes": used}}
 
 
+def _root2(path, d90, dfull, tot, **kw):
+    """다른 크기의 파일시스템 — 2.24.0 부터 칩은 같은 파일시스템을 한 번만 센다(홈 합계와 같은 판별: 마운트 출처 → 크기 · 사용량)."""
+    r = _root(path, d90, dfull, **kw)
+    pct = kw.get("used_pct", 50.0)
+    r["forecast"] = dict(r["forecast"], fs_total_bytes=tot, fs_used_bytes=int(tot * pct / 100))
+    return r
+
+
 def check_b_portal() -> None:
     assert P._sanitize_forecast("x") is None
     f = P._sanitize_forecast({"points": "3", "enough": "yes", "growth_per_day": 10 ** 400, "days_to_90pct": -1,
@@ -100,7 +108,7 @@ def check_b_portal() -> None:
                     _node("D", "http://10.0.0.4:8080"), _node("E", "http://10.0.0.5:8080", enabled=False)]
         ov_a = P._sanitize_overall({"roots": [_root("/a/fast", 12.0, 40.0, used_pct=85), _root("/a/full", 0.0, 3.0, used_pct=95),
                                               _root("/a/flat", None, None, growth=0.0),
-                                              _root("/a/over_flat", None, None, used_pct=96, growth=0.0),
+                                              _root2("/a/over_flat", None, None, used_pct=96, growth=0.0, tot=2 * 10 ** 13),
                                               _root("/a/new", None, None, enough=False, points=1)]})
         pc._cache = {
             "A": {"online": True, "ts": now, "version": "2.22.0", "overall": ov_a},

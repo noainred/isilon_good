@@ -451,11 +451,12 @@ def _h_forecast(q, data):
         if d is None:
             continue
         if d <= 0:
-            parts.append(f"{'FS 90%' if k == 'days_to_90pct' else '가득 참'}: **"
-                         + ("이미 넘음" if fc.get(now_k) else "예상일 지남(다시 스캔하면 확인됩니다)") + "**")
+            word = "이미 넘음" if fc.get(now_k) else "예상일 지남(다시 스캔하면 확인됩니다)"
+            parts.append(f"{'FS 90%' if k == 'days_to_90pct' else '가득 참'}: **{word}**")
+            facts[fk] = word          # (0 은 '오늘'로 읽힐 수 있어 말로 — 리뷰)
         else:
             parts.append(f"{name}까지 약 **{round(d)}일**")
-        facts[fk] = round(d)
+            facts[fk] = round(d)
     return {"answer": " · ".join(parts) + ".", "facts": facts}
 
 

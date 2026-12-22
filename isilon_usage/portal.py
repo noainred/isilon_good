@@ -3806,6 +3806,7 @@ class PortalController:
                     "full_now": bool(f.get("full_now")),   # 잰 값으로 이미 가득 참 — 아니면 0 일은 '예상일 지남'(다시 스캔해 확인)
                     "growth_per_day": f.get("growth_per_day"), "days_to_90pct": d90, "days_to_full": dfull,
                     "at_90pct": at90, "at_full": atfull, "fs_at": f.get("fs_at"),
+                    "fs_source": r.get("fs_source"),     # 같은 파일시스템 판별(칩 — manager.fs_count)
                     "points": f.get("points"), "enough": f.get("enough"), "reason": f.get("reason"),
                 })
 
@@ -3818,18 +3819,19 @@ class PortalController:
                 grp = 1 if t is not None else (2 if x["enough"] else 3)
             return (grp, t if t is not None else 0, -(x["used_pct"] or 0), x["node"] or "", x["root_path"] or "")
         rows.sort(key=_key)
-        # 칩은 연결된 엣지의 경로만, 같은 파일시스템은 한 번만 — 다른 경로 안에 든 경로는 바깥 경로와 파일시스템 크기가
-        # 같을 때만 뺀다(따로 마운트한 다른 파일시스템이면 센다 — 2.24.0 리뷰). 엣지 주간 보고와 같은 기준(fs_counted)
-        live = mgrmod.fs_counted([x for x in rows if not x["stale"]], key=lambda x: (x["node"], x["root_path"]),
-                                 outer=lambda x: (x["node"], x["nested_in"]) if x["nested_in"] else None,
-                                 total=lambda x: x["fs_total_bytes"])
+        # 칩은 연결된 엣지의 경로만, 같은 파일시스템은 한 번만 — 홈 · 포탈의 파일시스템 합계와 같은 판별(manager.fs_count:
+        # 마운트 출처 → 크기 · 사용량, 노드마다). 바깥 · 안쪽 경로가 같은 FS 면 하나, 따로 마운트한 다른 FS 면 따로(2.24.0 리뷰)
+        live = [x for x in rows if not x["stale"]]
+
+        def _fsn(pred):
+            return sum(mgrmod.fs_count([dict(x, updated_at=x["fs_at"]) for x in live if x["node"] == nd], pred)
+                       for nd in sorted(set(x["node"] for x in live), key=str))
         totals = {
             "roots": len(rows),
             "predicted": sum(1 for x in rows if x["at_90pct"] is not None or x["at_full"] is not None),
-            "over90": sum(1 for x in live if x["over90"]),
-            "soon30": sum(1 for x in live if not x["over90"] and x["days_to_90pct"] is not None
-                          and x["days_to_90pct"] <= 30),
-            "full90": sum(1 for x in live if x["days_to_full"] is not None and x["days_to_full"] <= 90),
+            "over90": _fsn(lambda x: x["over90"]),
+            "soon30": _fsn(lambda x: not x["over90"] and x["days_to_90pct"] is not None and x["days_to_90pct"] <= 30),
+            "full90": _fsn(lambda x: x["days_to_full"] is not None and x["days_to_full"] <= 90),
             "flat": sum(1 for x in rows if x["enough"] and x["at_90pct"] is None and x["at_full"] is None),
             "not_enough": sum(1 for x in rows if not x["enough"]),
             "unsupported": len(unsupported), "offline": len(offline),

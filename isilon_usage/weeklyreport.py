@@ -268,13 +268,18 @@ def collect(data_dir: str, mconn, settings: dict, now: Optional[float] = None, t
         else:
             roots.append(item)
     live = [x for x in roots if not x.get("nested_in")]       # 안쪽 경로(다른 경로 아래)는 합계에서 뺀다 — 홈 · 포탈과 같게
-    # 파일시스템 수(90% 넘음 등)는 같은 파일시스템을 한 번만 — 안쪽 경로라도 따로 마운트한 다른 파일시스템이면 센다(포탈과 같은 기준)
+    # 파일시스템 수(90% 넘음 등)는 같은 파일시스템을 한 번만 — 포탈 칩 · 홈 합계와 같은 판별(manager.fs_count). 숫자는 예측이
+    # 쓴 사용량(가장 새로 잰 값 — 다시 스캔하는 중에도)으로: 경로의 '지금 스캔' 값은 진행 중이면 0 이라 같은 FS 를 두 번 셌다(리뷰)
     from . import manager as _mgr
-    fsl = _mgr.fs_counted(roots, key=lambda x: x["root_path"], outer=lambda x: x.get("nested_in"),
-                           total=lambda x: x["fs_total"])
-    fc_ = [x["forecast"] for x in fsl]
-    over90 = [x for x in fsl if x["forecast"].get("over90_now")
-              or (x["used_pct"] is not None and x["used_pct"] >= 90)]
+
+    def _fsn(pred):
+        return _mgr.fs_count([dict(x["fsid"], x=x) for x in roots], lambda d: pred(d["x"]))
+
+    def _o90(x):
+        return bool(x["forecast"].get("over90_now"))
+
+    def fd(x, k):
+        return x["forecast"].get(k)
     spans = [x["span_days"] for x in live if x["delta"] is not None and x["span_days"] is not None]
     cap = ov.get("total_capacity_bytes")
     totals = {
@@ -285,10 +290,10 @@ def collect(data_dir: str, mconn, settings: dict, now: Optional[float] = None, t
         "compared": sum(1 for x in live if x["delta"] is not None),
         # 견준 기간이 모두 대략 한 주(6~8일)면 '지난주보다', 아니면 '비교 스캔보다'(제목 · 요약)
         "weekly": bool(spans) and all(6.0 <= d <= 8.0 for d in spans),
-        "over90": len(over90),
-        "soon30": sum(1 for x in fsl if x not in over90 and (x["forecast"].get("days_to_90pct") is not None)
-                      and x["forecast"]["days_to_90pct"] <= 30),   # 포탈 '용량 소진 예측'의 칩과 같은 기준
-        "full90": sum(1 for f in fc_ if f.get("days_to_full") is not None and f["days_to_full"] <= 90),
+        "over90": _fsn(_o90),
+        "soon30": _fsn(lambda x: not _o90(x) and fd(x, "days_to_90pct") is not None
+                       and fd(x, "days_to_90pct") <= 30),   # 포탈 '용량 소진 예측'의 칩과 같은 기준
+        "full90": _fsn(lambda x: fd(x, "days_to_full") is not None and fd(x, "days_to_full") <= 90),
     }
     return {"host": socket.gethostname(), "version": __version__, "generated_at": now, "top_n": top_n,
             "roots": roots, "skipped": skipped, "totals": totals}
@@ -328,6 +333,9 @@ def _root_item(data_dir: str, mconn, r: dict, top_n: int) -> dict:
     fc = _sv.forecast_capacity(mconn, {"root_path": rp})
     item["forecast"] = dict((k, fc.get(k)) for k in ("enough", "growth_per_day", "days_to_90pct", "days_to_full", "reason", "points",
                                                      "over90_now", "full_now"))
+    # 같은 파일시스템 판별용(파일시스템 수를 셀 때만): 예측이 쓴 사용량 · 잰 시각 · 마운트 출처
+    item["fsid"] = {"fs_total_bytes": fc.get("fs_total_bytes") or 0, "fs_used_bytes": fc.get("fs_used_bytes") or 0,
+                    "updated_at": fc.get("fs_at") or 0, "fs_source": r.get("fs_source")}
     st, why = _stats_of(mconn, row, top_n)
     item["stats"], item["stats_why"] = st, why
     return item

@@ -483,6 +483,7 @@ class Scanner:
         self._status = "discovering"
         self._fs_total = 0
         self._fs_used = 0
+        self._fs_at = None             # 파일시스템 사용량을 잰 시각(2.24.0 — 관리 DB fs_at)
         self._fs_free = 0
         # 진행률 누적 카운터(메모리 상에서 빠르게 갱신, DB 에 주기적으로 반영)
         self._discovered = 0
@@ -742,6 +743,7 @@ class Scanner:
                 "fs_total_bytes": self._fs_total,
                 "fs_used_bytes": self._fs_used,
                 "fs_free_bytes": self._fs_free,
+                "fs_at": getattr(self, "_fs_at", None),
                 "current_dir": getattr(self, "_current_dir", None),
             }
             if self._fs_source:
@@ -775,6 +777,7 @@ class Scanner:
         try:
             total, used, free = self._statvfs()
             self._fs_total, self._fs_used, self._fs_free = total, used, free
+            self._fs_at = time.time() if total > 0 else None   # 잰 시각(관리 DB fs_at — 용량 예측의 기준 시각, 2.24.0)
             try:   # 구버전 DB(컬럼 없음)에서도 진행 flush 가 실패하지 않게
                 _cols = {r[1] for r in conn.execute("PRAGMA table_info(scan_runs)")}
                 self._adv_col = "advanced_at" in _cols
@@ -1222,8 +1225,13 @@ class Scanner:
             # 파일시스템 사용량을 끝날 때 다시 잰다(2.24.0) — 시작 때 잰 값을 끝난 시각의 값으로 써 용량 예측이 스캔에 걸린
             # 시간(큰 트리는 며칠)만큼 늦게 셌다. 끝난 시각 = 잰 시각이 되게(pscan 은 원래 끝날 때 잰다). 못 재면 시작 때 값 그대로
             t_, u_, f_ = self._statvfs()
-            if t_ > 0:
+            try:   # 스캔 도중 NAS 가 풀려 마운트 폴더(로컬 디스크)만 남았으면 그 숫자를 쓰지 않는다(시작 때 값 그대로 — 리뷰)
+                same_dev = self._root_dev is None or os.stat(self.root_path).st_dev == self._root_dev
+            except OSError:
+                same_dev = False
+            if t_ > 0 and same_dev:
                 self._fs_total, self._fs_used, self._fs_free = t_, u_, f_
+                self._fs_at = time.time()
                 fields.update(fs_total_bytes=t_, fs_used_bytes=u_, fs_free_bytes=f_)
         fields.update(
             processed_dirs=self._processed,

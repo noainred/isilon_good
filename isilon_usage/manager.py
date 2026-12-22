@@ -147,6 +147,8 @@ def init_manager(data_dir: str) -> str:
         dbmod.ensure_column(conn, "scans", "paused_by", "TEXT")
         # 마운트 출처(포탈이 같은 파일시스템 식별 — 크기만 같은 다른 볼륨을 하나로 합치지 않게)
         dbmod.ensure_column(conn, "scans", "fs_source", "TEXT")
+        # 파일시스템 사용량(fs_*)을 잰 시각(2.24.0) — 용량 예측이 '지금부터' 날수를 셀 기준. 재개한 스캔은 시작 시각이 아니다
+        dbmod.ensure_column(conn, "scans", "fs_at", "REAL")
         # 모든 세션의 '활성' 작업 시간(일시정지 갭 제외) — 남은 시간 추정이 쉬던 시간까지 경과로 치지 않게
         dbmod.ensure_column(conn, "scans", "active_elapsed", "REAL")
         dbmod.ensure_column(conn, "scans", "sizing_from_active", "REAL")
@@ -529,23 +531,6 @@ def find_only(s) -> bool:
     return bool(opt and opt.get("only") is True)
 
 
-def fs_counted(rows, key, outer, total) -> list:
-    """파일시스템 칩(90% 넘음 · 30일 안 · 90일 안에 가득 참)에 셀 행 — 다른 경로 안에 든 경로는 바깥 경로와 같은
-    파일시스템(전체 크기가 같음)일 때만 뺀다(같은 파일시스템을 두 번 세지 않게). 안쪽 경로가 따로 마운트한 다른 파일시스템이면
-    센다(예: /mnt 와 /mnt/nas2 — 2.24.0 리뷰). key(행) = 경로의 이름, outer(행) = 품은 경로의 이름(없으면 None),
-    total(행) = 파일시스템 전체 크기. 엣지 주간 보고 · 포탈 '용량 소진 예측'이 같은 기준을 쓴다."""
-    tot = {}
-    for r in rows:
-        tot.setdefault(key(r), total(r) or 0)
-    out = []
-    for r in rows:
-        o = outer(r)
-        if o is not None and o in tot and tot[o] == (total(r) or 0):
-            continue
-        out.append(r)
-    return out
-
-
 def _delete_after(v) -> Optional[dict]:
     """찾기 설정의 '찾으면 바로 지우기'(2.20.0) → 화면에 보일 값(모양이 다르면 None). 결과 state: preparing(지울 수를 세는 중 —
     그 사이 서버가 내려갔으면 이대로 남는다) · started(지우기를 시작함) ·
@@ -657,8 +642,16 @@ def fs_capacity(roots) -> tuple:
     같은 FS 판별: ① 마운트 출처(fs_source)가 같으면 ② 출처를 모르거나 다르면 전체 용량이 거의 같고(0.1% 또는
     4MiB 이내) 사용량도 비슷할 때(전체의 2% 이내). 엣지 홈·포탈(노드·전체)이 이 함수 하나를 쓴다(단일 소스) — 예전엔
     포탈은 최댓값, 엣지는 최근값이라 같은 노드가 5.6% / 5.4% 로 달랐다(24회차 점검)."""
+    clusters, _ = _fs_clusters(roots)
+    return sum(c["total"] for c in clusters), sum(c["used"] for c in clusters)
+
+
+def _fs_clusters(roots) -> tuple:
+    """fs_capacity 의 '같은 FS' 묶기 — (묶음 목록, 루트마다 묶음 번호(fs 값이 없으면 None)). 판별은 fs_capacity 설명대로."""
     clusters = []   # [{"total", "used", "ts", "srcs"}]
+    idx = []
     for rt in roots or []:
+        idx.append(None)
         if not isinstance(rt, dict):
             continue
         try:
@@ -678,13 +671,33 @@ def fs_capacity(roots) -> tuple:
             hit = next((c for c in clusters
                         if abs(c["total"] - ftot) <= tol_t and abs(c["used"] - fused) <= ftot * 0.02), None)
         if hit is None:
-            clusters.append({"total": ftot, "used": fused, "ts": ts, "srcs": {src} if src else set()})
+            hit = {"total": ftot, "used": fused, "ts": ts, "srcs": {src} if src else set()}
+            clusters.append(hit)
         else:
             if ts >= hit["ts"]:
                 hit.update(total=ftot, used=fused, ts=ts)
             if src:
                 hit["srcs"].add(src)
-    return sum(c["total"] for c in clusters), sum(c["used"] for c in clusters)
+        idx[-1] = next(i for i, c in enumerate(clusters) if c is hit)   # (같은 내용의 다른 묶음과 헷갈리지 않게 — 그 자신)
+    return clusters, idx
+
+
+def fs_count(roots, pred) -> int:
+    """pred 가 참인 파일시스템 수 — 같은 FS 를 쓰는 루트(바깥 · 안쪽 경로, 같은 볼륨의 옆 경로)는 하나로 센다(fs_capacity 와
+    같은 판별: 마운트 출처 → 크기 · 사용량). 묶음 안의 한 루트라도 pred 가 참이면 센다(늦게 찰 쪽보다 이른 쪽 — 경고용).
+    fs 값이 없는 루트는 따로 센다. 엣지 주간 보고 · 포탈 '용량 소진 예측'의 칩(90% 넘음 · 30일 안 · 90일 안)이 쓴다(2.24.0 —
+    안쪽 경로를 빼는 방식은 세 단계로 겹치거나 따로 마운트한 다른 FS 에서 틀렸다)."""
+    roots = list(roots or [])
+    _, idx = _fs_clusters(roots)
+    hit, solo = set(), 0
+    for rt, k in zip(roots, idx):
+        if not pred(rt):
+            continue
+        if k is None:
+            solo += 1
+        else:
+            hit.add(k)
+    return len(hit) + solo
 
 
 def active_elapsed(s: dict, now_ts: float) -> float:
