@@ -3012,8 +3012,11 @@ function _pmRender() {
   j.nodes.forEach(r => r.mounts.forEach(m => { const v = m.metrics[k][f]; if (v != null) vals.push([v, r, m]); }));
   vals.sort((a, b) => a[0] - b[0]);
   const lowBetter = k === "lat", best = vals.length ? (lowBetter ? vals[0] : vals[vals.length - 1]) : null, worst = vals.length ? (lowBetter ? vals[vals.length - 1] : vals[0]) : null;
-  const slowList = [];
-  j.nodes.forEach(r => r.mounts.forEach(m => { if (m.state === "slow") slowList.push(r.id + " " + m.path); }));
+  const slowList = [], downList = [];
+  j.nodes.forEach(r => r.mounts.forEach(m => {
+    if (m.state === "slow") slowList.push(r.id + " " + m.path);
+    if (m.down && !r.stale) downList.push(r.id + " " + m.path);       // 끊김(2.21.1)
+  }));
   const notes = [];
   if (t.unsupported) notes.push(`${t.unsupported}곳은 측정 기능 없음(엣지 2.21.0 미만)`);
   if (t.offline) notes.push(`${t.offline}곳 연결 끊김`);
@@ -3022,7 +3025,9 @@ function _pmRender() {
     + `<div class="card"><h2>마운트</h2><div class="big">${t.mounts}</div><div class="sub">각 엣지의 기본 경로(mount_bases)</div></div>`
     + `<div class="card"><h2>전체 중앙값 · ${PM_RANGE[f]} ${PM_NAMES[k]}</h2><div class="big">${_pmFmt(med, k)} <span class="sub" style="font-size:15px;">${PM_UNITS[k]}</span></div>`
     + `<div class="sub">${best ? `가장 빠름 ${_pmFmt(best[0], k)} · 가장 느림 ${_pmFmt(worst[0], k)}` : "값 없음"}</div></div>`
-    + `<div class="card"><h2>지금 평소보다 느림</h2><div class="big"${t.slow ? ' style="color:var(--danger);"' : ""}>${t.slow}</div><div class="sub" translate="no" style="overflow-wrap:anywhere;">${_he(slowList.slice(0, 2).join(" · ")) || "없음"}${slowList.length > 2 ? " 외" : ""}</div></div>`;
+    + `<div class="card"><h2>지금 평소보다 느림</h2><div class="big"${t.slow ? ' style="color:var(--danger);"' : ""}>${t.slow}</div><div class="sub" translate="no" style="overflow-wrap:anywhere;">${_he(slowList.slice(0, 2).join(" · ")) || "없음"}${slowList.length > 2 ? " 외" : ""}</div>`
+    + (t.down ? `<div class="sub" style="color:var(--danger); font-weight:600; margin-top:6px; overflow-wrap:anywhere;">연결 끊김 ${t.down}곳 — <span translate="no">${_he(downList.slice(0, 2).join(" · "))}</span>${downList.length > 2 ? " 외" : ""}</div>` : "")
+    + `</div>`;
   // 표
   const mx = Math.max(1e-9, ...vals.map(v => v[0]));
   const mrow = (r, m, label) => {
@@ -3030,7 +3035,9 @@ function _pmRender() {
     const vsMed = v != null && med ? Math.round(100 * v / med) + "%" : "—";
     const own = x.last != null && x.avg7 ? (lowBetter ? (x.last / x.avg7).toFixed(1) + "배" : Math.round(100 * x.last / x.avg7) + "%") : "—";
     const red = ' style="color:var(--danger); font-weight:700;"';
-    const st = m.state === "learning" ? ' <span class="badge paused">기준 쌓는 중</span>' : m.state === "error" ? ' <span class="badge error">오류</span>' : "";
+    const st = m.state === "learning" ? ' <span class="badge paused">기준 쌓는 중</span>'
+      : m.down ? ` <span class="badge error" title="${escAttr(m.error || "")}">연결 끊김</span>`
+      : m.state === "error" ? ` <span class="badge error" title="${escAttr(m.error || "")}">오류</span>` : "";
     const key = _pmKey(r, m), pi = (_pm.picks || []).indexOf(key);
     return `<tr data-pmsel="${escAttr(key)}" tabindex="0" aria-pressed="${pi >= 0}" title="겹쳐 보기에 넣기·빼기"${pi >= 0 ? ` style="box-shadow:inset 4px 0 0 ${PM_COLORS[pi]};"` : ""}>`
       + `<td class="mono" translate="no" style="padding-left:${label ? 8 : 24}px; overflow-wrap:anywhere;">${label ? _he(r.id) + " " : ""}${_he(m.path)}${st}</td>`
@@ -3044,11 +3051,13 @@ function _pmRender() {
   };
   const head = r => {
     const h = _edgeHref(r), href = h === "#" ? "#" : h + "#mspeed", nslow = r.mounts.filter(m => m.state === "slow").length;
+    const ndown = r.mounts.filter(m => m.down).length;
     const b = r.state === "unsupported" ? `<span class="badge paused">측정 기능 없음</span> <span class="sub" style="font-weight:400;">엣지가 2.21.0 으로 업그레이드되면 모입니다</span>`
       : r.state === "nomount" ? `<span class="badge paused">잴 마운트 없음</span> <span class="sub" style="font-weight:400;">엣지의 기본 경로(mount_bases)가 비어 있습니다</span>`
       : r.state === "offline" ? `<span class="badge error">연결 끊김</span> <span class="sub" style="font-weight:400;">${r.mounts.length ? "마지막으로 받은 값 · " + fmtClock(r.updated) : "받은 값 없음"}</span>`
       : r.state === "never" ? `<span class="badge error">응답 없음</span>` : r.state === "off" ? `<span class="badge">꺼짐</span>`
-      : nslow ? `<span class="badge error">평소보다 느린 마운트 ${nslow}개</span>` : `<span class="badge done">보통</span>`;
+      : ndown || nslow ? [ndown ? `<span class="badge error">연결 끊긴 마운트 ${ndown}개</span>` : "", nslow ? `<span class="badge error">평소보다 느린 마운트 ${nslow}개</span>` : ""].filter(Boolean).join(" ")
+      : `<span class="badge done">보통</span>`;
     return `<tr class="pm-grp"><td colspan="2" translate="no">${_he(r.id)} <span class="sub" style="font-weight:400;">${_he(r.region)}${r.version ? " · 엣지 " + _he(r.version) : ""}</span></td>`
       + `<td colspan="5">${b}</td><td style="text-align:right; white-space:nowrap;">${href !== "#" && r.state !== "off" ? `<a class="link" href="${escAttr(href)}" target="_blank" rel="noopener" style="font-weight:400;">엣지에서 열기 ↗</a>` : ""}</td></tr>`;
   };

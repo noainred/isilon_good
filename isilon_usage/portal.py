@@ -487,7 +487,10 @@ def _sanitize_mount_speed(d):
             v["slow"] = x.get("slow") is True
             mm[k] = v
         mounts.append({"path": m["path"][:4096], "state": m.get("state") if m.get("state") in MS_STATES else "none",
-                       "last_ts": _ts(m.get("last_ts")), "since": _ts(m.get("since")), "metrics": mm})
+                       "last_ts": _ts(m.get("last_ts")), "since": _ts(m.get("since")), "metrics": mm,
+                       # 끊김(2.21.1 — 잇달아 재지 못함). 2.21.0 엣지는 키가 없어 False
+                       "down": m.get("down") is True, "down_since": _ts(m.get("down_since")),
+                       "error": _short(m.get("error"), 300)})
     return {"at": _ts(d.get("at")), "interval_min": _count(d.get("interval_min")), "mounts": mounts}
 
 
@@ -3654,7 +3657,7 @@ class PortalController:
             mounts = []
             for m in (ms or {}).get("mounts") or []:
                 m = dict(m)
-                for f in ("last_ts", "since"):
+                for f in ("last_ts", "since", "down_since"):
                     if m.get(f):
                         m[f] = m[f] + skew
                 mounts.append(m)
@@ -3681,6 +3684,8 @@ class PortalController:
         totals = {"nodes": len(rows), "with_values": sum(1 for r in rows if r["mounts"]),
                   "mounts": sum(len(r["mounts"]) for r in rows),
                   "slow": sum(1 for r in rows for m in r["mounts"] if m["state"] == "slow"),
+                  # (.get — 캐시는 _sanitize_mount_speed 가 채워 늘 down 이 있지만, 그 함수를 거치지 않고 채운 값에도 멈추지 않게)
+                  "down": sum(1 for r in rows if not r["stale"] for m in r["mounts"] if m.get("down")),
                   "unsupported": sum(1 for r in rows if r["state"] == "unsupported"),
                   "offline": sum(1 for r in rows if r["state"] in ("offline", "never"))}
         return {"ok": True, "now": time.time(), "nodes": rows, "medians": meds, "totals": totals, "duplicates": dups}
