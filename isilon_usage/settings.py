@@ -123,6 +123,7 @@ DEFAULTS: dict = {
     "check_report_mail_mb": 10,
     "find_auto": False,                 # 예약·포털·반복 스캔에도 기본 이름으로 찾기
     "find_count_only": False,           # 그 기본 찾기를 목록 없이 수·용량만(2.7.0 — 파일마다의 목록을 쓰지 않는다)
+    "find_older_days": 0,               # 그 기본 찾기를 'N일보다 오래전에 수정된' 파일로(2.23.0 — 0=기간 없음, 스캔을 시작할 때마다 그때부터)
     "find_delete": False,               # 찾은 파일 지우기 허용(기본 꺼짐 — 스캔 대상에 쓰는 유일한 기능, 2.2.0)
     "top_n": 20,                        # 상위 디렉터리 표시 개수
     "refresh_ms": 1500,                 # 대시보드 자동 새로고침 주기(ms)
@@ -309,6 +310,8 @@ def sanitize(raw: dict) -> dict:
     s["check_report_mail_mb"] = _int(s.get("check_report_mail_mb", 10), 1, 25, 10)
     s["find_auto"] = s.get("find_auto") is True
     s["find_count_only"] = s.get("find_count_only") is True
+    _od = s.get("find_older_days")
+    s["find_older_days"] = _od if (isinstance(_od, int) and not isinstance(_od, bool) and 0 <= _od <= _ff.REL_DAYS_MAX) else 0
     s["find_delete"] = s.get("find_delete") is True
 
     from . import mountspeed as _msp  # 마운트 속도 — 모르는 값은 기본값(저장할 때는 서버가 사유를 알린다)

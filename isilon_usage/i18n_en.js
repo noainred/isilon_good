@@ -550,6 +550,37 @@
     "가 평소보다 느립니다": "is slower than usual",
     "를 재지 못했습니다": "could not be measured", "의 연결이 끊겼습니다": "has lost its connection", "마운트가 끊기면 알림": "Alert when a mount drops", "— 두 번 잇달아 재지 못하면(마운트 안 됨 · 응답 없음 · 경로 없음) 한 번, 다시 재지면 한 번": "— once after two failed measurements in a row (not mounted · no response · path missing), and once more when it can be measured again",
     "잴 마운트가 없습니다 —": "No mounts to measure —",
+    // 찾기 조건 확장(2.23.0) — 새 스캔 폼의 상대 기간 · 크기 · 소유자
+    "이름 · 기간 · 크기 · 소유자를 함께 적으면": "When you fill in several of name · period · size · owner,",
+    "모두 맞는 파일만": "only files matching all of them",
+    "찾습니다. 하나만 적어도 됩니다.": "are found. One is enough.",
+    "또는 스캔할 때마다 그때부터 세기": "Or count from each scan's start",
+    "쓰지 않음": "Off", "N일보다 오래된": "Older than N days", "최근 N일 안에": "Within the last N days", "일": "days",
+    "스캔을 시작하는 순간부터 세고, 반복 스캔은 회차마다 그때부터 다시 셉니다(예: ‘90일보다 오래된’ = 매번 그 시작 시각의 90일 전보다 앞). 쓰면 위의 시작 · 끝 날짜는 쓰지 않습니다. 기준(수정 · 생성 · 변경)은 위에서 고른 것을 씁니다.":
+      "Counted from the moment the scan starts; a repeating scan counts again from each run's start (e.g. 'older than 90 days' = before 90 days prior to that start). When set, the start/end dates above are not used. The time basis (modified · created · changed) is the one chosen above.",
+    "— 선택 · 이름 · 기간 · 크기 · 소유자로 ·": "— optional · by name · period · size · owner ·",
+    "그 기본 찾기는": "That default find covers only files modified more than",
+    "일보다 오래전에 수정된 파일만(0 = 기간 없음)": "days ago (0 = no period)",
+    "스캔을 시작할 때마다 그때부터 셉니다(예: 90 → 매주 예약 스캔이 그날의 90일 전보다 앞의 파일). 기본 이름을 비우고 날수만 적으면 이름과 상관없이 그 기간의 모든 파일을 찾습니다.":
+      "Counted from each scan's start (e.g. 90 → a weekly scheduled scan finds files from before 90 days prior to that day). Leave the default names empty and set only days to find every file in that period regardless of name.",
+    "크기로": "By size", "이상(이 크기도 넣음)": "At least (inclusive)", "이하(이 크기도 넣음)": "At most (inclusive)",
+    "파일 하나의 크기(1 KB = 1024 바이트). 한쪽만 적어도 됩니다. 비우면 크기는 따지지 않습니다.":
+      "Size of a single file (1 KB = 1024 bytes). One side is enough. Leave empty to ignore size.",
+    "소유자로": "By owner",
+    "사용자 이름이나 uid 숫자 — 쉼표로 나눠 여러 명(비우면 소유자는 따지지 않습니다)":
+      "User names or uid numbers — separate several with commas (leave empty to ignore owner)",
+    "NAS 의 파일은": "Files on the NAS are compared by", "uid 숫자": "uid number",
+    "로 견줍니다. 이름은 이 서버의 사용자 목록으로 숫자로 바꾸므로, 이 서버와 NAS 의 사용자가 다르면 uid 숫자로 적으세요.":
+      ". Names are converted using this server's user list, so if this server and the NAS have different users, enter uid numbers.",
+    "조건을 고쳐 주세요": "Please fix the conditions",
+    "찾지 않습니다 — 이름 · 기간 · 크기 · 소유자 중 하나를 적으면 찾기를 함께 합니다": "Not finding — fill in a name, period, size or owner to find files during the scan",
+    "크기는 0 이상의 숫자로 적어 주세요.": "Enter the size as a number of 0 or more.",
+    "크기의 ‘이상’이 ‘이하’보다 큽니다 — 고쳐야 스캔을 시작할 수 있습니다.": "The size 'at least' is larger than 'at most' — fix it to start the scan.",
+    "상대 기간의 날수를 1~36500 사이의 정수로 적어 주세요.": "Enter the number of days as a whole number from 1 to 36500.",
+    "제외할 이름만 적혀 있습니다 — 찾을 이름이나 기간 · 크기 · 소유자를 함께 적어야 찾습니다.":
+      "Only names to exclude are filled in — add a name, period, size or owner to find anything.",
+    "이름 없이 기간 · 크기 · 소유자만으로 찾으면 맞는 파일이 아주 많을 수 있습니다. 목록은 폴더별 묶음으로 먼저 보여 주고, 이 목록으로는 스캔 경로 전체를 한 번에 지울 수 없습니다(폴더를 골라서 합니다).":
+      "Finding by period · size · owner without a name can match very many files. The list is shown grouped by folder first, and this list cannot delete the whole scan path at once (pick folders instead).",
     // 포탈 '현황' 용량 소진 예측(2.22.0)
     "용량 소진 예측": "Capacity runway forecast",
     "— 가장 먼저 찰 곳부터 · 각 엣지가 완료 스캔 기록으로 계산한 값": "— soonest to fill first · computed by each edge from its completed scans",
@@ -707,7 +738,7 @@
     "▶ 찾고 바로 지우기 시작": "▶ Start find & delete", "🗑 찾으면 바로 지우기": "🗑 Delete as soon as found",
     // 2.19.0 찾기만
     "찾기만 — 용량·폴더 집계 없이 파일만 빨리 찾기": "Find only — just find files fast, without usage or folder totals",
-    "디렉터리 사용량·파일 크기 합계 같은 다른 집계를 모두 빼고, 이름(또는 기간)이 맞은 파일만 확인합니다.": "Skips everything else (directory usage, file size totals) and checks only the files whose name (or period) matches.",
+    "디렉터리 사용량·파일 크기 합계 같은 다른 집계를 모두 빼고, 이름(또는 기간 · 크기 · 소유자)이 맞은 파일만 확인합니다.": "Skips everything else (directory usage, file size totals) and checks only the files whose name (or period · size · owner) matches.",
     "찾은 목록 보기·내려받기·지우기는 그대로 됩니다. 이 스캔으로는 용량·디렉터리 분석을 볼 수 없습니다.": "Viewing, downloading and deleting the found list work as usual. This scan has no usage or directory analysis.",
     "개발 서버(로컬 디스크)에서 같은 찾기가 약 3배 빨랐습니다 — NAS 에서는 재지 못했습니다.": "On the dev server (local disk) the same find was about 3x faster — not measured on a NAS.",
     "▶ 파일만 찾기 시작": "▶ Start find only", "찾기 끝남": "Find done", "세지 않음(찾기만)": "Not counted (find only)",

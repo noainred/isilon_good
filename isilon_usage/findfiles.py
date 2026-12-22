@@ -32,6 +32,7 @@
 
 import gzip
 import json
+import math
 import os
 import re
 import stat as _stat
@@ -62,6 +63,12 @@ BASIS_KO = {"m": "수정된", "b": "생성된", "mb": "수정되었거나 생성
 EXTRA_KO = {"b": "생성된 시각", "mb": "생성된 시각", "c": "변경된 시각"}   # 목록에 함께 적는 둘째 시각의 이름
 MAX_EPOCH = 10 ** 11             # 기간 시각의 상한(초) — 그 너머는 잘못 적은 값으로 본다
 MAX_EXCLUDES = 64                # 제외할 이름 수(2.12.0)
+# 찾기 조건 확장(2.23.0) — 상대 기간 · 크기 · 소유자
+REL_KEYS = ("older_days", "newer_days")   # 상대 기간: N일보다 오래된 · 최근 N일 안에(스캔을 시작할 때마다 그때부터 센다)
+REL_DAYS_MAX = 36500             # 상대 기간 날수 상한(100년)
+SIZE_MAX = (1 << 63) - 1         # 크기 조건 상한(바이트)
+MAX_OWNERS = 64                  # 소유자 조건의 수
+UID_MAX = (1 << 32) - 1
 
 # 확장자별 합계(2.12.0) — 찾은 파일을 확장자로 묶어 수·바이트를 함께 남긴다(화면의 '확장자별').
 EXT_MAX_LEN = 12                 # 마지막 점 뒤가 이보다 길면 확장자로 보지 않는다(이름의 일부)
@@ -105,17 +112,46 @@ class _Budget(Exception):
 
 # ---------------------------------------------------------------- 찾는 이름
 
-def normalize_period(raw):
+def _rel_of(raw):
+    """기간의 상대 조건(2.23.0) → ({"older_days": N} 또는 {"newer_days": N} 또는 None, 오류 문장 또는 None)."""
+    rel = raw.get("rel") if isinstance(raw.get("rel"), dict) else raw
+    got = [(k, rel.get(k)) for k in REL_KEYS if rel.get(k) not in (None, "")]
+    if not got:
+        return None, None
+    if len(got) > 1:
+        return None, "상대 기간은 ‘N일보다 오래된’과 ‘최근 N일 안에’ 중 하나만 적습니다"
+    k, v = got[0]
+    if isinstance(v, bool) or not isinstance(v, int) or not (1 <= v <= REL_DAYS_MAX):
+        return None, "상대 기간의 날수는 1~%d 사이의 정수여야 합니다" % REL_DAYS_MAX
+    return {k: v}, None
+
+
+def normalize_period(raw, resolve: bool = True, now=None):
     """기간 조건을 정리한다 → (period 또는 None, 오류 문장 또는 None).
 
     raw: {"basis": "m"(수정된 시각, 기본) | "b"(생성된 시각) | "mb"(수정 또는 생성 — 하나라도) | "c"(변경된 시각),
-          "start": 시작(epoch 초 — 없으면 제한 없음), "end": 끝(epoch 초 — 그 초까지 넣는다. 없으면 제한 없음)}.
+          "start": 시작(epoch 초 — 없으면 제한 없음), "end": 끝(epoch 초 — 그 초까지 넣는다. 없으면 제한 없음),
+          "older_days" | "newer_days": 상대 기간(2.23.0 — N일보다 오래된 · 최근 N일 안에. 적으면 시작·끝은 쓰지 않는다)}.
+    상대 기간은 resolve 이면(스캔을 시작할 때 — normalize_spec) 지금(now)부터 세어 시작·끝을 새로 정하고, 저장된 조건을
+    읽을 때(resolve=False — 워커 · 화면 · 재개)는 그때 정한 시작·끝을 그대로 쓴다(스캔 도중에 기준이 움직이지 않게).
+    결과에는 {"rel": {...}} 로 남겨 반복 · 예약 스캔이 다음 회차에 다시 센다.
     시작·끝이 둘 다 없으면 기간 조건이 없는 것이다 → (None, None).
     """
     if raw is None or raw is False or raw == {} or raw == "":
         return None, None
     if not isinstance(raw, dict):
         return None, "기간 조건이 올바르지 않습니다"
+    rel, rerr = _rel_of(raw)
+    if rerr:
+        return None, rerr
+    if rel is not None and (resolve or (raw.get("start") is None and raw.get("end") is None)):
+        basis = raw.get("basis") or "m"
+        if basis not in BASES:
+            return None, "기간의 기준(수정·생성·변경)이 올바르지 않습니다"
+        t = int(time.time() if now is None else now)
+        if "older_days" in rel:             # N일보다 오래된 = 지금-N일 보다 앞(그 초는 넣지 않는다 — 끝은 그 초까지 넣으므로 -1)
+            return {"basis": basis, "start": None, "end": t - rel["older_days"] * 86400 - 1, "rel": rel}, None
+        return {"basis": basis, "start": t - rel["newer_days"] * 86400, "end": None, "rel": rel}, None
     vals = []
     for key in ("start", "end"):
         v = raw.get(key)
@@ -133,17 +169,119 @@ def normalize_period(raw):
         return None, "기간의 기준(수정·생성·변경)이 올바르지 않습니다"
     if start is not None and end is not None and start > end:
         return None, "기간의 시작이 끝보다 늦습니다"
-    return {"basis": basis, "start": start, "end": end}, None
+    out = {"basis": basis, "start": start, "end": end}
+    if rel is not None:
+        out["rel"] = rel
+    return out, None
 
 
 def _period_of(spec):
-    """저장돼 있던 조건(spec.json·스캔 기록)의 기간 — 읽지 못하는 값은 없는 것으로 본다."""
-    p, err = normalize_period(spec.get("period") if isinstance(spec, dict) else None)
+    """저장돼 있던 조건(spec.json·스캔 기록)의 기간 — 읽지 못하는 값은 없는 것으로 본다.
+    상대 기간은 그 스캔을 시작할 때 정한 시작·끝을 그대로 쓴다(다시 세지 않는다)."""
+    p, err = normalize_period(spec.get("period") if isinstance(spec, dict) else None, resolve=False)
     return None if err else p
 
 
+def normalize_size(raw):
+    """크기 조건(2.23.0) → ({"min": 바이트 또는 None, "max": 바이트 또는 None} 또는 None, 오류 문장 또는 None).
+    둘 다 그 크기를 넣는다(이상 · 이하). 둘 다 비면 크기 조건이 없는 것이다."""
+    if raw is None or raw is False or raw == {} or raw == "":
+        return None, None
+    if not isinstance(raw, dict):
+        return None, "크기 조건이 올바르지 않습니다"
+    vals = []
+    for k in ("min", "max"):
+        v = raw.get(k)
+        if v is None or v == "":
+            vals.append(None)
+            continue
+        if isinstance(v, bool) or not isinstance(v, int) or not (0 <= v <= SIZE_MAX):
+            return None, "크기는 0 이상의 정수(바이트)여야 합니다"
+        vals.append(int(v))
+    lo, hi = vals
+    if lo is None and hi is None:
+        return None, None
+    if lo is not None and hi is not None and lo > hi:
+        return None, "크기의 ‘이상’이 ‘이하’보다 큽니다"
+    return {"min": lo, "max": hi}, None
+
+
+def _uid_of_name(name):
+    """사용자 이름 → uid(이 서버의 사용자 목록 — /etc/passwd · LDAP 등 NSS). 없으면 None."""
+    try:
+        import pwd
+        return pwd.getpwnam(name).pw_uid
+    except (ImportError, KeyError, OSError):
+        return None
+
+
+def normalize_owner(raw):
+    """소유자 조건(2.23.0) → ({"uids": [uid…], "names": [적은 글…]} 또는 None, 오류 문장 또는 None).
+
+    raw: 사용자 이름 · uid 숫자의 목록(또는 쉼표 · 줄바꿈으로 나눈 글), 또는 저장된 {"uids", "names"}.
+    이름은 이 서버의 사용자 목록으로 uid 로 바꾼다 — NAS 의 파일은 uid 숫자로 견주므로, 이 서버와 NAS 의 uid 가 다르면
+    숫자로 적어야 한다(화면 안내). 저장된 조건(uids 가 있는 dict)은 다시 바꾸지 않는다(반복 · 예약 스캔이 이름 조회 실패로
+    멈추지 않게)."""
+    if raw is None or raw is False or raw == "" or raw == [] or raw == {}:
+        return None, None
+    if isinstance(raw, dict):
+        uids, names = raw.get("uids"), raw.get("names")
+        if (not isinstance(uids, list) or not uids or len(uids) > MAX_OWNERS
+                or any(isinstance(u, bool) or not isinstance(u, int) or not (0 <= u <= UID_MAX) for u in uids)):
+            return None, "소유자 조건이 올바르지 않습니다"
+        names = [str(x)[:64] for x in names][:MAX_OWNERS] if isinstance(names, list) else [str(u) for u in uids]
+        return {"uids": sorted(set(uids)), "names": names}, None
+    if isinstance(raw, str):
+        raw = re.split(r"[,\n]", raw)
+    if not isinstance(raw, (list, tuple)):
+        return None, "소유자 목록이 올바르지 않습니다"
+    uids, names = [], []
+    for x in raw:
+        if isinstance(x, bool) or not isinstance(x, (str, int)):
+            return None, "소유자 목록이 올바르지 않습니다"
+        t = str(x).strip()
+        if not t:
+            continue
+        if t.isdigit():
+            u = int(t)
+            if u > UID_MAX:
+                return None, "uid 가 너무 큽니다: %s" % t[:20]
+        else:
+            if len(t) > 64 or "/" in t or ":" in t or "\x00" in t:
+                return None, "소유자 이름이 올바르지 않습니다: %s" % t[:30]
+            u = _uid_of_name(t)
+            if u is None:
+                return None, ("이 서버에서 사용자 ‘%s’ 를 찾지 못했습니다 — uid 숫자로 적어 주세요"
+                              "(NAS 의 파일은 uid 숫자로 견줍니다)" % t)
+        if t not in names:
+            names.append(t)
+        if u not in uids:
+            uids.append(u)
+    if not uids:
+        return None, None
+    if len(names) > MAX_OWNERS:
+        return None, "소유자는 %d명까지 적을 수 있습니다" % MAX_OWNERS
+    return {"uids": sorted(uids), "names": names}, None
+
+
+def size_of(spec):
+    """저장된 조건의 크기 조건(2.23.0) — 없거나 읽지 못하면 None."""
+    s, err = normalize_size(spec.get("size") if isinstance(spec, dict) else None)
+    return None if err else s
+
+
+def owner_of(spec):
+    """저장된 조건의 소유자 조건(2.23.0) — 없거나 읽지 못하면 None(이름을 다시 조회하지 않는다)."""
+    o = spec.get("owner") if isinstance(spec, dict) else None
+    if not isinstance(o, dict):
+        return None
+    o, err = normalize_owner(o)
+    return None if err else o
+
+
 def period_only(spec) -> bool:
-    """이름 없이 기간만으로 찾은 조건인가(찾는 이름이 '모든 이름' 하나뿐 — 이름으로는 아무것도 거르지 않는다)."""
+    """이름 없이 찾은 조건인가(찾는 이름이 '모든 이름' 하나뿐 — 기간 · 크기 · 소유자만으로 찾았다. 이름으로는 아무것도
+    거르지 않는다). 이름은 2.5.0(기간만) 때의 것을 그대로 쓴다."""
     return bool(isinstance(spec, dict) and [str(x) for x in (spec.get("patterns") or [])] == [ALL_NAMES])
 
 
@@ -172,7 +310,7 @@ COUNT_ONLY_WHY = ("목록 없이 수·용량만 센 스캔입니다 — 파일�
                   "목록이 필요하면 ‘목록으로 저장’으로 다시 스캔하세요.")
 
 
-BULK_ROOT_WHY = ("이름 없이 기간만으로 찾은 목록입니다 — 스캔 경로 전체를 한 번에 지우거나 지우기 스크립트로 내려받을 수 없습니다. "
+BULK_ROOT_WHY = ("이름 없이 기간 · 크기 · 소유자만으로 찾은 목록입니다 — 스캔 경로 전체를 한 번에 지우거나 지우기 스크립트로 내려받을 수 없습니다. "
                  "폴더를 하나 골라 그 아래만 하거나, 목록에서 골라서 하세요.")
 
 
@@ -193,11 +331,56 @@ def spec_text(spec) -> str:
     """찾는 조건을 한 줄로(기록·스크립트 머리말) — 예: '이름 3개 · 2026-12-01 00:00:00 이후에 수정된 · 제외할 이름 2개'."""
     if not isinstance(spec, dict):
         return ""
-    per = _period_of(spec)
     names = "모든 이름" if period_only(spec) else "이름 %d개" % len(spec.get("patterns") or [])
     ex = exclude_of(spec)
-    return (names + ((" · " + period_text(per)) if per else "") + ((" · 제외할 이름 %d개" % len(ex)) if ex else "")
+    return (names + extra_cond_text(spec) + ((" · 제외할 이름 %d개" % len(ex)) if ex else "")
             + (" · 목록 없이 수·용량만" if count_only(spec) else ""))
+
+
+def extra_cond_text(spec) -> str:
+    """이름 밖의 조건(기간 · 크기 · 소유자)을 ' · ' 로 이은 글(앞에 ' · ' 를 붙인다) — 없으면 빈 글. 스크립트 머리말 ·
+    기록 · 알림이 같은 글을 쓴다(2.23.0)."""
+    if not isinstance(spec, dict):
+        return ""
+    out = []
+    per = _period_of(spec)
+    if per:
+        out.append(period_text(per))
+    sz = size_of(spec)
+    if sz:
+        out.append(size_text(sz))
+    ow = owner_of(spec)
+    if ow:
+        out.append(owner_text(ow))
+    return "".join(" · " + x for x in out)
+
+
+def human_size(n) -> str:
+    """바이트 → '1.5 GB'(1024 단위). 소수 한 자리에서 반올림(.x5 는 올림), 딱 떨어지면 소수 없이.
+    엣지 화면(condBytes) · 포탈 화면(condBytes)과 같은 규칙 · 같은 연산이라 세 곳의 글이 같다(시험이 견준다)."""
+    units = ("B", "KB", "MB", "GB", "TB", "PB")
+    v, u = float(n), 0
+    while v >= 1024 and u < len(units) - 1:
+        v /= 1024.0
+        u += 1
+    if u == 0:
+        return "%d B" % int(n)
+    q = math.floor(v * 10 + 0.5) / 10.0
+    return ("%d %s" % (q, units[u])) if q == int(q) else ("%.1f %s" % (q, units[u]))
+
+
+def size_text(sz) -> str:
+    """크기 조건 → '크기 1 GB 이상' · '크기 10 MB ~ 1 GB' · '크기 100 KB 이하'(정확한 바이트는 기록에)."""
+    lo, hi = sz.get("min"), sz.get("max")
+    if lo is not None and hi is not None:
+        return "크기 %s ~ %s" % (human_size(lo), human_size(hi))
+    return ("크기 %s 이상" % human_size(lo)) if lo is not None else ("크기 %s 이하" % human_size(hi))
+
+
+def owner_text(ow) -> str:
+    """소유자 조건 → '소유자 alice, 1001' (많으면 앞 3개 + 'N명')."""
+    names = ow.get("names") or [str(u) for u in ow.get("uids") or []]
+    return "소유자 " + ", ".join(names[:3]) + ((" 외 %d명" % (len(names) - 3)) if len(names) > 3 else "")
 
 
 def pattern_label(p) -> str:
@@ -206,9 +389,16 @@ def pattern_label(p) -> str:
 
 
 def period_text(period) -> str:
-    """기간 조건을 한 줄로(기록·안내용, 이 서버의 시각으로) — 예: '2026-12-01 00:00:00 ~ 2026-12-03 06:00:59 사이에 수정된'."""
+    """기간 조건을 한 줄로(기록·안내용, 이 서버의 시각으로) — 예: '2026-12-01 00:00:00 ~ 2026-12-03 06:00:59 사이에 수정된'.
+    상대 기간(2.23.0)은 '30일보다 오래전에 수정된(2026-11-22 14:00:00 이전)'."""
     if not period:
         return ""
+    rel = period.get("rel") if isinstance(period.get("rel"), dict) else None
+    basis = BASIS_KO.get(period.get("basis"), "수정된")
+    if rel and rel.get("older_days") and period.get("end") is not None:
+        return "%d일보다 오래전에 %s(%s 이전)" % (rel["older_days"], basis, when_text(period["end"]))
+    if rel and rel.get("newer_days") and period.get("start") is not None:
+        return "최근 %d일 안에 %s(%s 이후)" % (rel["newer_days"], basis, when_text(period["start"]))
     s, e = period.get("start"), period.get("end")
     if s is not None and e is not None:
         rng = "%s ~ %s 사이에" % (when_text(s), when_text(e))
@@ -226,9 +416,11 @@ def normalize_spec(raw):
           "mode": "exact"(이름 전체) | "contains"(이름에 들어 있음), "period": 기간 조건(normalize_period, 없어도 된다),
           "list": False 면 목록 없이 수·용량만 센다(2.7.0 — 파일마다의 줄을 쓰지 않고 폴더별 합계만 남긴다),
           "exclude": [제외할 이름…] 또는 줄바꿈으로 나눈 문자열(2.12.0 — 조건에 맞아도 이 이름에 맞으면 찾지 않는다.
-          언제나 이름 전체로 견주고 대소문자는 구분하지 않는다 — "case" 는 찾을 이름에만 쓴다)}.
-    이름과 기간을 둘 다 주면 둘 다 맞는 파일만 찾는다. 기간만 주면 이름과 상관없이 찾는다(찾는 이름 = ``*`` 하나).
-    찾을 이름도 기간도 없으면 (None, None) — 제외할 이름만 적었으면 오류(무엇을 찾을지가 없다).
+          언제나 이름 전체로 견주고 대소문자는 구분하지 않는다 — "case" 는 찾을 이름에만 쓴다),
+          "size": {"min", "max"}(2.23.0 — 바이트, 그 크기를 넣는다), "owner": [사용자 이름 · uid…](2.23.0)}.
+    이름 · 기간 · 크기 · 소유자를 함께 주면 모두 맞는 파일만 찾는다. 이름 없이 다른 조건만 주면 이름과 상관없이 찾는다
+    (찾는 이름 = ``*`` 하나). 상대 기간은 여기서(스캔을 시작할 때) 지금부터 세어 시작·끝을 정한다.
+    찾을 조건이 하나도 없으면 (None, None) — 제외할 이름만 적었으면 오류(무엇을 찾을지가 없다).
     """
     if not raw:
         return None, None
@@ -237,6 +429,13 @@ def normalize_spec(raw):
     period, perr = normalize_period(raw.get("period"))
     if perr:
         return None, perr
+    size, serr = normalize_size(raw.get("size"))
+    if serr:
+        return None, serr
+    owner, oerr = normalize_owner(raw.get("owner"))
+    if oerr:
+        return None, oerr
+    other = period is not None or size is not None or owner is not None   # 이름 밖의 조건이 있는가
     pats = raw.get("patterns")
     if isinstance(pats, str):
         pats = pats.split("\n")
@@ -258,9 +457,9 @@ def normalize_spec(raw):
             return None, "찾을 이름에는 / 를 쓸 수 없습니다 — 경로가 아니라 파일 이름만 적습니다: %s" % p
         lit = p.replace("*", "").replace("?", "")
         if not lit and "*" in p:
-            if period is None:
-                return None, "모든 파일에 맞는 이름(%s)은 쓸 수 없습니다 — 기간 조건과 함께라면 쓸 수 있습니다" % p
-            out = [ALL_NAMES]               # 기간과 함께면 '모든 이름' — 다른 이름은 뜻이 없으므로 이것 하나로 둔다
+            if not other:
+                return None, "모든 파일에 맞는 이름(%s)은 쓸 수 없습니다 — 기간 · 크기 · 소유자 조건과 함께라면 쓸 수 있습니다" % p
+            out = [ALL_NAMES]               # 다른 조건과 함께면 '모든 이름' — 다른 이름은 뜻이 없으므로 이것 하나로 둔다
             break
         if mode == "contains" and len(lit) < 2:
             return None, "‘이름에 들어 있을 때’는 글자를 2자 이상 적어야 합니다: %s" % p
@@ -270,9 +469,9 @@ def normalize_spec(raw):
     if xerr:
         return None, xerr
     if not out:
-        if period is None:
+        if not other:
             if excl:
-                return None, "제외할 이름만으로는 찾을 수 없습니다 — 찾을 이름이나 기간을 함께 적어 주세요"
+                return None, "제외할 이름만으로는 찾을 수 없습니다 — 찾을 이름이나 기간 · 크기 · 소유자를 함께 적어 주세요"
             return None, None
         out = [ALL_NAMES]
     if len(out) > MAX_PATTERNS:
@@ -282,6 +481,10 @@ def normalize_spec(raw):
     spec = {"patterns": out, "case": raw.get("case", True) is not False, "mode": mode}
     if period is not None:
         spec["period"] = period
+    if size is not None:                    # 크기 · 소유자(2.23.0) — 적었을 때만 적는다(예전 조건과 같은 모양)
+        spec["size"] = size
+    if owner is not None:
+        spec["owner"] = owner
     if raw.get("list") is False:            # 목록 없이 수·용량만(2.7.0) — 켰을 때만 적는다(예전 조건과 같은 모양)
         spec["list"] = False
     if excl:                                # 제외할 이름(2.12.0) — 적었을 때만 적는다(예전 조건과 같은 모양)
@@ -606,6 +809,27 @@ def time_filter(period):
     return fn
 
 
+def file_filter(spec):
+    """이름 밖의 조건(기간 · 크기 · 소유자, 2.23.0) → 함수 (경로, os.stat 결과) → 맞으면 '목록에 함께 적을 둘째 시각'
+    (없으면 -1), 안 맞으면 None. 조건이 없으면 None(부르는 쪽이 이름만 견준다 — 스캐너는 이름이 맞은 파일에만 부른다).
+    싼 것부터 본다: 소유자(uid) · 크기는 스캔이 이미 읽은 stat 값, 기간의 생성 시각만 파일마다 한 번 더 묻는다."""
+    tf = time_filter(_period_of(spec))
+    sz, ow = size_of(spec), owner_of(spec)
+    if sz is None and ow is None:
+        return tf
+    lo = sz["min"] if (sz and sz["min"] is not None) else -1
+    hi = sz["max"] if (sz and sz["max"] is not None) else _FAR
+    uids = frozenset(ow["uids"]) if ow else None
+
+    def fn(path, st):
+        if uids is not None and st.st_uid not in uids:
+            return None
+        if not (lo <= st.st_size <= hi):
+            return None
+        return tf(path, st) if tf is not None else -1
+    return fn
+
+
 class UnitWriter:
     """작업 단위 하나에서 찾은 파일을 조각 파일로 쓴다(워커 프로세스 안, 스레드 여럿이 함께 써도 된다).
 
@@ -617,7 +841,7 @@ class UnitWriter:
 
     def __init__(self, spec, part: str, unit_path: str) -> None:
         self.match = cached_matcher(spec)
-        self.when = time_filter(_period_of(spec))      # 기간 조건(없으면 None) — 이름이 맞은 파일에만 부른다
+        self.when = file_filter(spec)                  # 기간 · 크기 · 소유자(없으면 None) — 이름이 맞은 파일에만 부른다
         self.nolist = count_only(spec)                 # 목록 없이 수·용량만 — 폴더 머리줄(이름별 수·바이트)만 쓴다
         self.dir = spec["dir"]
         self.part = part
@@ -859,6 +1083,9 @@ class Collector:
         per = _period_of(spec)
         if per is not None:
             out["period"] = per
+        for k, v in (("size", size_of(spec)), ("owner", owner_of(spec))):   # 2.23.0 — 재개도 처음 조건으로
+            if v is not None:
+                out[k] = v
         if count_only(spec):
             out["list"] = False
         ex = exclude_of(spec)
@@ -1071,7 +1298,8 @@ class Collector:
 
     def summary(self) -> dict:
         return {"patterns": list(self.spec["patterns"]), "case": self.spec["case"], "mode": self.spec["mode"],
-                "period": self.spec.get("period"), "list": not count_only(self.spec),
+                "period": self.spec.get("period"), "size": size_of(self.spec), "owner": owner_of(self.spec),
+                "list": not count_only(self.spec),
                 "exclude": exclude_of(self.spec), "dir": self.dir, "n": list(self.n), "b": list(self.b), "total": sum(self.n),
                 "bytes": sum(self.b), "parts": self.parts, "err": self.err, "lost": self.lost,
                 "per_top": [{"path": k_, "n": v[0], "b": v[1]} for k_, v in sorted(self.per_top.items())]}
@@ -1209,8 +1437,8 @@ def read_summary(found_dir: str):
         lost += e["x"]
         err = err or e["e"]
     return {"patterns": spec["patterns"], "case": spec.get("case", True), "mode": spec.get("mode", "exact"),
-            "period": _period_of(spec), "list": not count_only(spec), "exclude": exclude_of(spec),
-            "dir": found_dir, "n": n, "b": b, "total": sum(n), "bytes": sum(b), "parts": parts, "err": err,
+            "period": _period_of(spec), "size": size_of(spec), "owner": owner_of(spec),
+            "list": not count_only(spec), "exclude": exclude_of(spec), "dir": found_dir, "n": n, "b": b, "total": sum(n), "bytes": sum(b), "parts": parts, "err": err,
             "lost": lost, "complete": False}
 
 

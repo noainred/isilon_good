@@ -551,7 +551,9 @@ def find_info(s) -> Optional[dict]:
     """스캔 행(dict)의 파일 찾기 요약 — 화면·포털이 쓰는 단일 소스. 찾기를 하지 않은 스캔이면 None.
     {"patterns", "case", "mode", "dir", "n"(이름별 찾은 수), "total", "bytes", "parts", "err", "ok", "complete",
      "lost"(찾았지만 저장 오류로 목록에 남기지 못한 수),
-     "period"(기간 조건 {"basis", "start", "end"} 또는 None — 2.5.0), "period_only"(이름 없이 기간만으로 찾았는가),
+     "period"(기간 조건 {"basis", "start", "end"[, "rel"]} 또는 None — 2.5.0 · 상대 기간 2.23.0),
+     "period_only"(이름 없이 찾았는가 — 기간 · 크기 · 소유자만), "size"({"min", "max"} 또는 None — 2.23.0),
+     "owner"({"uids", "names"} 또는 None — 2.23.0), "cond_text"(이름 밖의 조건 한 줄),
      "count_only"(목록 없이 수·용량만 센 스캔인가 — 2.7.0), "exclude"(제외할 이름 목록 — 2.12.0, 없으면 빈 목록),
      "find_only"(찾기만 — 용량을 세지 않은 스캔인가, 2.19.0),
      "delete_after"(찾으면 바로 지우기로 시작했으면 {"at", "max", "result": {"state", "reason", "count", "at"} 또는 None},
@@ -581,6 +583,8 @@ def find_info(s) -> Optional[dict]:
             "n": n, "total": sum(n), "bytes": _i(st.get("bytes")), "parts": _i(st.get("parts")),
             "lost": max(0, _i(st.get("lost"))),
             "period": _ff._period_of(spec), "period_only": _ff.period_only(spec),
+            "size": _ff.size_of(spec), "owner": _ff.owner_of(spec),   # 크기 · 소유자(2.23.0) — 없으면 None
+            "cond_text": _ff.extra_cond_text(spec)[3:],   # 이름 밖의 조건 한 줄(이 엣지의 시각 — 포탈 · 알림이 같은 글)
             "count_only": _ff.count_only(spec),     # 목록 없이 수·용량만 센 스캔(2.7.0)
             "exclude": excl,                        # 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다
             "find_only": bool(opt.get("only") is True),   # 찾기만(2.19.0) — 용량 · 폴더 집계 없이 파일만 찾았다

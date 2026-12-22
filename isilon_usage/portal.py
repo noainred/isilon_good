@@ -556,7 +556,34 @@ def _sanitize_period(per):
             return None
         else:
             out[k] = int(v)
+    rel = per.get("rel")                    # 상대 기간(2.23.0) — 'N일보다 오래된 · 최근 N일 안에'
+    if isinstance(rel, dict) and len(rel) == 1:
+        (rk, rv), = rel.items()
+        if rk in ("older_days", "newer_days") and type(rv) is int and 1 <= rv <= 36500:
+            out["rel"] = {rk: rv}
     return out if (out["start"] is not None or out["end"] is not None) else None
+
+
+def _sanitize_size(sz):
+    """엣지가 보낸 크기 조건(2.23.0) → {"min", "max"}(바이트 또는 None) 또는 None."""
+    if not isinstance(sz, dict):
+        return None
+    out = {}
+    for k in ("min", "max"):
+        v = sz.get(k)
+        out[k] = v if (type(v) is int and 0 <= v < (1 << 63)) else None
+    return out if (out["min"] is not None or out["max"] is not None) else None
+
+
+def _sanitize_owner(ow):
+    """엣지가 보낸 소유자 조건(2.23.0) → {"uids", "names"} 또는 None."""
+    if not isinstance(ow, dict) or not isinstance(ow.get("uids"), list):
+        return None
+    uids = [u for u in ow["uids"] if type(u) is int and 0 <= u < (1 << 32)][:64]
+    if not uids:
+        return None
+    names = ow.get("names") if isinstance(ow.get("names"), list) else []
+    return {"uids": uids, "names": [str(x)[:64] for x in names][:64] or [str(u) for u in uids]}
 
 
 def _sanitize_find(fi):
@@ -575,6 +602,9 @@ def _sanitize_find(fi):
             "case": fi.get("case", True) is not False,
             "mode": "contains" if fi.get("mode") == "contains" else "exact",
             "period": _sanitize_period(fi.get("period")),   # 기간 조건(2.5.0) — 구버전 엣지는 없음(None)
+            "size": _sanitize_size(fi.get("size")),         # 크기 · 소유자(2.23.0) — 구버전 엣지는 없음(None)
+            "owner": _sanitize_owner(fi.get("owner")),
+            "cond_text": _short(fi.get("cond_text"), 300),  # 이름 밖의 조건 한 줄(엣지가 만든 글 — 엣지의 시각)
             "count_only": fi.get("count_only") is True,     # 목록 없이 수·용량만(2.7.0) — 구버전 엣지는 없음(False)
             # 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다. 구버전 엣지는 없음(빈 목록)
             "exclude": ([x[:FIND_PAT_LEN] for x in fi["exclude"] if isinstance(x, str) and x][:FIND_EXCL_MAX]
@@ -3590,6 +3620,7 @@ class PortalController:
                           "finished_at": _ts(rt.get("finished_at")), "updated_at": _ts(rt.get("updated_at")),
                           "patterns": fi["patterns"], "n": fi["n"], "case": fi["case"], "mode": fi["mode"],
                           "period": fi.get("period"),
+                          "size": fi.get("size"), "owner": fi.get("owner"),   # 크기 · 소유자(2.23.0)
                           "count_only": bool(fi.get("count_only")),
                           "exclude": list(fi.get("exclude") or []),
                           "found": fi["total"], "found_bytes": fi["bytes"], "deleted": fi.get("deleted"),
