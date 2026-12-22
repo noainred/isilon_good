@@ -2137,6 +2137,11 @@ class ScanController:
                 return {"ok": False, "_status": 400, "reason": "%s 는 참/거짓이어야 합니다" % _k}
         if "find_mode" in new and new.get("find_mode") not in ("exact", "contains"):
             return {"ok": False, "_status": 400, "reason": "find_mode 는 exact 또는 contains 여야 합니다"}
+        if "find_older_days" in new:        # 기본 찾기의 'N일보다 오래된'(2.23.0) — 0 = 기간 없음
+            _od = new.get("find_older_days")
+            if not (isinstance(_od, int) and not isinstance(_od, bool) and 0 <= _od <= findmod.REL_DAYS_MAX):
+                return {"ok": False, "_status": 400,
+                        "reason": "기본 찾기의 날수는 0~%d 사이의 정수로 적어 주세요(0 = 기간 없음)" % findmod.REL_DAYS_MAX}
         find_dir_note = None
         if "find_dir" in new:              # 찾은 목록 저장 폴더: 절대 경로 + 실제로 쓸 수 있는지
             _fd = new.get("find_dir")
@@ -2924,9 +2929,12 @@ class ScanController:
         find_arg = find
         find_from_settings = False
         if find is None:
-            if self.settings.get("find_auto") and self.settings.get("find_patterns"):
-                find = {"patterns": self.settings.get("find_patterns"),
+            _od = int(self.settings.get("find_older_days") or 0)
+            if self.settings.get("find_auto") and (self.settings.get("find_patterns") or _od):
+                find = {"patterns": self.settings.get("find_patterns") or [],
                         "case": self.settings.get("find_case", True), "mode": self.settings.get("find_mode")}
+                if _od:                     # 'N일보다 오래된'(2.23.0) — 이 스캔을 시작하는 지금부터 센다(반복은 회차마다 다시)
+                    find["period"] = {"basis": "m", "older_days": _od}
                 if self.settings.get("find_count_only"):     # 예약·포털·반복 스캔의 기본 찾기도 목록 없이 수·용량만(2.7.0)
                     find["list"] = False
                 find_from_settings = True
@@ -4530,7 +4538,7 @@ class ScanController:
         names = [{"name": findmod.pattern_label(pats[i]), "n": int(n[i]) if i < len(n) else 0,
                   "bytes": nb[i] if nb is not None else None} for i in order[:self.FIND_NOTICE_NAMES]]
         cond = findmod.spec_text({"patterns": pats, "period": fi.get("period"), "list": not fi.get("count_only"),
-                                  "exclude": fi.get("exclude")})
+                                  "exclude": fi.get("exclude"), "size": fi.get("size"), "owner": fi.get("owner")})
         total, nbytes, complete = int(fi.get("total") or 0), int(fi.get("bytes") or 0), bool(fi.get("complete"))
         return {"condition": cond, "total": total, "bytes": nbytes,
                 "text": "찾은 파일 %s개(%s%s) · %s" % ("{:,}".format(total), _human_bytes(nbytes),
@@ -6484,6 +6492,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             "finished_at": r.get("finished_at"), "total": fi["total"],
                             "complete": fi["complete"], "patterns": fi["patterns"],
                             "period": fi.get("period"), "period_only": bool(fi.get("period_only")),
+                            "size": fi.get("size"), "owner": fi.get("owner"), "cond_text": fi.get("cond_text") or "",
                             "exclude": list(fi.get("exclude") or [])})
             out.sort(key=lambda x: -int(x["scan_id"]))
             self._send_json({"ok": True, "scans": out})

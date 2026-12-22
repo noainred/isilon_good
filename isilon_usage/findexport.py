@@ -1188,7 +1188,7 @@ def plan(scan_id: int, root: str, found_dir: str, fi: dict, sub: str, pidx, get)
         title = "스캔 #%d %s%s%s%s" % (
             int(scan_id), root,
             (" · 이름 " + ff.pattern_label(pats[pidx])) if pidx is not None and pidx < len(pats) else "",
-            (" · " + ff.period_text(fi["period"])) if fi.get("period") else "",
+            ff.extra_cond_text(fi),          # 기간 · 크기 · 소유자(2.23.0 — 기록 · 알림과 같은 글)
             (" · 제외할 이름 %d개" % len(fi["exclude"])) if fi.get("exclude") else "")     # 2.12.0
     guard = _flag(get("guard"), True)
     split = {}

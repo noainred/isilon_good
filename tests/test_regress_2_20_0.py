@@ -125,7 +125,7 @@ def check_a_approval() -> None:
         bad = [(dict(body, delete_confirm=root + "/a0"), "경로를 그대로"),          # A3 경로
                (dict(body, delete_confirm=None), "경로를 그대로"),
                (dict(body, auto_restart=True), "반복"),                                # A4
-               (dict(body, find={"patterns": [], "period": {"basis": "m", "end": time.time()}}), "기간만"),   # A5
+               (dict(body, find={"patterns": [], "period": {"basis": "m", "end": time.time()}}), "기간 · 크기 · 소유자만"),   # A5(2.23.0 문구)
                (dict(body, find={"patterns": ["*.tmp"], "list": False}), "목록"),      # A6
                (dict(body, delete_max=0), "상한"), (dict(body, delete_max="10"), "상한"), (dict(body, delete_max=True), "상한"),
                (dict(body, find=None), "찾을 이름")]

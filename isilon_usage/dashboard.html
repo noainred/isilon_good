@@ -1135,6 +1135,11 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
           <label style="display:flex; align-items:center; gap:6px; min-height:38px;"><input type="checkbox" id="setFindAuto" /> 예약·포털·반복 스캔에서도 찾기</label>
           <label style="display:flex; align-items:center; gap:6px; min-height:38px;" title="예약·포털·반복 스캔이 이 기본 이름으로 찾을 때 파일마다의 목록을 쓰지 않고 수·용량만 셉니다(목록 보기·내려받기·지우기는 할 수 없습니다)"><input type="checkbox" id="setFindCountOnly" /> 그때는 목록 없이 수·용량만</label>
         </div>
+        <!-- 기본 찾기의 상대 기간(2.23.0) — 예약 · 포털 · 반복 스캔이 시작할 때마다 그때부터 센다 -->
+        <label style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-height:38px; margin-top:4px;">그 기본 찾기는
+          <input type="number" id="setFindOlderDays" class="setinput" min="0" max="36500" step="1" style="width:96px; min-height:38px;" aria-label="날수" />
+          일보다 오래전에 수정된 파일만(0 = 기간 없음)</label>
+        <div class="sub">스캔을 시작할 때마다 그때부터 셉니다(예: 90 → 매주 예약 스캔이 그날의 90일 전보다 앞의 파일). 기본 이름을 비우고 날수만 적으면 이름과 상관없이 그 기간의 모든 파일을 찾습니다.</div>
         <label for="setFindDir" style="display:block; margin-top:8px;">찾은 목록을 저장할 폴더 — 비우면 <span class="mono" id="setFindDirDefault"></span></label>
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
           <input id="setFindDir" class="setinput mono" style="flex:1 1 320px; min-width:0;" placeholder="/data/isilon_usage/found" />
@@ -1451,13 +1456,13 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
           </div>
         </details>
         <details class="scan-step" id="scanFind">
-          <summary class="step-title"><span class="stepno">4</span>파일 찾기 <span class="sub" style="font-weight:400;">— 선택 · 이름이나 기간으로 · <span id="scanFindSum">찾지 않음</span></span></summary>
+          <summary class="step-title"><span class="stepno">4</span>파일 찾기 <span class="sub" style="font-weight:400;">— 선택 · 이름 · 기간 · 크기 · 소유자로 · <span id="scanFindSum">찾지 않음</span></span></summary>
           <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
             <!-- 찾기만(2.19.0) — 용량·폴더 집계 없이 파일만(이름이 맞은 파일만 확인한다). 결과는 같은 '찾은 파일' 화면에서 보고 지운다 -->
             <label style="display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; cursor:pointer;">
               <input type="checkbox" id="findOnly" style="margin-top:3px;" />
               <span><b>찾기만 — 용량·폴더 집계 없이 파일만 빨리 찾기</b><br>
-                <span class="sub"><span>디렉터리 사용량·파일 크기 합계 같은 다른 집계를 모두 빼고, 이름(또는 기간)이 맞은 파일만 확인합니다.</span>
+                <span class="sub"><span>디렉터리 사용량·파일 크기 합계 같은 다른 집계를 모두 빼고, 이름(또는 기간 · 크기 · 소유자)이 맞은 파일만 확인합니다.</span>
                   <span>찾은 목록 보기·내려받기·지우기는 그대로 됩니다. 이 스캔으로는 용량·디렉터리 분석을 볼 수 없습니다.</span>
                   <span>개발 서버(로컬 디스크)에서 같은 찾기가 약 3배 빨랐습니다 — NAS 에서는 재지 못했습니다.</span></span></span>
             </label>
@@ -1475,7 +1480,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
                 <input type="number" id="findDeleteMax" min="1" step="1" class="setinput" style="width:150px;" placeholder="예: 10000" />
                 <span>— 찾은 수가 이보다 많으면 지우지 않고 멈춥니다(직접 확인한 뒤 지웁니다).</span></label>
             </div>
-            <span class="sub">이름과 기간을 둘 다 적으면 <b>둘 다 맞는 파일만</b> 찾습니다. 한쪽만 적어도 됩니다.</span>
+            <span class="sub">이름 · 기간 · 크기 · 소유자를 함께 적으면 <b>모두 맞는 파일만</b> 찾습니다. 하나만 적어도 됩니다.</span>
             <b style="font-size:13.5px;">이름으로</b>
             <label class="sub" for="findNames">찾을 이름 — 한 줄에 하나(비우면 이름은 따지지 않습니다)</label>
             <textarea id="findNames" rows="3" class="setinput mono" style="width:100%; resize:vertical;"
@@ -1517,6 +1522,31 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
               <button type="button" class="chip" data-fq="clear">기간 지우기</button>
             </div>
             <span class="sub">이 브라우저의 시각 기준 · 분 단위 · 시작과 끝 시각도 기간에 넣습니다. 한쪽을 비우면 그쪽은 제한하지 않습니다.</span>
+            <div style="display:flex; gap:8px 12px; flex-wrap:wrap; align-items:center;">
+              <label class="sub" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">또는 스캔할 때마다 그때부터 세기
+                <select id="findRelKind" class="optsel">
+                  <option value="">쓰지 않음</option>
+                  <option value="older">N일보다 오래된</option>
+                  <option value="newer">최근 N일 안에</option>
+                </select></label>
+              <label class="sub" style="display:flex; align-items:center; gap:6px;">
+                <input type="number" id="findRelDays" class="setinput" min="1" max="36500" step="1" placeholder="90" style="width:96px; min-height:38px;" aria-label="날수" /> 일</label>
+            </div>
+            <span class="sub">스캔을 시작하는 순간부터 세고, 반복 스캔은 회차마다 그때부터 다시 셉니다(예: ‘90일보다 오래된’ = 매번 그 시작 시각의 90일 전보다 앞). 쓰면 위의 시작 · 끝 날짜는 쓰지 않습니다. 기준(수정 · 생성 · 변경)은 위에서 고른 것을 씁니다.</span>
+            <b style="font-size:13.5px; margin-top:6px;">크기로</b>
+            <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
+              <label class="sub" style="display:flex; flex-direction:column; gap:4px;">이상(이 크기도 넣음)
+                <span style="display:flex; gap:6px;"><input type="number" id="findSizeMin" class="setinput" min="0" step="any" style="width:110px; min-height:38px;" aria-label="크기 이상" />
+                  <select id="findSizeMinU" class="optsel" aria-label="단위"><option value="0">B</option><option value="1">KB</option><option value="2" selected>MB</option><option value="3">GB</option><option value="4">TB</option></select></span></label>
+              <label class="sub" style="display:flex; flex-direction:column; gap:4px;">이하(이 크기도 넣음)
+                <span style="display:flex; gap:6px;"><input type="number" id="findSizeMax" class="setinput" min="0" step="any" style="width:110px; min-height:38px;" aria-label="크기 이하" />
+                  <select id="findSizeMaxU" class="optsel" aria-label="단위"><option value="0">B</option><option value="1">KB</option><option value="2" selected>MB</option><option value="3">GB</option><option value="4">TB</option></select></span></label>
+            </div>
+            <span class="sub">파일 하나의 크기(1 KB = 1024 바이트). 한쪽만 적어도 됩니다. 비우면 크기는 따지지 않습니다.</span>
+            <b style="font-size:13.5px; margin-top:6px;">소유자로</b>
+            <label class="sub" for="findOwners">사용자 이름이나 uid 숫자 — 쉼표로 나눠 여러 명(비우면 소유자는 따지지 않습니다)</label>
+            <input id="findOwners" class="setinput mono" style="width:100%; min-height:38px;" placeholder="alice, 1001" />
+            <span class="sub">NAS 의 파일은 <b>uid 숫자</b>로 견줍니다. 이름은 이 서버의 사용자 목록으로 숫자로 바꾸므로, 이 서버와 NAS 의 사용자가 다르면 uid 숫자로 적으세요.</span>
             <b style="font-size:13.5px; margin-top:6px;">제외할 이름</b>
             <label class="sub" for="findExclude">위 조건에 맞아도 찾지 않을 파일 이름 — 한 줄에 하나(비우면 제외하지 않습니다)</label>
             <textarea id="findExclude" rows="2" class="setinput mono" style="width:100%; resize:vertical;"
@@ -2786,6 +2816,7 @@ async function loadSettings() {
     if ($("setFindMode")) $("setFindMode").value = (s.find_mode === "contains") ? "contains" : "exact";
     if ($("setFindAuto")) $("setFindAuto").checked = !!s.find_auto;
     if ($("setFindCountOnly")) $("setFindCountOnly").checked = !!s.find_count_only;
+    if ($("setFindOlderDays")) $("setFindOlderDays").value = String(s.find_older_days || 0);
     if ($("setFindDelete")) { $("setFindDelete").checked = !!s.find_delete; $("setFindDelete")._was = !!s.find_delete; }
     if ($("setFindDir")) $("setFindDir").value = s.find_dir || "";
     if ($("setFindDirDefault")) $("setFindDirDefault").textContent = (j.server && j.server.find_default) || "";
@@ -2798,7 +2829,10 @@ async function loadSettings() {
       $("findNames").value = (s.find_patterns || []).join("\n");
       if ($("findCase")) $("findCase").checked = s.find_case !== false;
       if ($("findMode")) $("findMode").value = (s.find_mode === "contains") ? "contains" : "exact";
-      if ($("scanFind") && (s.find_patterns || []).length) $("scanFind").open = true;
+      if ($("findRelKind") && s.find_older_days > 0) {      // 기본 찾기의 'N일보다 오래된'(2.23.0)도 같은 값으로
+        $("findRelKind").value = "older"; $("findRelDays").value = String(s.find_older_days);
+      }
+      if ($("scanFind") && ((s.find_patterns || []).length || s.find_older_days > 0)) $("scanFind").open = true;
       syncFindForm();
     }
     if ($("setNodeMountsPath") && !$("setNodeMountsPath").value)
@@ -3624,6 +3658,8 @@ function _collectSettingsPayload() {
     find_mode: $("setFindMode") ? $("setFindMode").value : undefined,
     find_auto: $("setFindAuto") ? $("setFindAuto").checked : undefined,
     find_count_only: $("setFindCountOnly") ? $("setFindCountOnly").checked : undefined,
+    find_older_days: $("setFindOlderDays") ? (/^\d+$/.test($("setFindOlderDays").value.trim()) ? parseInt($("setFindOlderDays").value.trim(), 10)
+      : ($("setFindOlderDays").value.trim() === "" ? 0 : $("setFindOlderDays").value.trim())) : undefined,
     find_delete: $("setFindDelete") ? $("setFindDelete").checked : undefined,
     find_dir: $("setFindDir") ? $("setFindDir").value.trim() : undefined,
     find_export_dir: $("setFindExportDir") ? $("setFindExportDir").value.trim() : undefined,
@@ -3916,14 +3952,69 @@ function _findRange(per, utc, tail) {  // '… ~ … 사이에' · '… 이후�
   return (s != null) ? f(s) + (tail ? " 이후에" : " 이후") : f(e) + (tail ? " 이전에" : " 이전");
 }
 function findPeriodText(per) {         // 기간 조건 한 줄 — 예: '2026-12-01 00:00 ~ 2026-12-03 06:00 사이에 수정된'
-  return per ? (_findRange(per, false, true) + " " + (_FIND_BASIS[per.basis] || _FIND_BASIS.m)) : "";
+  if (!per) return "";
+  const bs = _FIND_BASIS[per.basis] || _FIND_BASIS.m, rel = per.rel || {};
+  // 상대 기간(2.23.0) — 'N일보다 오래전에 수정된(… 이전)'. 괄호 안은 그 스캔을 시작할 때 정한 시각(폼에서는 지금 기준)
+  if (rel.older_days && per.end != null) return `${rel.older_days}일보다 오래전에 ${bs}(${_findStamp(per.end, false)} 이전)`;
+  if (rel.newer_days && per.start != null) return `최근 ${rel.newer_days}일 안에 ${bs}(${_findStamp(per.start, false)} 이후)`;
+  return _findRange(per, false, true) + " " + bs;
 }
-function findSpecShort(sp) {           // 조건을 짧게 — '이름 3개' · '기간' · '이름 3개 + 기간'(+ '제외 2개' · '목록 없이')
+// 크기 · 소유자(2.23.0) — 서버 findfiles.size_text · owner_text 와 같은 글(크기는 같은 1024 단위)
+function condBytes(n) {               // 찾기 조건의 크기 글 — 서버(findfiles.human_size)와 같은 규칙 · 같은 연산(2.23.0)
+  const u = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let v = Number(n), i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  if (!i) return Math.trunc(Number(n)) + " B";
+  const q = Math.floor(v * 10 + 0.5) / 10;
+  return (q === Math.trunc(q) ? String(q) : q.toFixed(1)) + " " + u[i];
+}
+function findSizeText(sz) {
+  if (!sz) return "";
+  const lo = sz.min, hi = sz.max;
+  return (lo != null && hi != null) ? `크기 ${condBytes(lo)} ~ ${condBytes(hi)}` : (lo != null ? `크기 ${condBytes(lo)} 이상` : `크기 ${condBytes(hi)} 이하`);
+}
+function findOwnerText(ow) {
+  if (!ow) return "";
+  const ns = (ow.names && ow.names.length) ? ow.names : (ow.uids || []).map(String);
+  return ns.length ? "소유자 " + ns.slice(0, 3).join(", ") + (ns.length > 3 ? ` 외 ${ns.length - 3}명` : "") : "";
+}
+function findOtherText(sp) {           // 이름 밖의 조건(기간 · 크기 · 소유자)을 ' · ' 로 — 없으면 ""
+  return sp ? [findPeriodText(sp.period), findSizeText(sp.size), findOwnerText(sp.owner)].filter(Boolean).join(" · ") : "";
+}
+function findSize() {                  // 폼의 크기 → {min, max}(바이트) / 없으면 null / 잘못이면 {bad, why}
+  if (!$("findSizeMin")) return null;
+  const rd = (id, uid) => {
+    const v = ($(id).value || "").trim();
+    if ($(id).validity && $(id).validity.badInput) return NaN;
+    if (!v) return null;
+    const x = Number(v) * Math.pow(1024, Number($(uid).value || 0));
+    return (isFinite(x) && x >= 0 && x < 9.2e18) ? Math.round(x) : NaN;
+  };
+  const lo = rd("findSizeMin", "findSizeMinU"), hi = rd("findSizeMax", "findSizeMaxU");
+  if (Number.isNaN(lo) || Number.isNaN(hi)) return {bad: true, why: "크기는 0 이상의 숫자로 적어 주세요."};
+  if (lo == null && hi == null) return null;
+  if (lo != null && hi != null && lo > hi) return {bad: true, why: "크기의 ‘이상’이 ‘이하’보다 큽니다 — 고쳐야 스캔을 시작할 수 있습니다."};
+  return {min: lo, max: hi};
+}
+function findOwners() {                // 폼의 소유자 → [이름 또는 uid 글…](이름은 서버가 uid 로 바꾼다)
+  const el = $("findOwners");
+  const seen = new Set();
+  return el ? el.value.split(/[,\n]/).map(x => x.trim()).filter(x => x && !seen.has(x) && seen.add(x)) : [];
+}
+function findRel() {                   // 폼의 상대 기간(2.23.0) → {kind, days} / 없으면 null / 잘못이면 {bad, why}
+  const k = $("findRelKind") ? $("findRelKind").value : "";
+  if (!k) return null;
+  const v = ($("findRelDays").value || "").trim();
+  if (!/^\d+$/.test(v) || +v < 1 || +v > 36500) return {bad: true, why: "상대 기간의 날수를 1~36500 사이의 정수로 적어 주세요."};
+  return {kind: k, days: parseInt(v, 10)};
+}
+function findSpecShort(sp) {           // 조건을 짧게 — '이름 3개' · '기간만' · '이름 3개 + 기간 + 크기'(+ '제외 2개' · '목록 없이')
   const n = ((sp && sp.patterns) || []).filter(p => p !== FIND_ALL).length;
   const nl = (sp && sp.list === false) ? " · 목록 없이" : "";
   const xl = (sp && sp.exclude && sp.exclude.length) ? " · 제외 " + sp.exclude.length + "개" : "";   // 제외할 이름(2.12.0)
-  if (!n) return (sp && sp.period) ? "기간만" + xl + nl : (xl ? "찾을 조건이 없습니다(제외만 적음)" : "찾지 않음");
-  return "이름 " + n + "개" + (sp.period ? " + 기간" : "") + xl + nl;
+  const ot = sp ? [sp.period ? "기간" : "", sp.size ? "크기" : "", (sp.owner && (sp.owner.length || (sp.owner.uids || []).length)) ? "소유자" : ""].filter(Boolean) : [];
+  if (!n) return ot.length ? ot.join(" · ") + "만" + xl + nl : (xl ? "찾을 조건이 없습니다(제외만 적음)" : "찾지 않음");
+  return "이름 " + n + "개" + ot.map(x => " + " + x).join("") + xl + nl;
 }
 function findExcludes() {              // 폼의 '제외할 이름' → [이름…](2.12.0 — 조건에 맞아도 이 이름이면 찾지 않는다)
   const el = $("findExclude");
@@ -3944,8 +4035,15 @@ function findBasis() {
   const b = document.querySelector('input[name="findBasis"]:checked');
   return b ? b.value : "m";
 }
-function findPeriod() {                // 폼의 기간 → {basis, start, end} / 없으면 null. 시작이 끝보다 늦으면 bad
+function findPeriod() {                // 폼의 기간 → {basis, start, end[, rel]} / 없으면 null. 시작이 끝보다 늦으면 bad
   if (!$("findStart") || !$("findEnd")) return null;
+  const rel = findRel();               // 상대 기간(2.23.0)이 있으면 그것을 쓴다(시작 · 끝 날짜는 쓰지 않는다)
+  if (rel) {
+    if (rel.bad) return {basis: findBasis(), bad: true, why: rel.why};
+    const now = Math.floor(Date.now() / 1000);   // 미리 보기용 — 실제 시각은 스캔을 시작할 때 서버가 정한다
+    return rel.kind === "older" ? {basis: findBasis(), start: null, end: now - rel.days * 86400 - 1, rel: {older_days: rel.days}}
+      : {basis: findBasis(), start: now - rel.days * 86400, end: null, rel: {newer_days: rel.days}};
+  }
   const sv = $("findStart").value, ev = $("findEnd").value;
   const s = _findLocal(sv, false), e = _findLocal(ev, true);
   // 적었는데 읽지 못하는 시각(1970년 이전·연도를 두 자리로 적음)은 '비어 있음'으로 넘기지 않는다 — 기간 없이 찾게 되므로
@@ -3960,11 +4058,14 @@ function findSpec() {
   const el = $("findNames");
   if (!el) return undefined;
   const pats = el.value.split("\n").map(x => x.trim()).filter(Boolean);
-  const per = findPeriod(), ex = findExcludes();
+  const per = findPeriod(), ex = findExcludes(), sz = findSize(), ow = findOwners();
   // 제외할 이름만 적었으면 조건을 그대로 보낸다 — 서버가 '찾을 이름이나 기간을 함께'라고 거절한다(말없이 찾지 않는 일이 없게)
-  if (!pats.length && !per && !ex.length) return false;
+  if (!pats.length && !per && !sz && !ow.length && !ex.length) return false;
   const sp = {patterns: pats, case: !$("findCase") || $("findCase").checked, mode: $("findMode") ? $("findMode").value : "exact"};
-  if (per && !per.bad) sp.period = {basis: per.basis, start: per.start, end: per.end};
+  if (per && !per.bad) sp.period = per.rel ? Object.assign({basis: per.basis}, per.rel)   // 상대 기간은 서버가 시작할 때 센다
+    : {basis: per.basis, start: per.start, end: per.end};
+  if (sz && !sz.bad) sp.size = {min: sz.min, max: sz.max};    // 크기 · 소유자(2.23.0)
+  if (ow.length) sp.owner = ow;
   if (findCountOnly()) sp.list = false;           // 목록 없이 수·용량만(2.7.0)
   if (ex.length) sp.exclude = ex;                 // 제외할 이름(2.12.0)
   return sp;
@@ -4032,17 +4133,18 @@ async function findFormCheck(path) {
   if (!$("findStart") || !$("findEnd")) return "";
   for (const [id, nm] of [["findStart", "시작"], ["findEnd", "끝"]])
     if ($(id).validity && $(id).validity.badInput) return "기간의 " + nm + " 시각을 날짜와 시각까지 모두 적어 주세요(쓰지 않으려면 비워 두세요).";
-  const per = findPeriod();
+  const per = findPeriod(), sz = findSize(), ow = findOwners();
   const _fs = findSpec();
-  if ($("findOnly") && $("findOnly").checked && !_fs) return "‘찾기만’은 찾을 이름이나 기간을 적어야 합니다 — 무엇을 찾을지 적거나 ‘찾기만’을 끄세요.";
+  if (sz && sz.bad) return sz.why;
+  if ($("findOnly") && $("findOnly").checked && !_fs) return "‘찾기만’은 찾을 이름이나 기간 · 크기 · 소유자를 적어야 합니다 — 무엇을 찾을지 적거나 ‘찾기만’을 끄세요.";
   if ($("findDeleteNow") && $("findDeleteNow").checked) {     // 찾으면 바로 지우기(2.20.0) — 서버와 같은 규칙
-    if (!_fs || !_fs.patterns.length) return "‘찾으면 바로 지우기’는 찾을 이름을 적어야 합니다(기간만으로는 스캔 경로 전체를 한 번에 지우지 않습니다).";
+    if (!_fs || !_fs.patterns.length) return "‘찾으면 바로 지우기’는 찾을 이름을 적어야 합니다(이름 없이 기간 · 크기 · 소유자만으로는 스캔 경로 전체를 한 번에 지우지 않습니다).";
     if (_fs.list === false) return "‘찾으면 바로 지우기’는 목록을 남겨야 합니다 — ‘목록 없이 수·용량만’을 끄세요.";
     if ($("optAutoRestart") && $("optAutoRestart").checked) return "‘찾으면 바로 지우기’는 반복 스캔과 함께 쓸 수 없습니다 — 반복을 끄세요.";
     if (deleteNowMax() == null) return "지울 수의 상한을 적어 주세요 — 찾은 수가 그보다 많으면 지우지 않고 멈춥니다(넓은 조건으로 한꺼번에 지우지 않게).";
     if (Number.isNaN(deleteNowMax())) return "지울 수의 상한은 1 이상의 숫자로 적어 주세요.";
   }
-  if (_fs && !per && !_fs.patterns.length) return "제외할 이름만으로는 찾을 수 없습니다 — 찾을 이름이나 기간을 함께 적어 주세요(찾지 않으려면 ‘제외할 이름’을 비우세요).";
+  if (_fs && !per && !sz && !ow.length && !_fs.patterns.length) return "제외할 이름만으로는 찾을 수 없습니다 — 찾을 이름이나 기간 · 크기 · 소유자를 함께 적어 주세요(찾지 않으려면 ‘제외할 이름’을 비우세요).";
   if (!per) return "";
   if (per.bad) return per.why;
   if (per.basis === "b" || per.basis === "mb") {
@@ -4054,36 +4156,40 @@ async function findFormCheck(path) {
 // 폼 요약(이름 N개 + 기간)과 안내 — 파일 찾기는 빠른 병렬 스캔에서만 되므로, '꼼꼼하게'를 골랐으면 시작 전에 알린다
 function syncFindForm() {
   const fs = findSpec(), sum = $("scanFindSum"), note = $("findEngineNote");
-  const per = findPeriod(), bad = !!(per && per.bad);
+  const per = findPeriod(), sz = findSize(), ow = findOwners();
+  const bad = !!((per && per.bad) || (sz && sz.bad)), badWhy = (per && per.bad) ? per.why : ((sz && sz.bad) ? sz.why : "");
   const n = fs ? fs.patterns.length : 0;
-  const nx = findExcludes().length, xonly = !bad && !per && !n && nx > 0;   // 제외할 이름만 적었다 — 찾을 조건이 없다
-  if (sum) sum.textContent = bad ? "기간을 고쳐 주세요" : findSpecShort(fs || null) + (fs && $("findOnly") && $("findOnly").checked ? " · 찾기만" : "")
+  // 이름 밖의 조건(기간 · 크기 · 소유자, 2.23.0) — 폼의 값으로(상대 기간은 지금 기준의 미리 보기)
+  const others = bad ? [] : [findPeriodText(per), findSizeText(sz), findOwnerText(ow.length ? {names: ow} : null)].filter(Boolean);
+  const any = n || others.length;
+  const nx = findExcludes().length, xonly = !bad && !any && nx > 0;   // 제외할 이름만 적었다 — 찾을 조건이 없다
+  if (sum) sum.textContent = bad ? "조건을 고쳐 주세요" : findSpecShort(fs || null) + (fs && $("findOnly") && $("findOnly").checked ? " · 찾기만" : "")
     + (fs && $("findDeleteNow") && $("findDeleteNow").checked ? " · 바로 지우기" : "");
   if ($("findExcludeErr")) {
     $("findExcludeErr").style.display = xonly ? "" : "none";
-    $("findExcludeErr").textContent = xonly ? "제외할 이름만 적혀 있습니다 — 찾을 이름이나 기간을 함께 적어야 찾습니다." : "";
+    $("findExcludeErr").textContent = xonly ? "제외할 이름만 적혀 있습니다 — 찾을 이름이나 기간 · 크기 · 소유자를 함께 적어야 찾습니다." : "";
   }
   if ($("findSummary")) {
     let t;
-    if (bad) t = "기간을 고쳐 주세요";
-    else if (!per && !n) t = "찾지 않습니다 — 이름이나 기간을 적으면 찾기를 함께 합니다";
-    else if (!per) t = "이름 " + n + "개 중 하나에 맞는 파일 (기간은 따지지 않습니다)";
-    else if (!n) t = "이름과 상관없이, " + findPeriodText(per) + " 모든 파일";
-    else t = "이름 " + n + "개 중 하나에 맞고, " + findPeriodText(per) + " 파일";
-    if (!bad && (per || n) && nx) t += " · 단, 제외할 이름 " + nx + "개에 맞는 파일은 뺍니다";
-    if (!bad && (per || n)) t += findCountOnly() ? " — 목록 없이 수·용량만 셉니다" : " — 목록으로 저장합니다";
-    if (!bad && (per || n) && $("findOnly") && $("findOnly").checked) t += " · 찾기만(용량·폴더는 세지 않습니다)";
-    if (!bad && (per || n) && $("findDeleteNow") && $("findDeleteNow").checked) t += " · 끝나면 바로 지웁니다";
+    if (bad) t = "조건을 고쳐 주세요";
+    else if (!any) t = "찾지 않습니다 — 이름 · 기간 · 크기 · 소유자 중 하나를 적으면 찾기를 함께 합니다";
+    else if (!others.length) t = "이름 " + n + "개 중 하나에 맞는 파일 (기간 · 크기 · 소유자는 따지지 않습니다)";
+    else if (!n) t = "이름과 상관없이 — " + others.join(" · ") + " — 모든 파일";
+    else t = "이름 " + n + "개 중 하나에 맞고 — " + others.join(" · ") + " — 파일";
+    if (!bad && any && nx) t += " · 단, 제외할 이름 " + nx + "개에 맞는 파일은 뺍니다";
+    if (!bad && any) t += findCountOnly() ? " — 목록 없이 수·용량만 셉니다" : " — 목록으로 저장합니다";
+    if (!bad && any && $("findOnly") && $("findOnly").checked) t += " · 찾기만(용량·폴더는 세지 않습니다)";
+    if (!bad && any && $("findDeleteNow") && $("findDeleteNow").checked) t += " · 끝나면 바로 지웁니다";
     $("findSummary").textContent = t;
     const u = $("findUtc");
     u.style.display = (per && !bad) ? "" : "none";
-    u.textContent = (per && !bad) ? "같은 순간(UTC): " + _findRange(per, true, false) : "";
+    u.textContent = (per && !bad) ? "같은 순간(UTC): " + _findRange(per, true, false) + (per.rel ? " — 지금 기준 미리 보기, 실제로는 스캔을 시작할 때 정합니다" : "") : "";
     const er = $("findPeriodErr");
     er.style.display = bad ? "" : "none";
-    er.textContent = bad ? per.why : "";
+    er.textContent = bad ? badWhy : "";
     const on = $("findOnlyNote");
-    on.style.display = (per && !bad && !n) ? "" : "none";
-    on.textContent = (per && !bad && !n) ? "이름 없이 기간만으로 찾으면 맞는 파일이 아주 많을 수 있습니다. 목록은 폴더별 묶음으로 먼저 보여 주고, 이 목록으로는 스캔 경로 전체를 한 번에 지울 수 없습니다(폴더를 골라서 합니다)." : "";
+    on.style.display = (others.length && !n) ? "" : "none";
+    on.textContent = (others.length && !n) ? "이름 없이 기간 · 크기 · 소유자만으로 찾으면 맞는 파일이 아주 많을 수 있습니다. 목록은 폴더별 묶음으로 먼저 보여 주고, 이 목록으로는 스캔 경로 전체를 한 번에 지울 수 없습니다(폴더를 골라서 합니다)." : "";
   }
   _findBtNote();
   if (note) {
@@ -4093,7 +4199,8 @@ function syncFindForm() {
     note.textContent = thr ? "파일 찾기는 ‘빠르게’ 방식에서만 됩니다 — 이대로 시작하면 ‘빠르게’(빠른 병렬 스캔)로 진행하고, 폴더별 용량은 바로 아래 폴더까지만 저장됩니다." : "";
   }
 }
-["findStart", "findEnd"].forEach(id => { if ($(id)) ["input", "change"].forEach(ev => $(id).addEventListener(ev, syncFindForm)); });
+["findStart", "findEnd", "findRelKind", "findRelDays", "findSizeMin", "findSizeMinU", "findSizeMax", "findSizeMaxU", "findOwners"]
+  .forEach(id => { if ($(id)) ["input", "change"].forEach(ev => $(id).addEventListener(ev, syncFindForm)); });
 document.querySelectorAll('input[name="findBasis"]').forEach(r => r.addEventListener("change", syncFindForm));
 if ($("scanPath")) ["input", "change"].forEach(ev => $("scanPath").addEventListener(ev, _findBtNote));
 if ($("scanFind")) $("scanFind").addEventListener("click", (e) => {
@@ -4137,6 +4244,7 @@ function findRunLine(r) {            // 진행·멈춤 카드: 찾는 이름별 
   if (!f || !Array.isArray(f.patterns)) return "";
   const per = f.patterns.slice(0, 6).map((p, i) => `<span class="mono">${escHtml(findPatLabel(p))}</span> ${fmtNum((f.n || [])[i] || 0)}`).join(" · ")
     + (f.patterns.length > 6 ? " …" : "") + (f.period ? ` · 기간 ${escHtml(findPeriodText(f.period))}` : "")
+    + [findSizeText(f.size), findOwnerText(f.owner)].filter(Boolean).map(x => " · " + escHtml(x)).join("")
     + ((f.exclude && f.exclude.length) ? ` · 제외할 이름 ${f.exclude.length}개` : "");
   return `<div class="sub">파일 찾기 — ${per} <button type="button" class="linkbtn" data-foundscan="${r.scan_id}">찾은 파일 보기</button>`
     + (f.err ? ` <span style="color:var(--warn)">· ${escHtml(f.err)}</span>` : "") + `</div>`;
@@ -4195,10 +4303,14 @@ function confirmScanStart(path, useAuto) {
     + (fsp.list === false ? " — 목록 없이 수·용량만(목록 보기·내려받기·지우기는 할 수 없음)" : " — 목록만 저장")) : "하지 않음"));
   if (fsp && fsp.exclude) lines.push("   제외할 이름: " + fsp.exclude.join(", ") + " — 조건에 맞아도 이 이름이면 찾지 않습니다(대소문자 구분 없이).");
   if (fsp && _notifyDone) lines.push("   끝나면 메일: " + (_notifyDone.on ? "보냄 → " + (_notifyDone.to || []).join(", ") : "보내지 않음(" + (_notifyDone.why || "") + ")"));
-  if (fsp && fsp.period) {
-    lines.push("   기간: " + findPeriodText(fsp.period) + " (이 브라우저의 시각 · UTC " + _findRange(fsp.period, true, false) + ")");
-    if (fsp.patterns.length) lines.push("   이름과 기간이 둘 다 맞는 파일만 찾습니다.");
-    else lines.push("   ⚠ 이름 없이 기간만으로 찾습니다 — 맞는 파일이 아주 많을 수 있습니다.");
+  const _fper = fsp && fsp.period ? findPeriod() : null, _fsz = fsp && fsp.size ? findSize() : null;
+  if (_fper && !_fper.bad) lines.push("   기간: " + findPeriodText(_fper) + " (이 브라우저의 시각 · UTC " + _findRange(_fper, true, false) + ")"
+    + (_fper.rel ? " — 상대 기간: 스캔을 시작할 때 그때부터 셉니다" : ""));
+  if (_fsz && !_fsz.bad) lines.push("   " + findSizeText(_fsz) + " (파일 하나의 크기)");
+  if (fsp && fsp.owner) lines.push("   " + findOwnerText({names: fsp.owner}) + " (이름은 이 서버가 uid 로 바꿉니다)");
+  if (fsp && (fsp.period || fsp.size || fsp.owner)) {
+    if (fsp.patterns.length) lines.push("   적은 조건이 모두 맞는 파일만 찾습니다.");
+    else lines.push("   ⚠ 이름 없이 기간 · 크기 · 소유자만으로 찾습니다 — 맞는 파일이 아주 많을 수 있습니다.");
   }
   if (fsp && deleteNowOn())
     lines.push("   🗑 찾으면 바로 지우기: 찾기가 끝나면 찾은 파일을 모두 곧바로 지웁니다 — 되돌릴 수 없습니다"
@@ -6011,8 +6123,9 @@ function foundRenderHead() {
   const chip = (pi, label, n) => `<button type="button" class="chip${(_fd.pi === pi) ? " on" : ""}" data-fpi="${pi == null ? "" : pi}" aria-pressed="${_fd.pi === pi}">${label} <b style="margin-left:6px;">${fmtNum(n)}</b></button>`;
   // 기간만으로 찾은 목록은 이름이 '모든 이름' 하나뿐 — 좁힐 이름이 없으니 '전체'만 둔다
   const chips = chip(null, "전체", f.total) + (f.period_only ? "" : f.patterns.map((p, i) => chip(i, `<span class="mono">${escHtml(findPatLabel(p))}</span>`, (f.n || [])[i] || 0)).join(""));
-  const cond = f.period ? `<div style="margin-top:10px;"><span class="sub">찾은 조건 — </span><b>${f.period_only ? "이름과 상관없이, " : "이름이 맞고, "}${escHtml(findPeriodText(f.period))}${f.period_only ? " 모든 파일" : " 파일"}</b>
-      <span class="sub mono" style="margin-left:6px;">UTC ${escHtml(_findRange(f.period, true, false))}</span></div>` : "";
+  const _ot = findOtherText(f);           // 이름 밖의 조건(기간 · 크기 · 소유자 — 2.23.0)
+  const cond = _ot ? `<div style="margin-top:10px;"><span class="sub">찾은 조건 — </span><b>${f.period_only ? "이름과 상관없이 — " : "이름이 맞고 — "}${escHtml(_ot)}${f.period_only ? " — 모든 파일" : " — 파일"}</b>
+      ${f.period ? `<span class="sub mono" style="margin-left:6px;">UTC ${escHtml(_findRange(f.period, true, false))}</span>` : ""}</div>` : "";
   const fx = f.exclude || [];              // 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다
   const excl = fx.length ? `<div class="sub" style="margin-top:6px;">제외한 이름 ${fmtNum(fx.length)}개 — ${fx.slice(0, 8).map(x => `<span class="mono" translate="no" style="color:var(--text);">${escHtml(x)}</span>`).join(" · ")}${fx.length > 8 ? " …" : ""}
       <span>(조건에 맞아도 이 이름이면 찾지 않았습니다 · 대소문자 구분 없이)</span></div>` : "";
