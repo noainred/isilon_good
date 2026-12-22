@@ -529,6 +529,23 @@ def find_only(s) -> bool:
     return bool(opt and opt.get("only") is True)
 
 
+def fs_counted(rows, key, outer, total) -> list:
+    """파일시스템 칩(90% 넘음 · 30일 안 · 90일 안에 가득 참)에 셀 행 — 다른 경로 안에 든 경로는 바깥 경로와 같은
+    파일시스템(전체 크기가 같음)일 때만 뺀다(같은 파일시스템을 두 번 세지 않게). 안쪽 경로가 따로 마운트한 다른 파일시스템이면
+    센다(예: /mnt 와 /mnt/nas2 — 2.24.0 리뷰). key(행) = 경로의 이름, outer(행) = 품은 경로의 이름(없으면 None),
+    total(행) = 파일시스템 전체 크기. 엣지 주간 보고 · 포탈 '용량 소진 예측'이 같은 기준을 쓴다."""
+    tot = {}
+    for r in rows:
+        tot.setdefault(key(r), total(r) or 0)
+    out = []
+    for r in rows:
+        o = outer(r)
+        if o is not None and o in tot and tot[o] == (total(r) or 0):
+            continue
+        out.append(r)
+    return out
+
+
 def _delete_after(v) -> Optional[dict]:
     """찾기 설정의 '찾으면 바로 지우기'(2.20.0) → 화면에 보일 값(모양이 다르면 None). 결과 state: preparing(지울 수를 세는 중 —
     그 사이 서버가 내려갔으면 이대로 남는다) · started(지우기를 시작함) ·

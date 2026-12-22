@@ -473,6 +473,7 @@ class MountSpeed:
                        "last": None}
         self._hung = {}                        # path → 아직 끝나지 않은 측정 스레드(응답 없는 마운트)
         self._next_due = None
+        self._known_targets = None             # 알림 기록을 마지막으로 맞춘 잴 목록(바뀌면 빠진 경로의 기록을 지운다)
         # 예약 측정을 주기의 경계에서 서버마다 정해진 만큼 늦춘다(이름으로 정함 — 여러 엣지가 같은 NAS 를 같은 순간에 재지 않게)
         self._jitter_frac = (zlib.crc32(socket.gethostname().encode("utf-8", "replace")) % 1000) / 1000.0
         os.makedirs(data_dir, exist_ok=True)
@@ -569,6 +570,10 @@ class MountSpeed:
     def start(self, trig: str = "manual", paths: Optional[List[str]] = None) -> dict:
         """한 회차를 백그라운드로 시작. 이미 도는 중이면 거절."""
         tg = self.targets()
+        try:
+            self.sync_targets()
+        except Exception as e:  # noqa: BLE001
+            self._log("[mount-speed] 알림 기록 정리 오류: %s: %s" % (type(e).__name__, e))
         if paths:
             tg = [p for p in tg if p in paths]
         if not tg:
@@ -628,9 +633,22 @@ class MountSpeed:
             time.sleep(0.05)
         return not self._state["running"]
 
+    def sync_targets(self) -> None:
+        """잴 목록이 바뀌었으면 빠진 경로의 알림 기록을 지운다(2.24.0 리뷰). 회차 안에서만 지우면, 잴 경로가 하나도 안 남아
+        회차가 돌지 않거나(시작 거절) 예약이 꺼진 동안 뺐다 다시 넣은 경로가 옛 끊김을 이어받아 거짓 '다시 연결됨'을 보냈다."""
+        cur = tuple(sorted(self.targets()))
+        if cur == self._known_targets:
+            return
+        self._forget_removed()
+        self._known_targets = cur
+
     def tick(self, now: Optional[float] = None) -> Optional[str]:
         """예약 확인(서버가 주기적으로 부른다). 할 일을 했으면 'started'·'skipped', 아니면 None."""
         now = now or time.time()
+        try:
+            self.sync_targets()            # (예약이 꺼져 있어도 — 서버가 15초마다 부른다)
+        except Exception as e:  # noqa: BLE001 — 정리 실패가 예약을 막지 않게
+            self._log("[mount-speed] 알림 기록 정리 오류: %s: %s" % (type(e).__name__, e))
         cfg = self.cfg()
         iv = cfg["interval_min"] * 60
         if not iv:
@@ -889,6 +907,9 @@ class MountSpeed:
         now = time.time()
         try:
             self._forget_removed()
+            keep = set(self.targets())
+            # 회차 도중에 잴 목록에서 뺀 경로는 판정하지 않는다 — 방금 지운 기록을 되살려 뺀 경로의 알림을 보냈다(리뷰)
+            paths = [p for p in paths if p in keep]
         except Exception as e:  # noqa: BLE001 — 정리 실패가 판정을 막지 않게
             self._log("[mount-speed] 알림 기록 정리 오류: %s: %s" % (type(e).__name__, e))
         for p in paths:

@@ -311,6 +311,7 @@ def check_bc_collect_server() -> None:
         assert len(srv.box) == 2                                                             # 같은 슬롯은 다시 보내지 않음
         # 메일 서버가 죽었어도 한 번만 시도하고 실패를 기록한다(20초마다 다시 보내지 않음)
         WR.save_state(data_dir, {})
+        ctl._wr_mem_last_run = 0.0          # (기록 파일을 지워도 메모리에 남은 슬롯은 다시 보내지 않는다 — 처음부터 흉내)
         ctl.settings.update(smtp_port=9)
         ctl._check_weekly_report(tick)
         assert T16._until(lambda: WR.load_state(data_dir).get("last_at") is not None, 40)
@@ -659,6 +660,162 @@ def check_e3_weekly() -> None:
 
 
 
+def check_f_second_review() -> None:
+    """2.24.0 두 번째 리뷰: 재개한 스캔의 시작 시각 · 추세로 센 날이 지남 vs 잰 값으로 넘음 · 다른 파일시스템인 안쪽 경로 ·
+    읽지 못한 조건 표시 · 잴 경로를 다 뺐을 때 마운트 기록 · 회차 중 뺀 경로 · 보내기 스레드 실패 · 끝날 때 다시 잰 사용량."""
+    import types
+    import test_regress_2_22_0 as T22
+    from isilon_usage import ask as AK
+    from isilon_usage import findfiles as FF
+    from isilon_usage import mountspeed as MS
+    from isilon_usage import portal as P
+    from isilon_usage import scanner as SC
+    day, now = 86400, time.time()
+    with tempfile.TemporaryDirectory() as dd:
+        M.init_manager(dd)
+        mc = D.connect(M.manager_db_path(dd))
+        try:
+            # 재개한 스캔: 40일 전에 시작해 지금 새로 잰 70% — 완료 스캔의 값 · 끝난 시각을 쓴다('이미 넘음'이 아님)
+            for i, t in enumerate((now - 3 * day, now - 2 * day)):
+                T22._scan(mc, dd, "/A", "done", t, 10 ** 12 + i * 10 ** 11, fs_used=6 * 10 ** 12 + i * 10 ** 11)
+            T22._scan(mc, dd, "/A", "sizing", now, 5, fs_used=7 * 10 ** 12,
+                      extra={"started_at": now - 40 * day, "finished_at": None, "updated_at": now})
+            fa = SV.forecast_capacity(mc, {"root_path": "/A"})
+            # 2일 전 6.1 TB, 하루 +0.1 TB → 90%(9 TB)까지 그때부터 29일, 지금부터 약 27일
+            assert 26.5 <= fa["days_to_90pct"] <= 27.5 and not fa["over90_now"], fa
+            # 85% 로 잰 지 30일 — 추세로 센 날이 지났다: 0 이지만 잰 값으로 넘은 것은 아니다
+            for i, t in enumerate((now - 31 * day, now - 30 * day)):
+                T22._scan(mc, dd, "/B", "done", t, 10 ** 12 + i * 10 ** 11, fs_used=int(8.4e12) + i * 10 ** 11)
+            fb = SV.forecast_capacity(mc, {"root_path": "/B"})
+            assert fb["days_to_90pct"] == 0.0 and fb["days_to_full"] == 0.0 and not fb["over90_now"] and not fb["full_now"], fb
+            # 잰 값으로 넘음 — 늘지 않아도
+            for i, t in enumerate((now - 3 * day, now - day)):
+                T22._scan(mc, dd, "/C", "done", t, 10 ** 12, fs_used=int(9.5e12))
+            fcc = SV.forecast_capacity(mc, {"root_path": "/C"})
+            assert fcc["days_to_90pct"] == 0.0 and fcc["over90_now"] and not fcc["full_now"] and fcc["days_to_full"] is None, fcc
+            # 추세가 아직 없어도(한 번 스캔) 잰 값으로 넘은 것은 준다
+            T22._scan(mc, dd, "/D", "done", now - day, 10 ** 12, fs_used=10 ** 13)
+            fd = SV.forecast_capacity(mc, {"root_path": "/D"})
+            assert not fd["enough"] and fd["full_now"] and fd["days_to_full"] == 0.0, fd
+        finally:
+            mc.close()
+    assert "full_now" in SV.FORECAST_KEYS
+    # 표기: 화면 · 보고 · 질의응답 — 0 일은 잰 값이면 '이미', 아니면 '예상일 지남'
+    assert WR._days_text(0.0, now, True) == "이미" and WR._days_text(0.0, now, False) == "예상일 지남"
+    det = {"forecast": dict(fb, ok=True)}
+    orig_nd = AK._need_detail
+    try:
+        AK._need_detail = lambda data: det
+        a1 = AK._h_forecast("언제 가득 차? 예측", {})["answer"]
+        det["forecast"] = dict(fcc, ok=True, growth_per_day=-5)
+        a2 = AK._h_forecast("언제 가득 차? 예측", {})["answer"]
+    finally:
+        AK._need_detail = orig_nd
+    assert "약 0일" not in a1 and "예상일 지남" in a1 and "이미 넘음" not in a1, a1
+    assert "약 0일" not in a2 and "FS 90%: **이미 넘음**" in a2, a2
+    dash, ptl = _read("dashboard.html"), _read("portal.html")
+    assert "_when(fc.days_to_90pct, fc.over90_now)" in dash and "fc.full_now ?" in dash and "f.cond_bad ?" in dash
+    assert 'measured ? "이미 넘음" : "예상일 지남"' in ptl and "x.cond_bad?" in ptl and "x.full_now)" in ptl
+    # 포탈: 안쪽 경로라도 다른 파일시스템이면 칩에 센다 · 같은 파일시스템이면 한 번만
+    f95 = P._sanitize_forecast({"points": 3, "enough": True, "growth_per_day": 1e9, "days_to_90pct": 0, "days_to_full": 3,
+                                "fs_total_bytes": 5 * 10 ** 12, "fs_used_bytes": int(4.8e12), "full_now": "yes"})
+    assert f95["full_now"] is False and P._sanitize_forecast(dict(f95, full_now=True))["full_now"] is True
+    with tempfile.TemporaryDirectory() as pd:
+        pc = P.PortalController(pd)
+        pc.nodes = [T22._node("A", "http://h:1")]
+        outer = dict(T22._root("/mnt", 400, 900, used_pct=50))
+        other = dict(T22._root("/mnt/nas2", 1, 5, used_pct=95), nested_in="/mnt")
+        other["forecast"] = dict(other["forecast"], fs_total_bytes=5 * 10 ** 12, fs_used_bytes=int(4.75e12))
+        same = dict(T22._root("/mnt/sub", 400, 900, used_pct=50), nested_in="/mnt")
+        pc._cache = {"A": {"online": True, "ts": now, "overall": P._sanitize_overall({"roots": [outer, other, same]})}}
+        t = pc.capacity_forecast()["totals"]
+        assert t["over90"] == 1 and t["full90"] == 1, t                  # /mnt/nas2 는 센다, /mnt/sub 는 /mnt 와 같아 뺀다
+    assert len(M.fs_counted([{"p": "/a", "o": None, "t": 1}, {"p": "/a/b", "o": "/a", "t": 1}, {"p": "/a/c", "o": "/a", "t": 2}],
+                            key=lambda x: x["p"], outer=lambda x: x["o"], total=lambda x: x["t"])) == 2
+    # 찾기: 읽지 못한 조건 → 화면 · 포탈에 cond_bad 와 그 글
+    sp = {"patterns": ["a"], "case": True, "mode": "exact", "period": "garbage", "size": None, "owner": None}
+    sc = FF.shown_cond(sp)
+    assert sc["cond_bad"] is True and sc["period"] is None and "읽지 못한 기간 조건" in FF.extra_cond_text(sp)
+    pf = P._sanitize_find({"patterns": ["a"], "n": [0], "cond_bad": True, "cond_text": FF.extra_cond_text(sp)[3:]})
+    assert pf["cond_bad"] is True and "읽지 못한" in pf["cond_text"], pf
+    assert P._sanitize_find({"patterns": ["a"], "n": [0], "cond_bad": "1"})["cond_bad"] is False
+    # 마운트: 잴 경로를 다 빼 회차가 돌지 않아도(예약 꺼짐) 기록을 지운다 → 다시 넣어도 거짓 '다시 연결됨' 없음
+    with tempfile.TemporaryDirectory() as d:
+        st = {"mount_bases": ["/m"], "mount_speed": {"interval_min": 0}}
+        sent = []
+        ms = MS.MountSpeed(d, settings=lambda: st, notify=sent.append)
+
+        def add(ts, err, p="/m"):
+            ms._insert([{"ts": ts, "path": p, "error": err, "skipped": None, "lat": None if err else 1.0}])
+        add(now - 41 * day, "x")
+        add(now - 40 * day, "x")
+        ms._check_alerts(ms.targets())
+        assert [x["event"] for x in sent] == ["mount_speed_down"], sent
+        st["mount_bases"] = []
+        assert ms.start().get("ok") is False                     # 잴 경로가 없어 시작 거절 — 그래도 기록은 지운다
+        st["mount_bases"] = ["/m"]
+        ms.tick(now)
+        st["mount_bases"] = []
+        ms.tick(now)                                             # 예약이 꺼져 있어도(주기 0) 정리
+        c = ms._conn()
+        try:
+            assert c.execute("SELECT COUNT(*) FROM down_alerts").fetchone()[0] == 0
+        finally:
+            c.close()
+        st["mount_bases"] = ["/m"]
+        add(now, None)
+        ms._check_alerts(ms.targets())
+        assert [x["event"] for x in sent] == ["mount_speed_down"], sent
+        # 회차 도중에 잴 목록에서 뺀 경로는 판정하지 않는다(뺀 경로의 알림 · 기록을 되살리지 않음)
+        add(now - 41 * day, "x", "/gone")
+        add(now - 40 * day, "x", "/gone")
+        ms._check_alerts(["/m", "/gone"])
+        assert [x["event"] for x in sent] == ["mount_speed_down"], sent
+    # 주간 보고: 보내기 스레드를 못 띄우면 슬롯 기록을 되돌리고 잠금을 푼다(그 주 보고를 잃지 않음)
+    with tempfile.TemporaryDirectory() as d:
+        ctl = SV.ScanController.__new__(SV.ScanController)
+        ctl.data_dir, logs = d, []
+        ctl.settings = {"weekly_report": dict(WR.DEFAULTS, on=True, weekday=(_dt.datetime.now().weekday() + 1) % 7, at="00:00")}
+        ctl._wr_lock, ctl._wr_state_lock, ctl._wr_mem_last_run, ctl._log = threading.Lock(), threading.Lock(), 0.0, logs.append
+        WR.save_state(d, {"last_run": 5.0})
+
+        def boom(*a, **k):
+            raise RuntimeError("can't start new thread")
+        orig_th = SV.threading
+        try:
+            SV.threading = types.SimpleNamespace(Thread=boom)
+            ctl._check_weekly_report(time.time())
+        finally:
+            SV.threading = orig_th
+        assert ctl._wr_lock.acquire(False) and ctl._wr_mem_last_run == 0.0 and WR.load_state(d)["last_run"] == 5.0, logs
+        ctl._wr_lock.release()
+        assert any("시작하지 못했습니다" in x for x in logs), logs
+    # 스캐너(스레드 방식): 끝날 때 파일시스템 사용량을 다시 잰다 — 끝난 시각 = 잰 시각
+    with tempfile.TemporaryDirectory() as d:
+        root = os.path.join(d, "r")
+        _mk(root + "/a", 10)
+        dbp = os.path.join(d, "s.db")
+        D.init_db(dbp)
+        calls = []
+        orig = SC.Scanner._statvfs
+
+        def fake(self):
+            calls.append(1)
+            return (10 ** 12, (100 if len(calls) == 1 else 700) * 10 ** 9, 10 ** 12 - (100 if len(calls) == 1 else 700) * 10 ** 9)
+        try:
+            SC.Scanner._statvfs = fake
+            rid = SC.Scanner(dbp, root, batch_size=2).run()
+        finally:
+            SC.Scanner._statvfs = orig
+        c = D.connect(dbp)
+        try:
+            run = D.get_run(c, rid)
+        finally:
+            c.close()
+        assert run["status"] == "done" and run["fs_used_bytes"] == 700 * 10 ** 9 and len(calls) >= 2, (dict(run), calls)
+    print("F 두 번째 리뷰(예측 시각 · 예상일 지남 · 안쪽 파일시스템 · 읽지 못한 조건 · 마운트 · 스레드 실패 · 끝날 때 사용량) OK")
+
+
 def main() -> int:
     check_a_settings_schedule()
     check_b_empty()
@@ -667,6 +824,7 @@ def main() -> int:
     check_e1_find_conditions()
     check_e2_forecast_portal_mounts()
     check_e3_weekly()
+    check_f_second_review()
     print("2.24.0 회귀: 전부 통과")
     return 0
 

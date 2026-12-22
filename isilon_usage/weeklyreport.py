@@ -268,8 +268,13 @@ def collect(data_dir: str, mconn, settings: dict, now: Optional[float] = None, t
         else:
             roots.append(item)
     live = [x for x in roots if not x.get("nested_in")]       # 안쪽 경로(다른 경로 아래)는 합계에서 뺀다 — 홈 · 포탈과 같게
-    fc_ = [x["forecast"] for x in live]
-    over90 = [x for x in live if x["used_pct"] is not None and x["used_pct"] >= 90]
+    # 파일시스템 수(90% 넘음 등)는 같은 파일시스템을 한 번만 — 안쪽 경로라도 따로 마운트한 다른 파일시스템이면 센다(포탈과 같은 기준)
+    from . import manager as _mgr
+    fsl = _mgr.fs_counted(roots, key=lambda x: x["root_path"], outer=lambda x: x.get("nested_in"),
+                           total=lambda x: x["fs_total"])
+    fc_ = [x["forecast"] for x in fsl]
+    over90 = [x for x in fsl if x["forecast"].get("over90_now")
+              or (x["used_pct"] is not None and x["used_pct"] >= 90)]
     spans = [x["span_days"] for x in live if x["delta"] is not None and x["span_days"] is not None]
     cap = ov.get("total_capacity_bytes")
     totals = {
@@ -281,7 +286,7 @@ def collect(data_dir: str, mconn, settings: dict, now: Optional[float] = None, t
         # 견준 기간이 모두 대략 한 주(6~8일)면 '지난주보다', 아니면 '비교 스캔보다'(제목 · 요약)
         "weekly": bool(spans) and all(6.0 <= d <= 8.0 for d in spans),
         "over90": len(over90),
-        "soon30": sum(1 for x in live if x not in over90 and (x["forecast"].get("days_to_90pct") is not None)
+        "soon30": sum(1 for x in fsl if x not in over90 and (x["forecast"].get("days_to_90pct") is not None)
                       and x["forecast"]["days_to_90pct"] <= 30),   # 포탈 '용량 소진 예측'의 칩과 같은 기준
         "full90": sum(1 for f in fc_ if f.get("days_to_full") is not None and f["days_to_full"] <= 90),
     }
@@ -321,7 +326,8 @@ def _root_item(data_dir: str, mconn, r: dict, top_n: int) -> dict:
         else:
             item["change_why"] = d.get("reason") or "견주지 못했습니다"
     fc = _sv.forecast_capacity(mconn, {"root_path": rp})
-    item["forecast"] = dict((k, fc.get(k)) for k in ("enough", "growth_per_day", "days_to_90pct", "days_to_full", "reason", "points"))
+    item["forecast"] = dict((k, fc.get(k)) for k in ("enough", "growth_per_day", "days_to_90pct", "days_to_full", "reason", "points",
+                                                     "over90_now", "full_now"))
     st, why = _stats_of(mconn, row, top_n)
     item["stats"], item["stats_why"] = st, why
     return item
@@ -354,11 +360,11 @@ def day(ts) -> str:
 DAYS_MAX = 36500                 # 100년 — 넘으면 날짜를 적지 않는다(포탈의 FC_DAYS_MAX 와 같은 선)
 
 
-def _days_text(days, base_ts) -> str:
+def _days_text(days, base_ts, measured=False) -> str:
     if days is None:
         return "—"
-    if days <= 0:
-        return "이미"
+    if days <= 0:      # 잰 값으로 넘었으면 '이미', 아니면 추세로 센 날이 지났다(다시 스캔하면 확인 — 화면과 같게, 2.24.0 리뷰)
+        return "이미" if measured else "예상일 지남"
     if days > DAYS_MAX:
         return "100년 넘게"
     return "%d일 뒤(%s)" % (int(round(days)), day(base_ts + days * 86400))
@@ -419,7 +425,8 @@ def text(rep: dict) -> str:
             g = f["growth_per_day"]
             if g > 0:
                 L.append("  예측: 하루 %s · 90%%까지 %s · 가득 참 %s (완료 스캔 %s개)" % (
-                    signed(g), _days_text(f.get("days_to_90pct"), now), _days_text(f.get("days_to_full"), now), f.get("points")))
+                    signed(g), _days_text(f.get("days_to_90pct"), now, f.get("over90_now")),
+                    _days_text(f.get("days_to_full"), now, f.get("full_now")), f.get("points")))
             else:
                 L.append("  예측: 늘지 않음(하루 %s, 완료 스캔 %s개)" % (signed(g), f.get("points")))
         else:

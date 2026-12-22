@@ -89,7 +89,7 @@ def check_b_portal() -> None:
     f = P._sanitize_forecast({"points": "3", "enough": "yes", "growth_per_day": 10 ** 400, "days_to_90pct": -1,
                               "days_to_full": 1e9, "reason": 5})
     assert f == {"points": 3, "enough": False, "reason": None, "growth_per_day": None, "days_to_90pct": None,
-                 "days_to_full": None, "fs_total_bytes": 0, "fs_used_bytes": 0, "fs_at": None}, f   # fs_at: 2.24.0
+                 "days_to_full": None, "fs_total_bytes": 0, "fs_used_bytes": 0, "fs_at": None, "full_now": False}, f   # fs_at · full_now: 2.24.0
     ov = P._sanitize_overall({"roots": [dict(_root("/a", 10.0, 20.0)), {"root_path": "/b", "forecast": "bad"}]})
     assert ov["roots"][0]["forecast"]["days_to_90pct"] == 10.0 and ov["roots"][1]["forecast"] is None
     with tempfile.TemporaryDirectory() as pd:

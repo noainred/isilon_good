@@ -1076,7 +1076,7 @@ def list_errors(pconn, run_id: int, *, limit: int = 1000) -> dict:
 
 
 FORECAST_KEYS = ("points", "enough", "growth_per_day", "days_to_90pct", "days_to_full", "reason",
-                 "fs_total_bytes", "fs_used_bytes", "fs_at")   # (사용률도 예측이 쓴 파일시스템 숫자 그대로 — 같은 값)
+                 "fs_total_bytes", "fs_used_bytes", "fs_at", "full_now")   # (사용률도 예측이 쓴 파일시스템 숫자 그대로 — 같은 값)
 
 
 def attach_forecast(mconn, overall: dict) -> None:
@@ -1195,12 +1195,17 @@ def forecast_capacity(mconn, scan_row) -> dict:
            FROM scans WHERE root_path=? AND status='done' AND scanned_bytes>0
              AND COALESCE(size_mode,'')=? AND COALESCE(opt_max_depth,0)=?
            ORDER BY id""", (root, _sm, _md))]
-    # 파일시스템 사용량은 그 값을 기록한 가장 새 스캔에서(2.24.0) — 예전에는 상태와 무관하게 가장 새 스캔을 봐서, 다시 스캔하는
-    # 동안(pscan 은 끝날 때 기록 — 진행 중엔 0) 90% 넘은 파일시스템이 예측에서 통째로 빠졌다('늘지 않음'). 시각도 함께 —
-    # 예측 날수는 그 스캔 때의 사용량에서 센 것이므로 지난 날수만큼 빼야 '지금부터'가 된다
+    # 파일시스템 사용량은 그 값을 기록한 가장 새 '완료' 스캔에서, 그 스캔이 끝난 시각으로(2.24.0). 예전에는 상태와 무관하게 가장
+    # 새 스캔을 봐서, 다시 스캔하는 동안(pscan 은 끝날 때 기록 — 진행 중엔 0) 90% 넘은 파일시스템이 예측에서 통째로 빠졌다.
+    # 예측 날수는 그 스캔 때의 사용량에서 센 것이므로 지난 날수만큼 빼야 '지금부터'가 된다. 진행 중 · 재개한 스캔은 시작 시각이
+    # 사용량을 잰 때가 아니라(재개는 새로 잰다) 쓰지 않는다 — 완료 스캔에 값이 없을 때만 진행 중 스캔의 값을 마지막 갱신 시각으로.
     latest = mconn.execute(
-        "SELECT fs_total_bytes, fs_used_bytes, fs_free_bytes, COALESCE(finished_at, started_at) AS ts FROM scans "
-        "WHERE root_path=? AND fs_total_bytes>0 ORDER BY id DESC LIMIT 1", (root,)).fetchone()
+        "SELECT fs_total_bytes, fs_used_bytes, fs_free_bytes, finished_at AS ts FROM scans "
+        "WHERE root_path=? AND status='done' AND fs_total_bytes>0 ORDER BY id DESC LIMIT 1", (root,)).fetchone()
+    if latest is None:
+        latest = mconn.execute(
+            "SELECT fs_total_bytes, fs_used_bytes, fs_free_bytes, COALESCE(updated_at, finished_at, started_at) AS ts FROM scans "
+            "WHERE root_path=? AND fs_total_bytes>0 ORDER BY id DESC LIMIT 1", (root,)).fetchone()
     fs_total = int(latest["fs_total_bytes"] or 0) if latest else 0
     fs_used = int(latest["fs_used_bytes"] or 0) if latest else 0
     fs_free = int(latest["fs_free_bytes"] or 0) if latest else 0
@@ -1211,10 +1216,14 @@ def forecast_capacity(mconn, scan_row) -> dict:
            "fs_free_bytes": fs_free, "fs_at": fs_at,
            "enough": len(pts) >= 2, "growth_per_day": None,
            "days_to_90pct": None, "days_to_full": None}
-    # 이미 넘은 것은 추세와 무관하게 0(2.24.0) — 100% 찬 파일시스템이 '가득 참: —'으로 90일 안 칩에서 빠졌다
-    if fs_total > 0 and fs_used >= fs_total * 0.9:
+    # 이미 넘은 것은 추세와 무관하게 0(2.24.0) — 100% 찬 파일시스템이 '가득 참: —'으로 90일 안 칩에서 빠졌다.
+    # over90_now · full_now = 잰 값으로 넘었다('이미 넘음'). 잰 값은 아니지만 추세로 센 날이 이미 지났으면 0 인데 이것은
+    # '예상일 지남'(다시 스캔하면 확인된다) — 화면이 둘을 다르게 적는다(85% 막대 옆에 '이미 넘음'이 보였다 — 리뷰)
+    out["over90_now"] = bool(fs_total > 0 and fs_used >= fs_total * 0.9)
+    out["full_now"] = bool(fs_total > 0 and fs_free <= 0)
+    if out["over90_now"]:
         out["days_to_90pct"] = 0.0
-    if fs_total > 0 and fs_free <= 0:
+    if out["full_now"]:
         out["days_to_full"] = 0.0
     if len(pts) < 2:
         return out
@@ -4619,23 +4628,32 @@ class ScanController:
         cfg = wrmod.normalize_settings(self.settings.get("weekly_report"))
         if not cfg["on"]:
             return
-        if not wrmod.due(cfg, self._wr_effective(wrmod.load_state(self.data_dir)), now):
+        st0 = wrmod.load_state(self.data_dir)
+        if not wrmod.due(cfg, self._wr_effective(st0), now):
             return
         # '지금 보내기'가 도는 중이면 이번 확인은 넘긴다 — 슬롯을 기록하지 않으므로 다음 확인(20초 뒤)에 보낸다.
         # (예전에는 슬롯을 먼저 기록한 뒤 스레드가 잠금을 못 얻어 그 주의 보고가 아무 기록 없이 사라졌다 — 2.24.0 리뷰)
         if not self._wr_lock.acquire(False):
             return
+        handed = False          # 잠금을 보내기 스레드에 넘겼는가(넘겼으면 그 스레드가 푼다)
+        prev_mem = self._wr_mem_last_run
         try:
             # 보내기 전에 이번 슬롯을 기록한다 — 메일이 실패해도 20초마다 다시 보내지 않는다(실패는 기록 · 화면에 남는다).
             # 기록 파일을 못 써도 메모리에 남겨 다시 보내지 않는다(다시 시작하면 그 슬롯을 한 번 더 보낼 수 있다)
             self._wr_mem_last_run = now
             if not self._wr_state_update({"last_run": now}):
                 self._log("weekly report: 기록 파일(%s)을 쓰지 못했습니다 — 이번 슬롯은 메모리에만 남깁니다" % wrmod.STATE_FILE)
-            threading.Thread(target=self.weekly_report_send, kwargs={"scheduled": True, "_locked": True},
-                             name="weekly-report", daemon=True).start()
-        except BaseException:
-            self._wr_lock.release()
-            raise
+            try:
+                threading.Thread(target=self.weekly_report_send, kwargs={"scheduled": True, "_locked": True},
+                                 name="weekly-report", daemon=True).start()
+                handed = True
+            except Exception as e:  # noqa: BLE001 — 스레드를 못 띄웠으면 슬롯 기록을 되돌린다(다음 확인에 다시 — 리뷰)
+                self._wr_mem_last_run = prev_mem
+                self._wr_state_update({"last_run": wrmod.last_run_of(st0)})
+                self._log("weekly report: 보내기 스레드를 시작하지 못했습니다(다음 확인에 다시): %s: %s" % (type(e).__name__, e))
+        finally:
+            if not handed:
+                self._wr_lock.release()
 
     FIND_NOTICE_NAMES = 20       # 알림에 이름별로 적는 수(많이 찾은 순) — 나머지는 '그 밖에 N개 이름'으로
 
