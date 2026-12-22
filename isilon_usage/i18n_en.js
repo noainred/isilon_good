@@ -581,6 +581,20 @@
       "Only names to exclude are filled in — add a name, period, size or owner to find anything.",
     "이름 없이 기간 · 크기 · 소유자만으로 찾으면 맞는 파일이 아주 많을 수 있습니다. 목록은 폴더별 묶음으로 먼저 보여 주고, 이 목록으로는 스캔 경로 전체를 한 번에 지울 수 없습니다(폴더를 골라서 합니다).":
       "Finding by period · size · owner without a name can match very many files. The list is shown grouped by folder first, and this list cannot delete the whole scan path at once (pick folders instead).",
+    // 주간 사용량 보고 메일(2.24.0) — 설정 → 알림
+    "주간 사용량 보고 메일": "Weekly usage report mail",
+    "— 사람들이 화면에 들어오지 않아도 매주 같은 표를 받습니다": "— people get the same tables every week without opening the screen",
+    "매주 보내기": "Send weekly", "요일": "Day", "시각": "Time", "표마다": "Rows per table", "줄까지": "max",
+    "월요일": "Monday", "화요일": "Tuesday", "수요일": "Wednesday", "목요일": "Thursday", "금요일": "Friday", "토요일": "Saturday", "일요일": "Sunday",
+    "같은 내용을 엑셀로 붙이기": "Attach the same content as Excel",
+    "받는 사람 — 쉼표로 여러 명, 비우면 위의 알림 메일 받는 사람": "Recipients — separate several with commas; empty = the alert mail recipients above",
+    "미리 보기": "Preview", "엑셀 받기": "Download Excel", "지금 보내기": "Send now",
+    "경로별 조사 용량 · 지난주와 견준 변화 · 가장 많이 커진 폴더 · 용량 예측 · 소유자별 · 확장자별 상위를 보냅니다(홈 · 분석 리포트와 같은 값). 소유자별 · 확장자별은 일반 스캔만 기록합니다(빠른 병렬 스캔 pscan 은 기록하지 않습니다). 시각은 이 서버의 시각이고, 서버가 꺼져 있어 놓친 보고는 같은 날 안에만 늦게 보냅니다. 미리 보기 · 지금 보내기는 저장한 설정으로 합니다.":
+      "Sends per-path scanned capacity · change vs. last week · fastest-growing folders · capacity forecast · top owners · top extensions (the same values as Home · Analysis report). Owner and extension totals are recorded only by the regular scan (the fast parallel scan, pscan, does not record them). The time is this server's time; a report missed while the server was off is sent late only on the same day. Preview · Send now use the saved settings.",
+    "보고를 만드는 중…": "Building the report…", "보내는 중…": "Sending…",
+    "보고 상태를 읽지 못했습니다.": "Could not read the report status.",
+    "꺼져 있습니다 — ‘매주 보내기’를 켜고 저장하면 보냅니다": "Off — turn on 'Send weekly' and save to send",
+    "받는 사람 없음": "No recipients",
     // 포탈 '현황' 용량 소진 예측(2.22.0)
     "용량 소진 예측": "Capacity runway forecast",
     "— 가장 먼저 찰 곳부터 · 각 엣지가 완료 스캔 기록으로 계산한 값": "— soonest to fill first · computed by each edge from its completed scans",
