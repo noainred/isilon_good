@@ -1984,7 +1984,8 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
       <div class="ms-opt"><div class="ms-k">작업 중</div><label class="ms-chk"><input type="checkbox" id="msSkip"><span>스캔·내용 점검·지우기가 도는 동안은 건너뜀 <span class="sub">— 측정이 작업을 늦추지 않게, 작업의 부하가 평균에 섞이지 않게(건너뛴 횟수는 따로 셉니다)</span></span></label></div>
       <div class="ms-opt"><div class="ms-k">알림</div><div class="ms-col">
         <label class="ms-chk" style="align-items:center; flex-wrap:wrap;"><input type="checkbox" id="msAl"><span>목록 읽기·쓰기·읽기가 7일 평균의</span><input id="msPct" class="setinput" type="number" min="5" max="95" step="5" style="width:80px;"><span>% 아래이거나, 지연이</span><input id="msLx" class="setinput" type="number" min="1.2" max="20" step="0.5" style="width:80px;"><span>배를 넘으면</span></label>
-        <div class="sub">두 번 잇달아 그럴 때 한 번 알리고, 평소로 돌아오면 한 번 더 알립니다 — 받는 곳은 <a href="#settings" class="link" data-goview="settings">설정</a>의 알림(웹훅·메일). 기준이 될 측정이 7일 안에 6번은 있어야 판정합니다.</div></div></div>
+        <div class="sub">두 번 잇달아 그럴 때 한 번 알리고, 평소로 돌아오면 한 번 더 알립니다 — 받는 곳은 <a href="#settings" class="link" data-goview="settings">설정</a>의 알림(웹훅·메일). 기준이 될 측정이 7일 안에 6번은 있어야 판정합니다.</div>
+        <label class="ms-chk"><input type="checkbox" id="msAd"><span>마운트가 끊기면 알림 <span class="sub">— 두 번 잇달아 재지 못하면(마운트 안 됨 · 응답 없음 · 경로 없음) 한 번, 다시 재지면 한 번</span></span></label></div></div>
       <div class="ms-opt"><div class="ms-k">기록 보관</div><div class="ms-row"><select id="msKeep" class="optsel" style="min-height:36px;"><option value="30">30일</option><option value="90">90일</option><option value="365">1년</option></select><span class="sub">한 번 잴 때마다 마운트당 한 줄</span></div></div>
       <div class="ms-row" style="margin-top:12px;"><button type="button" id="msSave" class="primary">저장</button><span id="msSaveMsg" class="sub" role="status"></span><span class="sub">설정 저장은 로그인한 사람만 합니다.</span></div>
       <ul class="sub" style="margin:14px 0 0; padding-left:18px; line-height:1.7;">
@@ -8438,7 +8439,10 @@ function _msRender() {
       });
       al.push(`<div><b translate="no">${escHtml(m.path)}</b> <b>가 평소보다 느립니다</b> <span>— ${escHtml(parts.join(" · "))}${m.since ? " · " + _ckWhen(m.since) + " 부터" : ""}</span></div>`);
     } else if (m.state === "error") {
-      al.push(`<div><b translate="no">${escHtml(m.path)}</b> <b>를 재지 못했습니다</b> <span>— ${escHtml(m.error || "")}</span></div>`);
+      // 끊김(2.21.1) — 두 번 잇달아 재지 못함(알림을 보낸 상태). 한 번만 실패했으면 '재지 못했습니다'
+      al.push(m.down
+        ? `<div><b translate="no">${escHtml(m.path)}</b> <b>의 연결이 끊겼습니다</b> <span>— ${escHtml(m.error || "")}${m.down_since ? " · " + _ckWhen(m.down_since) + " 부터" : ""}</span></div>`
+        : `<div><b translate="no">${escHtml(m.path)}</b> <b>를 재지 못했습니다</b> <span>— ${escHtml(m.error || "")}</span></div>`);
     }
   });
   $("msAlert").innerHTML = al.join("");
@@ -8538,12 +8542,13 @@ function _msFormFill() {
   _ms.formDone = true; _ms.iv = c.interval_min; _msIvChips();
   $("msLat").checked = c.lat; $("msLs").checked = c.ls; $("msWr").checked = c.wr; $("msRd").checked = c.rd;
   $("msWmb").value = String(c.write_mb); $("msSkip").checked = c.skip_busy; $("msAl").checked = c.alert;
+  $("msAd").checked = c.alert_down !== false;
   $("msPct").value = c.alert_pct; $("msLx").value = c.alert_lat_x; $("msKeep").value = String(c.keep_days);
   const bases = _ms.sum.bases || [];
   $("msPaths").innerHTML = bases.length ? bases.map(b => `<label class="ms-chk" style="align-items:center;"><input type="checkbox" value="${escHtml(b)}"${!c.paths.length || c.paths.includes(b) ? " checked" : ""}><span class="mono" translate="no">${escHtml(b)}</span></label>`).join("")
     : '<span class="sub">기본 경로가 비어 있습니다.</span>';
   const n = ["lat", "ls", "wr", "rd"].filter(k => c[k]).length;
-  $("msSetSum").textContent = `— ${c.interval_min ? _msIvName(c.interval_min) + "마다" : "주기 측정 꺼짐"} · ${n}가지 · ${c.skip_busy ? "작업 중 건너뜀" : "작업 중에도 잼"} · ${c.alert ? "알림 켬" : "알림 끔"}`;
+  $("msSetSum").textContent = `— ${c.interval_min ? _msIvName(c.interval_min) + "마다" : "주기 측정 꺼짐"} · ${n}가지 · ${c.skip_busy ? "작업 중 건너뜀" : "작업 중에도 잼"} · ${c.alert ? "느림 알림 켬" : "느림 알림 끔"} · ${c.alert_down !== false ? "끊김 알림 켬" : "끊김 알림 끔"}`;
 }
 async function msSave() {
   const msg = $("msSaveMsg"), bases = (_ms.sum && _ms.sum.bases) || [];
@@ -8555,7 +8560,8 @@ async function msSave() {
   if (!["lat", "ls", "wr", "rd"].some(k => $("ms" + k[0].toUpperCase() + k.slice(1)).checked)) { msg.textContent = "재는 것을 하나 이상 고르세요."; return; }
   const ms = {interval_min: _ms.iv, paths: sel.length === bases.length ? [] : sel, lat: $("msLat").checked, ls: $("msLs").checked,
               wr: $("msWr").checked, rd: $("msRd").checked, write_mb: parseInt($("msWmb").value, 10), skip_busy: $("msSkip").checked,
-              alert: $("msAl").checked, alert_pct: pct, alert_lat_x: lx, keep_days: parseInt($("msKeep").value, 10)};
+              alert: $("msAl").checked, alert_pct: pct, alert_lat_x: lx, keep_days: parseInt($("msKeep").value, 10),
+              alert_down: $("msAd").checked};
   msg.textContent = "저장하는 중…";
   try {
     const j = await (await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"},

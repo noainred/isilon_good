@@ -1493,14 +1493,15 @@ class ScanController:
         return None
 
     def _mspeed_notify(self, payload: dict) -> None:
-        """느려짐·회복 알림 — 설정 → 알림의 웹훅·메일(스캔 알림과 같은 받는 곳)."""
+        """느려짐·회복 · 끊김·다시 연결됨(2.21.1) 알림 — 설정 → 알림의 웹훅·메일(스캔 알림과 같은 받는 곳)."""
         from . import notify as notifymod
         payload = dict(payload, hostname=socket.gethostname())
         webhook = self.settings.get("notify_webhook", "")
         if webhook:
             notifymod.send(webhook, dict(payload, text="[isilon_usage] " + payload.get("text", "")))
         if self.settings.get("notify_email"):
-            notifymod.send_email(self.settings, "[isilon_usage] 마운트 속도: %s" % payload.get("text", "")[:120],
+            kind = "마운트 연결" if payload.get("event") in ("mount_speed_down", "mount_speed_up") else "마운트 속도"
+            notifymod.send_email(self.settings, "[isilon_usage] %s: %s" % (kind, payload.get("text", "")[:120]),
                                  payload.get("text", "") + "\n\n서버: %s" % payload["hostname"])
 
     def _mspeed_loop(self) -> None:

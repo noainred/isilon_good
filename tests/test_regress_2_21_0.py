@@ -439,7 +439,8 @@ def check_d_portal() -> None:
         assert o["duplicates"] == 1 and "A2" not in st, "같은 엣지를 두 번 등록하면 한 번만"
         assert st == {"A": "ok", "B": "ok", "C": "unsupported", "D": "offline", "E": "off", "F": "nomount"}, st
         t = o["totals"]
-        assert t == {"nodes": 6, "with_values": 4, "mounts": 5, "slow": 1, "unsupported": 1, "offline": 1}, t
+        want = {"nodes": 6, "with_values": 4, "mounts": 5, "slow": 1, "unsupported": 1, "offline": 1}
+        assert {k: t[k] for k in want} == want, t          # (2.21.1 에 down 이 더해졌다)
         assert o["medians"]["rd"]["avg7"] == 300.0, o["medians"]["rd"]      # 1·200·300·400·600 → 300
         ra = next(r for r in o["nodes"] if r["id"] == "A")
         assert abs(ra["mounts"][0]["last_ts"] - (now - 100 + 3 * 3600)) < 1, "엣지 시계 차이(3시간)를 포탈 시계로 옮긴다"

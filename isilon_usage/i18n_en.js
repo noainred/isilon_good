@@ -548,7 +548,7 @@
     "주기 측정 꺼짐": "Scheduled measurement off",
     "아직 잰 적이 없습니다.": "Never measured yet.",
     "가 평소보다 느립니다": "is slower than usual",
-    "를 재지 못했습니다": "could not be measured",
+    "를 재지 못했습니다": "could not be measured", "의 연결이 끊겼습니다": "has lost its connection", "마운트가 끊기면 알림": "Alert when a mount drops", "— 두 번 잇달아 재지 못하면(마운트 안 됨 · 응답 없음 · 경로 없음) 한 번, 다시 재지면 한 번": "— once after two failed measurements in a row (not mounted · no response · path missing), and once more when it can be measured again",
     "잴 마운트가 없습니다 —": "No mounts to measure —",
     "의 기본 경로(mount_bases)에 마운트한 경로를 등록하세요.": ": add mounted paths to the base paths (mount_bases).",
     "재지 않음": "Not measured",

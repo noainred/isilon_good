@@ -13,6 +13,7 @@
 
 ‘평소보다 느림’: 마지막 값이 그 마운트 자신의 7일 평균의 alert_pct% 아래(지연은 alert_lat_x 배 위)일 때.
 기준을 세울 측정이 MIN_BASE 번 안 되면 판정하지 않는다. 알림(웹훅·메일)은 두 번 잇달아 느릴 때 한 번, 회복하면 한 번.
+‘끊김’(2.21.1): 두 번 잇달아 재지 못하면(마운트 안 됨·응답 없음·경로 없음) 한 번, 다시 재지면 한 번(alert_down).
 
 주의(정직하게): 이 서버 한 대와 NAS 사이의 값이다(클러스터 전체 성능이 아님). 읽기는 NAS 쪽 캐시에서 나올 수 있어
 디스크 속도보다 빠를 수 있다. 다른 작업의 부하가 섞이므로 한 번 값보다 평균·평소 범위로 본다.
@@ -55,8 +56,13 @@ DEFAULTS = {
     "write_mb": 256,
     "skip_busy": True,      # 스캔·내용 점검이 도는 동안 예약 측정 건너뜀
     "alert": True, "alert_pct": 50, "alert_lat_x": 3.0,
+    "alert_down": True,     # 두 번 잇달아 재지 못하면(마운트 안 됨·응답 없음·경로 없음) 알림, 다시 재지면 알림(2.21.1)
     "keep_days": 90,
 }
+
+
+BOOL_KEYS = ("lat", "ls", "wr", "rd", "skip_busy", "alert", "alert_down")
+DOWN_AFTER = 2                         # 잇달아 이만큼 재지 못하면 '끊김'
 
 
 def normalize_settings(raw) -> dict:
@@ -77,7 +83,7 @@ def normalize_settings(raw) -> dict:
                 if p not in out:
                     out.append(p)
     s["paths"] = out[:MAX_PATHS]
-    for k in ("lat", "ls", "wr", "rd", "skip_busy", "alert"):
+    for k in BOOL_KEYS:
         if isinstance(r.get(k), bool):
             s[k] = r[k]
     try:
@@ -115,7 +121,7 @@ def validate_settings(raw) -> Optional[str]:
             return "%s 는 정수여야 합니다" % k
     if "interval_min" in raw and raw["interval_min"] not in INTERVALS:
         return "주기는 %s 분 중 하나여야 합니다(0 = 끄기)" % "/".join(str(x) for x in INTERVALS)
-    for k in ("lat", "ls", "wr", "rd", "skip_busy", "alert"):
+    for k in BOOL_KEYS:
         if k in raw and not isinstance(raw[k], bool):
             return "%s 는 참/거짓이어야 합니다" % k
     if "write_mb" in raw and raw["write_mb"] not in WRITE_SIZES:
@@ -441,6 +447,7 @@ CREATE TABLE IF NOT EXISTS samples(
   skipped TEXT, error TEXT, note TEXT, trig TEXT, dur REAL);
 CREATE INDEX IF NOT EXISTS i_samples_path_ts ON samples(path, ts);
 CREATE TABLE IF NOT EXISTS alerts(path TEXT PRIMARY KEY, slow INTEGER NOT NULL, since REAL, at REAL);
+CREATE TABLE IF NOT EXISTS down_alerts(path TEXT PRIMARY KEY, down INTEGER NOT NULL, since REAL, at REAL, reason TEXT);
 """
 
 
@@ -705,8 +712,10 @@ class MountSpeed:
             state = "learning"
         else:
             state = "ok"
+        dn = self._down_state(path)
         return {
             "path": path, "state": state, "slow": slow_keys, "since": since, "mount": mount_info(path),
+            "down": bool(dn and dn["down"]), "down_since": dn["since"] if dn and dn["down"] else None,
             "last_ts": last["ts"] if last else None, "last_note": (last or {}).get("note"),
             "error": last_any.get("error") if state == "error" else None,
             "error_ts": last_any["ts"] if state == "error" else None,
@@ -758,6 +767,7 @@ class MountSpeed:
                 mm[k] = {f: (round(x[f], 3) if isinstance(x[f], float) else x[f])
                          for f in ("last", "avg24", "avg7", "avg30", "n7", "slow")}
             out.append({"path": mt["path"], "state": mt["state"], "last_ts": mt["last_ts"], "since": mt["since"],
+                        "down": mt["down"], "down_since": mt["down_since"], "error": mt["error"],   # (끊김 2.21.1)
                         "metrics": mm})
         return {"at": sm["now"], "interval_min": sm["settings"]["interval_min"], "mounts": out}
 
@@ -802,10 +812,71 @@ class MountSpeed:
         return ("\ufeff" + buf.getvalue()).encode("utf-8")
 
     # ---- 알림 ----
+    def _down_state(self, path: str) -> Optional[dict]:
+        c = self._conn()
+        try:
+            r = c.execute("SELECT down, since, at, reason FROM down_alerts WHERE path=?", (path,)).fetchone()
+            return dict(r) if r else None
+        finally:
+            c.close()
+
+    def _check_down(self, p: str, cfg: dict, now: float) -> None:
+        """끊김·다시 연결됨(2.21.1) — 건너뛴 줄은 빼고 마지막 DOWN_AFTER 번이 모두 오류면 끊김, 마지막 한 번이 재지면 다시 연결됨.
+        느림 판정(평균·기준)과는 따로 본다 — 끊긴 동안은 값이 없어 느림 판정이 아무것도 알리지 못했다."""
+        c = self._conn()
+        try:
+            last = [dict(r) for r in c.execute(
+                "SELECT ts, error FROM samples WHERE path=? AND skipped IS NULL ORDER BY ts DESC LIMIT ?", (p, DOWN_AFTER))]
+            streak_from = None
+            if last and last[0]["error"]:
+                for r in c.execute("SELECT ts, error FROM samples WHERE path=? AND skipped IS NULL ORDER BY ts DESC "
+                                   "LIMIT 500", (p,)):
+                    if not r["error"]:
+                        break
+                    streak_from = r["ts"]
+        finally:
+            c.close()
+        prev = self._down_state(p)
+        was = bool(prev and prev["down"])
+        event = None
+        if not was and len(last) == DOWN_AFTER and all(r["error"] for r in last):
+            event = "down"
+        elif was and last and not last[0]["error"]:
+            event = "up"
+        if event is None:
+            return
+        reason = (last[0]["error"] or "")[:300] if event == "down" else (prev or {}).get("reason")
+        since = streak_from if event == "down" else (prev or {}).get("since")
+        with self._lock:
+            c = self._conn()
+            try:
+                with c:
+                    c.execute("INSERT OR REPLACE INTO down_alerts(path,down,since,at,reason) VALUES(?,?,?,?,?)",
+                              (p, 1 if event == "down" else 0, since, now, reason))
+            finally:
+                c.close()
+        if not (cfg.get("alert_down", True) and self._notify):
+            return
+        if event == "down":
+            text = "%s 를 %d번 잇달아 재지 못했습니다(연결 끊김) — %s%s" % (
+                p, DOWN_AFTER, reason, (" · %s 부터" % time.strftime("%Y-%m-%d %H:%M", time.localtime(since))) if since else "")
+        else:
+            text = "%s 가 다시 재집니다(연결됨)%s" % (
+                p, (" — 끊겼던 시간 %s ~ %s" % (time.strftime("%m-%d %H:%M", time.localtime(since)),
+                                            time.strftime("%m-%d %H:%M", time.localtime(now)))) if since else "")
+        try:
+            self._notify({"event": "mount_speed_" + event, "path": p, "since": since, "reason": reason, "text": text})
+        except Exception as e:  # noqa: BLE001
+            self._log("[mount-speed] 알림 실패: %s" % e)
+
     def _check_alerts(self, paths: List[str]) -> None:
         cfg = self.cfg()
         now = time.time()
         for p in paths:
+            try:
+                self._check_down(p, cfg, now)
+            except Exception as e:  # noqa: BLE001 — 끊김 판정의 오류가 느림 판정을 막지 않게
+                self._log("[mount-speed] 끊김 판정 오류: %s: %s" % (type(e).__name__, e))
             sm = self.mount_summary(p, now, cfg)
             c = self._conn()
             try:
