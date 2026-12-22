@@ -1074,7 +1074,24 @@ def list_errors(pconn, run_id: int, *, limit: int = 1000) -> dict:
     return out
 
 
-def overall_live(mconn, data_dir: str, finddel=None, check=None, mspeed=None) -> dict:
+FORECAST_KEYS = ("points", "enough", "growth_per_day", "days_to_90pct", "days_to_full", "reason",
+                 "fs_total_bytes", "fs_used_bytes")          # (사용률도 예측이 쓴 파일시스템 숫자 그대로 — 같은 값)
+
+
+def attach_forecast(mconn, overall: dict) -> None:
+    """루트마다 용량 소진 예측(forecast_capacity — 엣지 '분석 리포트'의 예측과 같은 함수 · 같은 값)을 붙인다(2.22.0).
+    포탈 동기화 요약에만 붙인다 — 화면이 몇 초마다 부르는 /api/scans 에는 붙이지 않는다(루트마다 질의 3번)."""
+    for r in overall.get("roots") or []:
+        if r.get("capacity_none") or not r.get("root_path"):
+            continue
+        try:
+            f = forecast_capacity(mconn, {"root_path": r["root_path"]})
+        except Exception:  # noqa: BLE001 — 표시용, 한 루트의 실패가 요약 전체를 막지 않게
+            continue
+        r["forecast"] = {k: f.get(k) for k in FORECAST_KEYS}
+
+
+def overall_live(mconn, data_dir: str, finddel=None, check=None, mspeed=None, forecast: bool = False) -> dict:
     """overall_capacity + 진행 중 스캔의 '느려짐'(최근 1시간 속도가 평균의 20% 미만) — 화면(/api/scans)과 포탈 복제
     meta 가 같은 값을 쓰게 한 곳에서(단일 소스, 1.99.52: 홈 카드 '느려졌습니다'·포탈 '확인이 필요한 엣지').
     finddel(찾은 파일 지우기 관리자)을 주면 찾기 요약에 지운 수·지금 도는 지우기 작업도 붙인다(2.3.0 포탈 '파일 찾기')."""
@@ -1098,6 +1115,8 @@ def overall_live(mconn, data_dir: str, finddel=None, check=None, mspeed=None) ->
             overall["mount_speed"] = mspeed.portal_summary()
         except Exception:  # noqa: BLE001 — 표시용
             overall["mount_speed"] = None
+    if forecast:                            # 용량 소진 예측(2.22.0) — 포탈 동기화 요약에만
+        attach_forecast(mconn, overall)
     return overall
 
 
@@ -6832,7 +6851,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         scans = mgrmod.list_scans(mconn, limit=-1)
         overall = overall_live(mconn, self.data_dir, self.controller.finddel if self.controller else None,
                                self.controller.contentcheck if self.controller else None,
-                               self.controller.mountspeed if self.controller else None)
+                               self.controller.mountspeed if self.controller else None, forecast=True)
         # 반복(완료 후 자동 재시작) 중인 루트를 표시해 포탈도 '반복 동작 중'을 알 수 있게 한다.
         if self.controller:
             _ar = set(self.controller.auto_restart_ids())

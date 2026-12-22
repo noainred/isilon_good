@@ -440,6 +440,8 @@ def _sanitize_overall(ov) -> dict:
                 r[k] = r[k] is True
         if "find" in r:
             r["find"] = _sanitize_find(r["find"])
+        if "forecast" in r:                  # 용량 소진 예측(2.22.0) — 키가 없으면 구버전 엣지
+            r["forecast"] = _sanitize_forecast(r["forecast"])
         roots.append(r)
     out["roots"] = roots
     if "find_delete" in out:
@@ -448,6 +450,26 @@ def _sanitize_overall(ov) -> dict:
         out["content_check"] = _sanitize_check(out["content_check"])
     if "mount_speed" in out:               # 마운트 속도(2.21.0) — 키가 없으면 구버전 엣지(측정 기능 없음)
         out["mount_speed"] = _sanitize_mount_speed(out["mount_speed"])
+    return out
+
+
+FC_DAYS_MAX = 36500.0       # 100년 — 이보다 먼 예상일은 '예측 없음'과 같다(시각 변환도 넘친다)
+
+
+def _sanitize_forecast(f):
+    """엣지가 보낸 루트의 용량 소진 예측(server.forecast_capacity 의 숫자들) → 포탈이 믿고 쓸 모양, 아니면 None."""
+    if not isinstance(f, dict):
+        return None
+    out = {"points": _count(f.get("points")) or 0, "enough": f.get("enough") is True,
+           "reason": _short(f.get("reason"), 200)}
+    g = _num(f.get("growth_per_day"))
+    out["growth_per_day"] = float(g) if (g is not None and abs(g) < 1e18) else None
+    for k in ("days_to_90pct", "days_to_full"):
+        d = _num(f.get(k))
+        out[k] = float(d) if (d is not None and 0 <= d <= FC_DAYS_MAX) else None
+    for k in ("fs_total_bytes", "fs_used_bytes"):
+        b = _num(f.get(k))
+        out[k] = int(b) if (b is not None and 0 <= b < 1e21) else 0
     return out
 
 
@@ -3690,6 +3712,76 @@ class PortalController:
                   "offline": sum(1 for r in rows if r["state"] in ("offline", "never"))}
         return {"ok": True, "now": time.time(), "nodes": rows, "medians": meds, "totals": totals, "duplicates": dups}
 
+    def capacity_forecast(self) -> dict:
+        """전체 법인의 용량 소진 예측 — 가장 먼저 찰 곳 순(2.22.0). 엣지가 동기화 요약의 루트마다 보낸 예측(엣지 '분석 리포트'와
+        같은 함수 forecast_capacity 의 값)을 모으기만 한다 — 포탈이 다시 계산하지 않는다(단일 소스).
+        예상일 = 포탈이 그 요약을 받은 시각 + 엣지가 계산한 남은 날수(포탈 시계). 같은 엣지를 두 번 등록한 노드는 한 번만."""
+        with self._lock:
+            cache = dict(self._cache)
+            nodes_snapshot = list(self.nodes)
+        reps = self._edge_reps(nodes_snapshot, cache)
+        rows, unsupported, offline, dups = [], [], [], 0
+        for n in nodes_snapshot:
+            nid = n.get("id")
+            k_ = self._edge_key(n.get("url"))
+            if k_ and reps.get(k_) not in (None, nid):
+                dups += 1
+                continue
+            if not n.get("enabled", True):
+                continue
+            c = cache.get(nid, {}) or {}
+            ov = c.get("overall") if isinstance(c.get("overall"), dict) else {}
+            roots = [r for r in (ov.get("roots") or []) if isinstance(r, dict)]
+            is_on = bool(c.get("online"))
+            if not is_on and roots:
+                offline.append(nid)
+            base = _num(c.get("ts"))
+            if roots and is_on and not any("forecast" in r for r in roots):
+                if any(not r.get("capacity_none") for r in roots):
+                    unsupported.append(nid)          # 용량을 센 루트가 있는데 예측이 없다 = 엣지가 2.22.0 미만
+                continue
+            for r in roots:
+                f = r.get("forecast")
+                if not isinstance(f, dict):
+                    continue
+                tot, used = f.get("fs_total_bytes") or 0, f.get("fs_used_bytes") or 0   # 예측이 쓴 숫자 그대로
+                d90, dfull = f.get("days_to_90pct"), f.get("days_to_full")
+                pct = round(100.0 * used / tot, 1) if tot > 0 else None
+                rows.append({
+                    "node": nid, "region": n.get("region") or "", "url": netutil.mask_url_secret(n.get("url") or ""),
+                    "root_path": r.get("root_path"), "nested_in": r.get("nested_in"), "stale": not is_on,
+                    "fs_total_bytes": tot, "fs_used_bytes": used, "used_pct": pct,
+                    "over90": pct is not None and pct >= 90,      # 이미 90% 넘음(늘지 않아 예상일이 없어도)
+                    "growth_per_day": f.get("growth_per_day"), "days_to_90pct": d90, "days_to_full": dfull,
+                    "at_90pct": (base + d90 * 86400) if (base and d90 is not None) else None,
+                    "at_full": (base + dfull * 86400) if (base and dfull is not None) else None,
+                    "points": f.get("points"), "enough": f.get("enough"), "reason": f.get("reason"),
+                })
+
+        def _key(x):
+            # 이미 90% 넘은 곳 → 예상일이 이른 곳 → 늘지 않는 곳 → 아직 예측 못 한 곳. 같은 무리 안에선 사용률 높은 곳부터.
+            t = x["at_90pct"] if x["at_90pct"] is not None else x["at_full"]
+            if x["over90"]:
+                grp, t = 0, -1.0
+            else:
+                grp = 1 if t is not None else (2 if x["enough"] else 3)
+            return (grp, t if t is not None else 0, -(x["used_pct"] or 0), x["node"] or "", x["root_path"] or "")
+        rows.sort(key=_key)
+        live = [x for x in rows if not x["stale"]]
+        totals = {
+            "roots": len(rows),
+            "predicted": sum(1 for x in rows if x["at_90pct"] is not None or x["at_full"] is not None),
+            "over90": sum(1 for x in live if x["over90"]),
+            "soon30": sum(1 for x in live if not x["over90"] and x["days_to_90pct"] is not None
+                          and x["days_to_90pct"] <= 30),
+            "full90": sum(1 for x in live if x["days_to_full"] is not None and x["days_to_full"] <= 90),
+            "flat": sum(1 for x in rows if x["enough"] and x["at_90pct"] is None and x["at_full"] is None),
+            "not_enough": sum(1 for x in rows if not x["enough"]),
+            "unsupported": len(unsupported), "offline": len(offline),
+        }
+        return {"ok": True, "now": time.time(), "rows": rows, "totals": totals, "unsupported": unsupported,
+                "offline": offline, "duplicates": dups}
+
     def mount_speed_series(self, nid: str, path: str, metric: str, days: int) -> dict:
         """겹쳐 보기 한 줄 — 그 엣지의 /api/mountspeed/series 를 그때 받아 와 시각을 포탈 시계로 옮긴다(엣지에 저장된
         기록을 포탈에 복제하지 않는다)."""
@@ -4938,6 +5030,9 @@ class PortalHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+                return
+            if path == "/api/portal/forecast":            # 법인별 용량 소진 예측(2.22.0) — 엣지가 보낸 예측을 모으기만
+                self._send_json(c.capacity_forecast())
                 return
             if path == "/api/portal/mountspeed":          # 법인별 마운트 속도(2.21.0) — 동기화 때 받은 평균만
                 self._send_json(c.mount_speed_overview())

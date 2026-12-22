@@ -550,6 +550,23 @@
     "가 평소보다 느립니다": "is slower than usual",
     "를 재지 못했습니다": "could not be measured", "의 연결이 끊겼습니다": "has lost its connection", "마운트가 끊기면 알림": "Alert when a mount drops", "— 두 번 잇달아 재지 못하면(마운트 안 됨 · 응답 없음 · 경로 없음) 한 번, 다시 재지면 한 번": "— once after two failed measurements in a row (not mounted · no response · path missing), and once more when it can be measured again",
     "잴 마운트가 없습니다 —": "No mounts to measure —",
+    // 포탈 '현황' 용량 소진 예측(2.22.0)
+    "용량 소진 예측": "Capacity runway forecast",
+    "— 가장 먼저 찰 곳부터 · 각 엣지가 완료 스캔 기록으로 계산한 값": "— soonest to fill first · computed by each edge from its completed scans",
+    "법인 · 경로": "Site · path", "사용률": "Usage", "하루 증가": "Growth / day", "90% 도달": "Reaches 90%", "가득 참": "Full",
+    "이미 넘음": "Already over", "하루 안": "Within a day", "연결 끊김 — 마지막 값": "Disconnected — last value",
+    "(줄어듦)": "(shrinking)", "늘지 않음": "Not growing", "늘지 않아 예측 없음": "Not growing — no forecast",
+    "늘지 않아 예측 없음 — 이미 90% 넘음": "Not growing — no forecast, already over 90%",
+    "가장 먼저 찰 8곳만 보기": "Show only the 8 soonest",
+    "90% 넘음": "Over 90%", "30일 안에 90%": "90% within 30 days", "90일 안에 가득 참": "Full within 90 days",
+    "예측한 경로": "Paths forecast",
+    "받은 경로가 없습니다.": "No paths received.",
+    "아직 예측할 수 있는 경로가 없습니다 — 같은 경로를 하루 이상 간격으로 두 번 이상 끝까지 스캔하면 나옵니다.":
+      "No path can be forecast yet — it appears after the same path is fully scanned at least twice, a day or more apart.",
+    "90% 도달 · 가득 참 = 각 엣지가 같은 경로의 완료 스캔(하루 이상 간격, 2회 이상)으로 낸 직선 추세에서 계산한 날 — 엣지 ‘분석 리포트’의 예측과 같은 값입니다.":
+      "Reaches 90% · Full = the date from each edge's straight-line trend over completed scans of the same path (2 or more, a day or more apart) — the same value as the forecast in the edge's 'Analysis report'.",
+    "같은 파일시스템을 여러 경로가 나눠 쓰면, 각 경로는 자기 증가만으로 계산합니다 — 다른 경로의 증가가 빠져 실제보다 늦게 나올 수 있습니다.":
+      "When several paths share one file system, each path is computed from its own growth only — growth on the other paths is left out, so the date can come out later than reality.",
     "의 기본 경로(mount_bases)에 마운트한 경로를 등록하세요.": ": add mounted paths to the base paths (mount_bases).",
     "재지 않음": "Not measured",
     "추이를 받지 못했습니다.": "Could not load the trend.",
@@ -767,10 +784,10 @@
         var list = [], n;
         while ((n = w.nextNode())) list.push(n);
         list.forEach(repl);
-        var els = root.querySelectorAll("[title],[placeholder]");
+        var els = root.querySelectorAll("[title],[placeholder],[data-l]");   // data-l = 좁은 화면 표의 칸 이름(2.22.0)
         for (var i = 0; i < els.length; i++) {
           var el = els[i];
-          ["title", "placeholder"].forEach(function (a) {
+          ["title", "placeholder", "data-l"].forEach(function (a) {
             var v = el.getAttribute(a); if (!v || el.closest('[translate="no"]')) return;
             var t = DICT[v.trim()]; if (t != null) el.setAttribute(a, t);
           });

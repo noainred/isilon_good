@@ -524,6 +524,17 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     </div>
   </div>
 
+
+  <section class="card" id="fcCard" aria-labelledby="fcTitle" style="margin-bottom:14px;">
+    <h2 id="fcTitle">용량 소진 예측 <span class="sub" style="font-weight:400;">— 가장 먼저 찰 곳부터 · 각 엣지가 완료 스캔 기록으로 계산한 값</span></h2>
+    <div class="ms-row" id="fcChips" style="margin:2px 0 10px;"></div>
+    <div style="overflow-x:auto;"><table class="ms-tab" id="fcTab">
+      <thead><tr><th>법인 · 경로</th><th style="width:22%;">사용률</th><th class="num">하루 증가</th><th>90% 도달</th><th>가득 참</th><th>근거</th></tr></thead>
+      <tbody id="fcBody"><tr><td colspan="6" class="sub">불러오는 중…</td></tr></tbody></table></div>
+    <div class="ms-row" style="margin-top:8px;"><button type="button" id="fcMore" class="linkbtn" style="display:none;"></button></div>
+    <ul class="sub" id="fcNotes" style="margin:10px 0 0; padding-left:18px; line-height:1.7;"></ul>
+  </section>
+
   <div class="card" style="margin-bottom:14px;">
     <h2>지역별 스토리지 현황</h2>
     <div class="grid cols-4" id="regions"><div class="sub">—</div></div>
@@ -2213,7 +2224,65 @@ async function loadOverview(){
     const j = await _fetchJT("/api/portal/overview", 8000);
     if(!j.ok) return; pOverview=j; _ovFetch=Date.now(); _ovOkAt=Date.now(); _ovFails=0; renderPortalDash();
   } catch(e){ _ovFails++; _updAtText(); }
+  loadForecast(false);
 }
+// 용량 소진 예측(2.22.0) — 엣지가 동기화 요약에 실어 보낸 예측을 모은 /api/portal/forecast 하나만 본다(단일 소스).
+// 엣지 '분석 리포트'의 예측과 같은 함수·같은 값이다. 동기화 때만 바뀌므로 30초에 한 번만 받는다.
+const _fc = {j: null, at: 0, all: false, busy: false};
+async function loadForecast(force) {
+  if (_fc.busy || (!force && Date.now() - _fc.at < 30000)) return;
+  _fc.busy = true; _fc.at = Date.now();
+  try { const j = await _fetchJT("/api/portal/forecast", 8000); if (j && j.ok) { _fc.j = j; _fcRender(); } }
+  catch (e) { /* 다음 갱신에 다시 */ }
+  finally { _fc.busy = false; }
+}
+function _fcDays(d) { return d == null ? "—" : d === 0 ? "이미 넘음" : d < 1 ? "하루 안" : `${Math.round(d).toLocaleString()}일 뒤`; }
+function _fcDate(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000), p = x => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function _fcRender() {
+  const j = _fc.j; if (!j || !$("fcBody")) return;
+  const t = j.totals;
+  // (이름과 수를 다른 요소로 — 영어 화면에서 이름이 바뀌게)
+  const chip = (n, txt, color) => `<span class="badge${n && color ? " " + color : ""}"><span>${txt}</span> <b>${n}</b></span>`;
+  $("fcChips").innerHTML = [
+    chip(t.over90, "90% 넘음", "error"),
+    chip(t.soon30, "30일 안에 90%", "paused"),
+    chip(t.full90, "90일 안에 가득 참", "error"),
+    `<span class="sub"><span>예측한 경로</span> ${t.predicted} / ${t.roots}</span>`].join(" ");
+  const pred = j.rows.filter(x => x.over90 || x.at_90pct != null || x.at_full != null);
+  const shown = _fc.all ? j.rows : pred.slice(0, 8);
+  const cell = (d, ts) => `<span style="white-space:nowrap;">${_fcDays(d)}</span>${ts && d ? `<div class="sub" style="white-space:nowrap;">${_fcDate(ts)}</div>` : ""}`;
+  $("fcBody").innerHTML = shown.length ? shown.map(x => {
+    const pct = x.used_pct, col = pct == null ? "" : pct >= 90 ? "var(--danger)" : pct >= 80 ? "var(--warn)" : "";
+    const g = x.growth_per_day;
+    const gtxt = g == null ? "—" : g > 0 ? `+${fmtBytes(g)}` : g < 0 ? `−${fmtBytes(-g)} <span class="sub">(줄어듦)</span>` : "늘지 않음";
+    const href = _edgeHref({url: x.url, id: x.node}), link = href === "#" ? "" : ` <a class="link" href="${escAttr(href + "#report")}" target="_blank" rel="noopener" style="white-space:nowrap;">엣지에서 열기 ↗</a>`;
+    const why = x.at_90pct != null || x.at_full != null ? `완료 스캔 ${x.points}회`
+      : x.over90 && x.enough ? "늘지 않아 예측 없음 — 이미 90% 넘음"
+      : x.enough ? "늘지 않아 예측 없음" : (x.reason || `완료 스캔 ${x.points}회 — 2회 이상 필요`);
+    return `<tr><td><b translate="no">${_he(x.node)}</b> <span class="mono" translate="no" style="overflow-wrap:anywhere;">${_he(x.root_path || "")}</span>`
+      + `${x.stale ? ' <span class="badge error">연결 끊김 — 마지막 값</span>' : ""}${link}</td>`
+      + `<td data-l="사용률">${pct == null ? "—" : `<div class="pm-bar"><i style="width:${Math.min(100, pct)}%;${col ? " background:" + col + ";" : ""}"></i></div><div class="sub">${pct}% · ${fmtBytes(x.fs_used_bytes)} / ${fmtBytes(x.fs_total_bytes)}</div>`}</td>`
+      + `<td class="num" data-l="하루 증가" style="white-space:nowrap;">${gtxt}</td>`
+      + `<td data-l="90% 도달"${(x.over90 || (x.days_to_90pct != null && x.days_to_90pct <= 30)) && !x.stale ? ' style="color:var(--danger); font-weight:700;"' : ""}>${x.over90 ? "이미 넘음" : cell(x.days_to_90pct, x.at_90pct)}</td>`
+      + `<td data-l="가득 참"${x.days_to_full != null && x.days_to_full <= 90 && !x.stale ? ' style="color:var(--danger); font-weight:700;"' : ""}>${cell(x.days_to_full, x.at_full)}</td>`
+      + `<td data-l="근거" class="sub">${_he(why)}</td></tr>`;
+  }).join("") : `<tr><td colspan="6" class="sub">${j.rows.length ? "아직 예측할 수 있는 경로가 없습니다 — 같은 경로를 하루 이상 간격으로 두 번 이상 끝까지 스캔하면 나옵니다." : "받은 경로가 없습니다."}</td></tr>`;
+  const rest = j.rows.length - shown.length;
+  $("fcMore").style.display = (rest > 0 || _fc.all) && j.rows.length > 0 ? "" : "none";
+  $("fcMore").textContent = _fc.all ? "가장 먼저 찰 8곳만 보기" : `모두 보기(예측 못 한 경로 포함 ${j.rows.length}곳)`;
+  const notes = ["90% 도달 · 가득 참 = 각 엣지가 같은 경로의 완료 스캔(하루 이상 간격, 2회 이상)으로 낸 직선 추세에서 계산한 날 — 엣지 ‘분석 리포트’의 예측과 같은 값입니다."];
+  if (t.unsupported) notes.push(`${t.unsupported}곳은 예측을 보내지 않습니다(엣지 2.22.0 미만) — 업그레이드되면 모입니다.`);
+  if (t.offline) notes.push(`${t.offline}곳은 연결이 끊겨 마지막으로 받은 값입니다(위 숫자 중 ‘넘음 · 30일 · 90일’에는 세지 않음).`);
+  notes.push("같은 파일시스템을 여러 경로가 나눠 쓰면, 각 경로는 자기 증가만으로 계산합니다 — 다른 경로의 증가가 빠져 실제보다 늦게 나올 수 있습니다.");
+  $("fcNotes").innerHTML = notes.map(n => `<li>${_he(n)}</li>`).join("");
+}
+document.addEventListener("click", e => {
+  if (e.target && e.target.id === "fcMore") { _fc.all = !_fc.all; _fcRender(); }
+});
 function _updAtText(){
   const el=$("updAt"); if(!el) return;
   const f=(typeof regionFilter!=="undefined" && regionFilter)?` · ‘${regionFilter}’ 필터`:"";
