@@ -1195,17 +1195,14 @@ def forecast_capacity(mconn, scan_row) -> dict:
            FROM scans WHERE root_path=? AND status='done' AND scanned_bytes>0
              AND COALESCE(size_mode,'')=? AND COALESCE(opt_max_depth,0)=?
            ORDER BY id""", (root, _sm, _md))]
-    # 파일시스템 사용량은 그 값을 기록한 가장 새 '완료' 스캔에서, 그 스캔이 끝난 시각으로(2.24.0). 예전에는 상태와 무관하게 가장
+    # 파일시스템 사용량은 그 값을 기록한 가장 새 스캔에서, 그 값을 잰 시각(fs_at)과 함께(2.24.0). 예전에는 상태와 무관하게 가장
     # 새 스캔을 봐서, 다시 스캔하는 동안(pscan 은 끝날 때 기록 — 진행 중엔 0) 90% 넘은 파일시스템이 예측에서 통째로 빠졌다.
-    # 예측 날수는 그 스캔 때의 사용량에서 센 것이므로 지난 날수만큼 빼야 '지금부터'가 된다. 진행 중 · 재개한 스캔은 시작 시각이
-    # 사용량을 잰 때가 아니라(재개는 새로 잰다) 쓰지 않는다 — 완료 스캔에 값이 없을 때만 진행 중 스캔의 값을 마지막 갱신 시각으로.
+    # 예측 날수는 그때의 사용량에서 센 것이므로 지난 날수만큼 빼야 '지금부터'가 된다. 잰 시각은 스캐너 · pscan 이 적는다(재개한
+    # 스캔은 다시 잰 때 — 처음 시작한 때가 아니다). 그 열이 없는 예전 기록은 완료면 끝난 시각, 아니면 마지막 갱신 시각.
     latest = mconn.execute(
-        "SELECT fs_total_bytes, fs_used_bytes, fs_free_bytes, finished_at AS ts FROM scans "
-        "WHERE root_path=? AND status='done' AND fs_total_bytes>0 ORDER BY id DESC LIMIT 1", (root,)).fetchone()
-    if latest is None:
-        latest = mconn.execute(
-            "SELECT fs_total_bytes, fs_used_bytes, fs_free_bytes, COALESCE(updated_at, finished_at, started_at) AS ts FROM scans "
-            "WHERE root_path=? AND fs_total_bytes>0 ORDER BY id DESC LIMIT 1", (root,)).fetchone()
+        "SELECT fs_total_bytes, fs_used_bytes, fs_free_bytes, "
+        "COALESCE(fs_at, CASE WHEN status='done' THEN finished_at END, updated_at, finished_at, started_at) AS ts "
+        "FROM scans WHERE root_path=? AND fs_total_bytes>0 ORDER BY id DESC LIMIT 1", (root,)).fetchone()
     fs_total = int(latest["fs_total_bytes"] or 0) if latest else 0
     fs_used = int(latest["fs_used_bytes"] or 0) if latest else 0
     fs_free = int(latest["fs_free_bytes"] or 0) if latest else 0
@@ -4392,6 +4389,7 @@ class ScanController:
                                    error_dirs=int(res.get("error_count", 0)),
                                    fs_total_bytes=fs_total, fs_used_bytes=fs_used,
                                    fs_free_bytes=fs_free, finished_at=time.time(),
+                                   fs_at=(time.time() if fs_total > 0 else None),   # 잰 시각(용량 예측 — 2.24.0)
                                    active_elapsed=float(res.get("active_secs") or 0),
                                    excluded_dirs=int(res.get("excluded_dirs") or 0))
                 c.commit(); c.close()

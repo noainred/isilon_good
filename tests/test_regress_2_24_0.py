@@ -575,8 +575,13 @@ def check_e3_weekly() -> None:
         assert rep["totals"]["bytes"] == ov["total_capacity_bytes"] and ov["total_capacity_bytes"] != ov["total_scanned_bytes"], (
             rep["totals"], ov["total_capacity_bytes"], ov["total_scanned_bytes"])
         assert rep["totals"]["weekly"] and "지난주보다" in WR.subject(rep)
-        run = clone(s3, status="sizing", scanned_bytes=7, finished_at=None)
-        assert WR.collect(dd, mc, S)["totals"]["bytes"] == ov["total_capacity_bytes"]
+        rep0 = WR.collect(dd, mc, S)
+        run = clone(s3, status="sizing", scanned_bytes=7, finished_at=None, fs_total_bytes=0, fs_used_bytes=0, fs_free_bytes=0)
+        rep1 = WR.collect(dd, mc, S)                                # 바깥 경로를 다시 스캔하는 중(pscan 처럼 사용량 0)
+        assert rep1["totals"]["bytes"] == ov["total_capacity_bytes"]
+        fsids = {x["root_path"]: x["fsid"]["fs_total_bytes"] for x in rep1["roots"]}
+        assert fsids[ra] == fsids[rn] > 0, fsids                    # 같은 FS 판별은 예측이 쓴 값으로 — 진행 중 0 으로 갈라지지 않음
+        assert all(rep1["totals"][k] == rep0["totals"][k] for k in ("over90", "soon30", "full90")), (rep0["totals"], rep1["totals"])
         mc.execute("DELETE FROM scans WHERE id=?", (run,))
         mc.commit()
         # '지난주' 후보 중 가장 새 것이 찾기만 한 스캔이면 건너뛰고 그 앞의 스캔과 견준다
@@ -675,14 +680,24 @@ def check_f_second_review() -> None:
         M.init_manager(dd)
         mc = D.connect(M.manager_db_path(dd))
         try:
-            # 재개한 스캔: 40일 전에 시작해 지금 새로 잰 70% — 완료 스캔의 값 · 끝난 시각을 쓴다('이미 넘음'이 아님)
+            # 재개한 스캔: 40일 전에 시작해 지금 새로 잰 70% — 잰 시각(fs_at)으로 센다(처음 시작한 시각이 아니다 → '이미 넘음' 아님)
             for i, t in enumerate((now - 3 * day, now - 2 * day)):
                 T22._scan(mc, dd, "/A", "done", t, 10 ** 12 + i * 10 ** 11, fs_used=6 * 10 ** 12 + i * 10 ** 11)
             T22._scan(mc, dd, "/A", "sizing", now, 5, fs_used=7 * 10 ** 12,
-                      extra={"started_at": now - 40 * day, "finished_at": None, "updated_at": now})
+                      extra={"started_at": now - 40 * day, "finished_at": None, "updated_at": now, "fs_at": now - 3600})
             fa = SV.forecast_capacity(mc, {"root_path": "/A"})
-            # 2일 전 6.1 TB, 하루 +0.1 TB → 90%(9 TB)까지 그때부터 29일, 지금부터 약 27일
-            assert 26.5 <= fa["days_to_90pct"] <= 27.5 and not fa["over90_now"], fa
+            # 지금 7 TB, 하루 +0.1 TB → 90%(9 TB)까지 약 20일
+            assert 19.5 <= fa["days_to_90pct"] <= 20.5 and not fa["over90_now"] and abs(fa["fs_at"] - (now - 3600)) < 1, fa
+            mc.execute("UPDATE scans SET fs_at=NULL WHERE root_path='/A' AND status='sizing'")   # 잰 시각이 없는 예전 기록
+            mc.commit()
+            fa2 = SV.forecast_capacity(mc, {"root_path": "/A"})
+            assert 19.5 <= fa2["days_to_90pct"] <= 20.5, fa2              # 마지막 갱신 시각(처음 시작한 40일 전이 아님)
+            # 정리한 뒤 멈춘 스캔(50%)이 예전 완료 스캔(95%)보다 새로 잰 값 — 새 값을 쓴다('이미 넘음'이 남지 않음)
+            for i, t in enumerate((now - 9 * day, now - 8 * day)):
+                T22._scan(mc, dd, "/E", "done", t, 10 ** 12 + i * 10 ** 10, fs_used=int(9.5e12))
+            T22._scan(mc, dd, "/E", "paused", now - day, 5, fs_used=5 * 10 ** 12, extra={"finished_at": None, "fs_at": now - day})
+            fe = SV.forecast_capacity(mc, {"root_path": "/E"})
+            assert not fe["over90_now"] and fe["fs_used_bytes"] == 5 * 10 ** 12, fe
             # 85% 로 잰 지 30일 — 추세로 센 날이 지났다: 0 이지만 잰 값으로 넘은 것은 아니다
             for i, t in enumerate((now - 31 * day, now - 30 * day)):
                 T22._scan(mc, dd, "/B", "done", t, 10 ** 12 + i * 10 ** 11, fs_used=int(8.4e12) + i * 10 ** 11)
@@ -727,11 +742,19 @@ def check_f_second_review() -> None:
         other = dict(T22._root("/mnt/nas2", 1, 5, used_pct=95), nested_in="/mnt")
         other["forecast"] = dict(other["forecast"], fs_total_bytes=5 * 10 ** 12, fs_used_bytes=int(4.75e12))
         same = dict(T22._root("/mnt/sub", 400, 900, used_pct=50), nested_in="/mnt")
-        pc._cache = {"A": {"online": True, "ts": now, "overall": P._sanitize_overall({"roots": [outer, other, same]})}}
+        deep = dict(T22._root("/mnt/nas2/proj", 2, 6, used_pct=95), nested_in="/mnt")   # 세 단계 — nas2 와 같은 FS
+        deep["forecast"] = dict(deep["forecast"], fs_total_bytes=5 * 10 ** 12, fs_used_bytes=int(4.75e12))
+        pc._cache = {"A": {"online": True, "ts": now, "overall": P._sanitize_overall({"roots": [outer, other, same, deep]})}}
         t = pc.capacity_forecast()["totals"]
-        assert t["over90"] == 1 and t["full90"] == 1, t                  # /mnt/nas2 는 센다, /mnt/sub 는 /mnt 와 같아 뺀다
-    assert len(M.fs_counted([{"p": "/a", "o": None, "t": 1}, {"p": "/a/b", "o": "/a", "t": 1}, {"p": "/a/c", "o": "/a", "t": 2}],
-                            key=lambda x: x["p"], outer=lambda x: x["o"], total=lambda x: x["t"])) == 2
+        assert t["over90"] == 1 and t["full90"] == 1, t                  # /mnt/nas2 · proj 는 하나, /mnt · /mnt/sub 도 하나
+        other2 = dict(other, root_path="/x/nas2", nested_in=None, fs_source="isilon-b:/ifs/b")
+        deep2 = dict(deep, root_path="/y/proj", nested_in=None, fs_source="isilon-b:/ifs/b")
+        deep2["forecast"] = dict(deep2["forecast"], fs_used_bytes=int(4.5e12))   # 숫자가 조금 달라도 마운트 출처가 같으면 같은 FS
+        pc._cache = {"A": {"online": True, "ts": now, "overall": P._sanitize_overall({"roots": [other2, deep2]})}}
+        assert pc.capacity_forecast()["totals"]["over90"] == 1
+    fsr = [{"fs_total_bytes": 10, "fs_used_bytes": 9, "fs_source": "a", "k": 1}, {"fs_total_bytes": 10, "fs_used_bytes": 9, "k": 1},
+           {"fs_total_bytes": 20, "fs_used_bytes": 1, "k": 1}, {"fs_total_bytes": 0, "k": 1}, {"fs_total_bytes": 0, "k": 0}]
+    assert M.fs_count(fsr, lambda x: x["k"]) == 3 and M.fs_capacity(fsr) == (30, 10)   # 같은 판별 · 합계는 예전 그대로
     # 찾기: 읽지 못한 조건 → 화면 · 포탈에 cond_bad 와 그 글
     sp = {"patterns": ["a"], "case": True, "mode": "exact", "period": "garbage", "size": None, "owner": None}
     sc = FF.shown_cond(sp)
@@ -802,17 +825,27 @@ def check_f_second_review() -> None:
         def fake(self):
             calls.append(1)
             return (10 ** 12, (100 if len(calls) == 1 else 700) * 10 ** 9, 10 ** 12 - (100 if len(calls) == 1 else 700) * 10 ** 9)
+
+        class Unmounted(SC.Scanner):          # 끝날 때 NAS 가 풀려 마운트 폴더(다른 장치)만 남은 흉내
+            def _finish(self, conn, status):
+                self._root_dev = -1
+                return super()._finish(conn, status)
         try:
             SC.Scanner._statvfs = fake
-            rid = SC.Scanner(dbp, root, batch_size=2).run()
+            sc1 = SC.Scanner(dbp, root, batch_size=2)
+            rid = sc1.run()
+            calls.clear()
+            sc2 = Unmounted(dbp, root, batch_size=2)
+            rid2 = sc2.run()
         finally:
             SC.Scanner._statvfs = orig
         c = D.connect(dbp)
         try:
-            run = D.get_run(c, rid)
+            run, run2 = D.get_run(c, rid), D.get_run(c, rid2)
         finally:
             c.close()
-        assert run["status"] == "done" and run["fs_used_bytes"] == 700 * 10 ** 9 and len(calls) >= 2, (dict(run), calls)
+        assert run["status"] == "done" and run["fs_used_bytes"] == 700 * 10 ** 9 and sc1._fs_at and time.time() - sc1._fs_at < 60
+        assert run2["status"] == "done" and run2["fs_used_bytes"] == 100 * 10 ** 9, dict(run2)   # 다른 장치의 숫자는 쓰지 않음
     print("F 두 번째 리뷰(예측 시각 · 예상일 지남 · 안쪽 파일시스템 · 읽지 못한 조건 · 마운트 · 스레드 실패 · 끝날 때 사용량) OK")
 
 
