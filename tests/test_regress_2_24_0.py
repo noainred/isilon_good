@@ -391,12 +391,282 @@ def check_d_ui_docs() -> None:
     assert "2.24.0" in _doc("docs", "PROMPT_HISTORY.md")
     print("D 화면 · 영어 · 문서 · 버전 OK")
 
+# ───────────────────────────── E ─────────────────────────────
+# 독립 리뷰(2.21.1 ~ 2.24.0)에서 나온 버그 — 고친 뒤 그 상황을 다시 만들어 본다
+
+def check_e1_find_conditions() -> None:
+    """2.23.0: 아주 큰 'N일보다 오래된'이 조건에서 빠져 새 파일까지 찾고 지웠다 · 깨진 저장 조건 · 유니코드 숫자."""
+    from isilon_usage import findfiles as FF
+    from isilon_usage import portal as P
+    t0 = 1797000000
+    p, e = FF.normalize_period({"older_days": 36500}, now=t0)
+    assert e is None and p["end"] == t0 - 36500 * 86400 - 1 < 0, p
+    assert FF._period_of({"period": p}) == p                       # 저장된 값을 다시 읽어도 그대로(예전: 버려져 '조건 없음')
+    tf = FF.time_filter(FF._period_of({"period": p}))
+    assert tf is not None and tf(REPO, os.stat(REPO)) is None       # 지금 파일은 맞지 않는다
+    assert P._sanitize_period(dict(p))["end"] == p["end"]           # 포탈도 상대 기간이면 1970년 앞을 받는다
+    assert P._sanitize_period({"basis": "m", "start": None, "end": -5}) is None   # 날짜로 적은 기간은 예전처럼 0 이상만
+    assert FF.normalize_period({"end": -5})[0] is None
+    # 읽지 못하는 저장 조건은 '아무 파일도 고르지 않음'(예전: 조건이 빠져 더 많이 찾음)
+    assert FF._period_of({"period": {"basis": "zz", "start": 5}}) == FF.NEVER_PERIOD
+    assert FF.size_of({"size": {"min": -1}}) == FF.NEVER_SIZE
+    assert FF.owner_of({"owner": ["a"]})["uids"] == [FF.UID_MAX] and FF.owner_of({"owner": {"uids": "x"}})["uids"] == [FF.UID_MAX]
+    assert FF._period_of({}) is None and FF.size_of({}) is None and FF.owner_of({"owner": None}) is None
+    o, e = FF.normalize_owner(["²"])                                # isdigit() 은 참, int() 은 실패하던 글자
+    assert o is None and isinstance(e, str), (o, e)
+    assert FF.normalize_owner(["0012"])[0]["uids"] == [12]
+    # 실제 스캔: 30000일보다 오래된 *.dat — 방금 만든 파일은 0개, '찾기만 + 바로 지우기'여도 아무것도 지우지 않는다
+    d = tempfile.mkdtemp(prefix="iu2240f_")
+    httpd = None
+    try:
+        root = d + "/tree"
+        for n in ("a.dat", "sub/b.dat", "c.log"):
+            _mk(root + "/" + n, 10)
+        httpd = SV.serve(d + "/data", host="127.0.0.1", port=0, enable_scan=True)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        ctl = httpd.RequestHandlerClass.controller
+        ctl.settings["find_delete"] = True
+        r = ctl.start_scan(root, find={"patterns": ["*.dat"], "period": {"older_days": 30000}}, confirm_outside=True,
+                           find_only=True, delete_after={"confirm": root, "max": 100}, engine="pscan")
+        assert r.get("ok"), r
+        end = time.time() + 60
+        while r["scan_id"] in ctl.running_ids() and time.time() < end:
+            time.sleep(0.05)
+        time.sleep(1.0)                                              # (바로 지우기가 시작될 틈)
+        base = "http://127.0.0.1:%d" % httpd.server_address[1]
+        with urllib.request.urlopen(base + "/api/find/scans", timeout=30) as resp:
+            fs = [x for x in json.loads(resp.read().decode())["scans"] if x["scan_id"] == r["scan_id"]]
+        assert fs and fs[0]["total"] == 0 and fs[0]["period"]["end"] < 0 and "30000일보다 오래전에" in fs[0]["cond_text"], fs
+        left = sorted(os.path.relpath(os.path.join(a, f), root) for a, _dn, fn in os.walk(root) for f in fn)
+        assert left == ["a.dat", "c.log", "sub/b.dat"], left
+    finally:
+        if httpd is not None:
+            httpd.shutdown()
+            httpd.server_close()
+        shutil.rmtree(d, ignore_errors=True)
+    print("E1 찾기 조건(큰 N일 · 깨진 조건 · 유니코드 숫자) OK")
+
+
+def check_e2_forecast_portal_mounts() -> None:
+    """2.22.0 · 2.21.1: 다시 스캔하는 동안 예측이 빠짐 · 100% 찬 곳 · 오래된 값 · 안쪽 경로 두 번 · 거대한 수 · 거짓 '다시 연결됨'."""
+    import test_regress_2_22_0 as T22
+    from isilon_usage import mountspeed as MS
+    from isilon_usage import portal as P
+    day, now = 86400, time.time()
+    with tempfile.TemporaryDirectory() as dd:
+        M.init_manager(dd)
+        mc = D.connect(M.manager_db_path(dd))
+        try:
+            for i, t in enumerate((now - 10 * day, now - 5 * day)):
+                T22._scan(mc, dd, "/nas", "done", t, int(9e12) + i * 10 ** 11, fs_used=int(9.3e12) + i * 10 ** 11)
+            f1 = SV.forecast_capacity(mc, {"root_path": "/nas"})
+            T22._scan(mc, dd, "/nas", "sizing", now, 1000, fs_total=0, fs_used=0,
+                      extra={"finished_at": None, "fs_free_bytes": 0})   # 다시 스캔하는 중(pscan 은 끝날 때 fs 를 적는다)
+            f2 = SV.forecast_capacity(mc, {"root_path": "/nas"})
+            assert f2["fs_total_bytes"] == f1["fs_total_bytes"] > 0 and f2["days_to_90pct"] == f1["days_to_90pct"] == 0.0, (f1, f2)
+            assert f2["days_to_full"] is not None and f2["fs_at"], f2
+            for i, t in enumerate((now - 10 * day, now - day)):          # 100% 찬 곳 — 늘지 않아도 0
+                T22._scan(mc, dd, "/full", "done", t, 9 * 10 ** 12, fs_used=10 ** 13)
+            ff = SV.forecast_capacity(mc, {"root_path": "/full"})
+            assert ff["days_to_90pct"] == 0.0 and ff["days_to_full"] == 0.0, ff
+            # 사용량을 잰 뒤 지난 날수를 뺀다: 4일 전 → 2일 전 +1 TB(하루 0.5 TB), 그때 6 TB/10 TB → 90%까지 그때부터 6일, 지금부터 약 4일
+            for i, t in enumerate((now - 4 * day, now - 2 * day)):
+                T22._scan(mc, dd, "/age", "done", t, 10 ** 12 + i * 10 ** 12, fs_used=5 * 10 ** 12 + i * 10 ** 12)
+            fa = SV.forecast_capacity(mc, {"root_path": "/age"})
+            assert 3.9 <= fa["days_to_90pct"] <= 4.1 and 5.9 <= fa["days_to_full"] <= 6.1, fa
+        finally:
+            mc.close()
+    # 포탈: 거대한 수 · 안쪽 경로 · 지금부터 센 날수
+    assert P._count(10 ** 400) is None and P._count(5) == 5 and P._count(-1) is None
+    P._sanitize_overall({"roots": [{"root_path": "/x", "forecast": {"points": 10 ** 400}}]})   # 예외 없이
+    with tempfile.TemporaryDirectory() as pd:
+        pc = P.PortalController(pd)
+        pc.nodes = [T22._node("A", "http://h:1"), T22._node("B", "http://h:2")]
+        ov = P._sanitize_overall({"roots": [dict(T22._root("/nas", 1, 5, used_pct=95)),
+                                            dict(T22._root("/nas/sub", 1, 5, used_pct=95), nested_in="/nas")]})
+        ovb = P._sanitize_overall({"roots": [dict(T22._root("/b", 7, 40, used_pct=50))]})
+        pc._cache = {"A": {"online": True, "ts": now, "overall": ov},
+                     "B": {"online": False, "ts": now - 5 * day, "overall": ovb}}   # 5일 전에 받은 '7일 뒤'
+        fc = pc.capacity_forecast()
+        assert fc["totals"]["over90"] == 1 and fc["totals"]["full90"] == 1, fc["totals"]   # 안쪽 경로는 칩에 세지 않는다
+        rb = [x for x in fc["rows"] if x["node"] == "B"][0]
+        assert 1.9 <= rb["days_to_90pct"] <= 2.1 and 34.9 <= rb["days_to_full"] <= 35.1 and rb["stale"], rb
+        assert len(fc["rows"]) == 3
+        # 폴링: 거대한 수가 와도 예외 없이 캐시를 새로 쓴다(예전: 예외 — 예전 값이 '연결됨'으로 남음)
+        orig = P._probe_meta
+        try:
+            P._probe_meta = lambda *a, **k: {"overall": {"roots": [{"root_path": "/x", "forecast": {"points": 10 ** 400}}]}}
+            pc._cache["A"]["ts"] = now - 9 * day
+            assert pc._poll_one("A") is True and time.time() - pc._cache["A"]["ts"] < 60
+        finally:
+            P._probe_meta = orig
+    # 마운트: 잴 목록에서 뺐다가 다시 넣은 경로가 몇 주 전의 끊김을 이어받아 '다시 연결됨'을 거짓으로 알리지 않는다
+    with tempfile.TemporaryDirectory() as d:
+        st = {"mount_bases": ["/m"], "mount_speed": {}}
+        sent = []
+        ms = MS.MountSpeed(d, settings=lambda: st, notify=sent.append)
+
+        def add(ts, err):
+            ms._insert([{"ts": ts, "path": "/m", "error": err, "skipped": None, "lat": None if err else 1.0}])
+        add(now - 41 * day, "x")
+        add(now - 40 * day, "x")
+        ms._check_alerts(ms.targets())
+        assert [x["event"] for x in sent] == ["mount_speed_down"], sent
+        st["mount_bases"] = []
+        ms._check_alerts(ms.targets())
+        st["mount_bases"] = ["/m"]
+        add(now, None)
+        ms._check_alerts(ms.targets())
+        assert [x["event"] for x in sent] == ["mount_speed_down"], sent       # 거짓 'mount_speed_up' 없음
+    print("E2 예측 · 포탈 · 마운트 알림 OK")
+
+
+def check_e3_weekly() -> None:
+    """2.24.0: 조사 용량 합 · 찾기만 스캔을 기준으로 · 깨진 기준 DB · 잠금 경합 · 기록 못 씀 · 이상한 기록 · 보기 전용 서버."""
+    d = tempfile.mkdtemp(prefix="iu2240w_")
+    srv = T16._smtp()
+    httpd = view = None
+    try:
+        ra = d + "/mnt/p"
+        rn = ra + "/sub"
+        _mk(ra + "/a/f", 500_000)
+        _mk(rn + "/g", 300_000)
+        dd = os.path.join(d, "data")
+        httpd = SV.serve(dd, host="127.0.0.1", port=0, enable_scan=True)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()   # (shutdown 은 돌고 있는 서버만 기다린다)
+        ctl = httpd.RequestHandlerClass.controller
+        mc = D.connect(M.manager_db_path(dd))
+
+        def scan(root, **kw):
+            j = ctl.start_scan(root, engine="threads", **kw)
+            assert j.get("ok"), j
+            end = time.time() + 60
+            while time.time() < end:
+                r = mc.execute("SELECT status FROM scans WHERE id=?", (j["scan_id"],)).fetchone()
+                if r["status"] == "done" and j["scan_id"] not in ctl.running_ids():
+                    return j["scan_id"]
+                time.sleep(0.05)
+            raise AssertionError("스캔이 끝나지 않음")
+
+        def back(sid, days):
+            mc.execute("UPDATE scans SET started_at=started_at-?, finished_at=finished_at-? WHERE id=?",
+                       (days * 86400, days * 86400, sid))
+            mc.commit()
+        cols = [c[1] for c in mc.execute("PRAGMA table_info(scans)") if c[1] != "id"]
+
+        def clone(src, **ov_):
+            row = dict(mc.execute("SELECT * FROM scans WHERE id=?", (src,)).fetchone())
+            row.update(ov_)
+            cur = mc.execute("INSERT INTO scans(%s) VALUES(%s)" % (",".join(cols), ",".join("?" * len(cols))), [row[c] for c in cols])
+            mc.commit()
+            return cur.lastrowid
+        s1 = scan(ra)
+        back(s1, 14)
+        _mk(ra + "/a/n", 100_000)
+        s2 = scan(ra)
+        back(s2, 7.5)
+        s3 = scan(ra)
+        scan(rn)
+        S = dict(ctl.settings)
+        # 조사 용량 = 홈의 total_capacity_bytes(안쪽 경로를 빼고) — 진행 중인 스캔이 있어도 같다
+        ov = SV.overall_live(mc, dd)
+        rep = WR.collect(dd, mc, S)
+        assert rep["totals"]["bytes"] == ov["total_capacity_bytes"] and ov["total_capacity_bytes"] != ov["total_scanned_bytes"], (
+            rep["totals"], ov["total_capacity_bytes"], ov["total_scanned_bytes"])
+        assert rep["totals"]["weekly"] and "지난주보다" in WR.subject(rep)
+        run = clone(s3, status="sizing", scanned_bytes=7, finished_at=None)
+        assert WR.collect(dd, mc, S)["totals"]["bytes"] == ov["total_capacity_bytes"]
+        mc.execute("DELETE FROM scans WHERE id=?", (run,))
+        mc.commit()
+        # '지난주' 후보 중 가장 새 것이 찾기만 한 스캔이면 건너뛰고 그 앞의 스캔과 견준다
+        fo = clone(s2, opt_find=json.dumps({"patterns": ["*"], "only": True}), scanned_bytes=0,
+                   finished_at=float(mc.execute("SELECT finished_at FROM scans WHERE id=?", (s2,)).fetchone()[0]) + 3600)
+        mc.execute("UPDATE scans SET id=? WHERE id=?", (s3 + 1000, s3))
+        mc.commit()
+        s3b = s3 + 1000
+        x = [a for a in WR.collect(dd, mc, S)["roots"] if a["root_path"] == ra][0]
+        assert x["scan_id"] == s3b and x["base"] and x["base"]["scan_id"] == s2 and x["change_why"] is None, (x["base"], x["change_why"], fo)
+        prev = SV.prev_done_scan(mc, dict(mc.execute("SELECT * FROM scans WHERE id=?", (s3b,)).fetchone()))
+        assert prev["id"] == s2, prev["id"]                          # 분석 리포트의 변화 기준도 찾기만 스캔을 건너뛴다
+        mc.execute("DELETE FROM scans WHERE id=?", (fo,))
+        mc.commit()
+        # 기준 스캔의 DB 가 깨져도 보고 전체가 죽지 않는다 — 그 경로는 용량 · 예측은 그대로, 변화만 까닭
+        bp = mc.execute("SELECT db_path FROM scans WHERE id=?", (s2,)).fetchone()[0]
+        for suf in ("-wal", "-shm"):
+            if os.path.exists(bp + suf):
+                os.remove(bp + suf)
+        with open(bp, "wb") as fh:
+            fh.write(b"garbage" * 1000)
+        x = [a for a in WR.collect(dd, mc, S)["roots"] if a["root_path"] == ra][0]
+        assert x["delta"] is None and "견주지 못했습니다" in (x["change_why"] or "") and x["bytes"] > 0, x["change_why"]
+        WR.text(WR.collect(dd, mc, S))
+        mc.execute("DELETE FROM scans WHERE id=?", (s2,))
+        mc.commit()
+        # 예약: 이상한 기록 값 · 잠금 경합 · 기록을 못 쓸 때
+        ctl.settings.update(notify_email="a@example.com", smtp_host="127.0.0.1", smtp_port=srv.server_address[1], smtp_tls=False)
+        ctl.settings["weekly_report"] = dict(WR.DEFAULTS, on=True, weekday=(_dt.datetime.now().weekday() + 1) % 7, at="00:00", xlsx=False)
+        assert WR.last_run_of({"last_run": "x"}) == 0.0 and WR.last_run_of({"last_run": float("nan")}) == 0.0
+        assert WR.last_run_of({"last_run": 1e300}) == 0.0 and WR.last_run_of(None) == 0.0
+        WR.save_state(dd, {"last_run": "x"})
+        ctl.weekly_report_status()                                  # 예외 없이
+        n0 = len(srv.box)
+        ctl._wr_lock.acquire()                                      # '지금 보내기'가 도는 중
+        try:
+            ctl._check_weekly_report(time.time())
+            time.sleep(0.5)
+            assert len(srv.box) == n0 and WR.last_run_of(WR.load_state(dd)) == 0.0   # 슬롯을 기록하지 않고 넘긴다
+        finally:
+            ctl._wr_lock.release()
+        ctl._check_weekly_report(time.time() + 20)                  # 다음 확인에 보낸다
+        assert T16._until(lambda: len(srv.box) == n0 + 1 and WR.load_state(dd).get("last_ok") is not None, 60)
+        assert WR.load_state(dd)["last_ok"] is True
+        ctl._check_weekly_report(time.time() + 40)
+        time.sleep(0.5)
+        assert len(srv.box) == n0 + 1                               # 같은 슬롯은 한 번만
+        # 기록 파일을 못 써도(디스크 가득 흉내 — .tmp 자리에 폴더) 20초마다 다시 보내지 않는다
+        WR.save_state(dd, {})
+        ctl._wr_mem_last_run = 0.0
+        tmpd = os.path.join(dd, WR.STATE_FILE + ".tmp")
+        os.mkdir(tmpd)
+        try:
+            assert WR.save_state(dd, {"a": 1}) is False
+            n1 = len(srv.box)
+            t = time.time()
+            for i in range(3):
+                ctl._check_weekly_report(t + 20 * i)
+                time.sleep(0.6)
+            assert T16._until(lambda: len(srv.box) == n1 + 1, 30)
+            time.sleep(0.5)
+            assert len(srv.box) == n1 + 1, len(srv.box) - n1
+        finally:
+            os.rmdir(tmpd)
+        # 보기 전용 서버(웹 스캔 꺼짐) — 500 이 아니라 까닭
+        view = SV.serve(dd, host="127.0.0.1", port=0, enable_scan=False)
+        threading.Thread(target=view.serve_forever, daemon=True).start()
+        vb = "http://127.0.0.1:%d" % view.server_address[1]
+        for path in ("/api/report/weekly", "/api/report/weekly/xlsx"):
+            with urllib.request.urlopen(vb + path, timeout=30) as resp:
+                assert resp.status == 200 and json.loads(resp.read().decode())["ok"] is False, path
+        mc.close()
+    finally:
+        srv.shutdown()
+        for h in (httpd, view):
+            if h is not None:
+                h.shutdown()
+                h.server_close()
+        shutil.rmtree(d, ignore_errors=True)
+    print("E3 주간 보고(합 · 기준 스캔 · 깨진 DB · 잠금 · 기록 못 씀 · 보기 전용) OK")
+
+
 
 def main() -> int:
     check_a_settings_schedule()
     check_b_empty()
     check_bc_collect_server()
     check_d_ui_docs()
+    check_e1_find_conditions()
+    check_e2_forecast_portal_mounts()
+    check_e3_weekly()
     print("2.24.0 회귀: 전부 통과")
     return 0
 

@@ -470,6 +470,7 @@ def _sanitize_forecast(f):
     for k in ("fs_total_bytes", "fs_used_bytes"):
         b = _num(f.get(k))
         out[k] = int(b) if (b is not None and 0 <= b < 1e21) else 0
+    out["fs_at"] = _ts(f.get("fs_at"))      # 사용량을 잰 스캔의 시각(2.24.0 — 오래된 값이면 화면에 적는다)
     return out
 
 
@@ -524,9 +525,12 @@ FIND_DEL_HOLDS = ("user", "off", "trip", "error", "shutdown", "restart", "window
 
 
 def _count(v):
-    """0 이상의 정수(아니면 None) — 찾은 수·지운 수처럼 음수·소수가 될 수 없는 값."""
+    """0 이상의 정수(아니면 None) — 찾은 수·지운 수처럼 음수·소수가 될 수 없는 값.
+    1e18 이상은 버린다 — 10**400 같은 정수는 float() 에서 OverflowError 를 내 폴링 전체가 죽었다(2.24.0 리뷰)."""
     v = _num(v)
-    return int(v) if (v is not None and v >= 0 and float(v).is_integer()) else None
+    if v is None or v < 0 or v >= 1e18:
+        return None
+    return int(v) if float(v).is_integer() else None
 
 
 def _short(v, n: int):
@@ -548,19 +552,20 @@ def _sanitize_period(per):
     if not isinstance(per, dict) or per.get("basis") not in ("m", "b", "mb", "c"):
         return None
     out = {"basis": per["basis"]}
-    for k in ("start", "end"):
-        v = per.get(k)
-        if v is None:
-            out[k] = None
-        elif isinstance(v, bool) or not isinstance(v, (int, float)) or not (0 <= v <= 10 ** 11):
-            return None
-        else:
-            out[k] = int(v)
     rel = per.get("rel")                    # 상대 기간(2.23.0) — 'N일보다 오래된 · 최근 N일 안에'
     if isinstance(rel, dict) and len(rel) == 1:
         (rk, rv), = rel.items()
         if rk in ("older_days", "newer_days") and type(rv) is int and 1 <= rv <= 36500:
             out["rel"] = {rk: rv}
+    lo = -10 ** 11 if "rel" in out else 0   # 상대 기간에서 센 값은 1970년 앞도(2.24.0 — 엣지 normalize_period 와 같게)
+    for k in ("start", "end"):
+        v = per.get(k)
+        if v is None:
+            out[k] = None
+        elif isinstance(v, bool) or not isinstance(v, (int, float)) or not (lo <= v <= 10 ** 11):
+            return None
+        else:
+            out[k] = int(v)
     return out if (out["start"] is not None or out["end"] is not None) else None
 
 
@@ -2794,6 +2799,9 @@ class PortalController:
             return False
         try:
             meta = _probe_meta(n["url"], n.get("token"))
+            # 요약 정리도 여기서 — 실패하면(엣지가 보낸 이상한 값) 이 노드를 실패로 적는다. 예전에는 잠금 안에서 정리하다
+            # 예외가 나 캐시가 바뀌지 않아, 예전 값이 '연결됨'으로 계속 보였다(2.24.0 리뷰)
+            ov_clean = _sanitize_overall(meta.get("overall"))
         except Exception as e:  # noqa: BLE001
             emsg = _poll_error_msg(e)
             with self._lock:
@@ -2815,7 +2823,7 @@ class PortalController:
                 "online": True, "ts": time.time(),      # 포탈이 받은 시각(포탈 시계) — 예상 종료 계산의 기준
                 "edge_now": meta.get("exported_at"),    # 엣지가 응답을 만든 시각(엣지 시계) — 엣지 시각 차이 계산에만 사용
                 "version": meta.get("version"), "hostname": meta.get("hostname"),
-                "overall": _sanitize_overall(meta.get("overall")),
+                "overall": ov_clean,
                 "isilon": meta.get("isilon") if isinstance(meta.get("isilon"), dict) else {"configured": False},
                 "storage": [x for x in (meta.get("storage") if isinstance(meta.get("storage"), list) else [])
                             if isinstance(x, dict)],
@@ -2826,7 +2834,7 @@ class PortalController:
                 cur["last_poll"] = cur["last_ok"] = time.time()
                 cur["last_status"] = "online"
                 cur["last_error"] = ""
-        self._record_throughput(nid, _sanitize_overall(meta.get("overall")))   # 처리량 시계열(영구)
+        self._record_throughput(nid, ov_clean)   # 처리량 시계열(영구)
         # 엣지에서 지운 스캔이 아직 복제본에 있으면 바로 복제(삭제 반영) — 예전엔 현황에선 바로 빠지는데 비교·매트릭스엔
         # 다음 정기 복제(기본 30분)까지 남았다(34회차 점검)
         dels = meta.get("deleted_db_filenames")
@@ -3752,6 +3760,7 @@ class PortalController:
             nodes_snapshot = list(self.nodes)
         reps = self._edge_reps(nodes_snapshot, cache)
         rows, unsupported, offline, dups = [], [], [], 0
+        now = time.time()
         for n in nodes_snapshot:
             nid = n.get("id")
             k_ = self._edge_key(n.get("url"))
@@ -3777,6 +3786,14 @@ class PortalController:
                     continue
                 tot, used = f.get("fs_total_bytes") or 0, f.get("fs_used_bytes") or 0   # 예측이 쓴 숫자 그대로
                 d90, dfull = f.get("days_to_90pct"), f.get("days_to_full")
+                at90 = (base + d90 * 86400) if (base and d90 is not None) else None
+                atfull = (base + dfull * 86400) if (base and dfull is not None) else None
+                # 남은 날수는 '지금'부터 — 엣지는 요약을 만든 때부터 셌다. 연결이 끊긴 엣지의 마지막 값도 날이 지나면 줄어든다
+                # (예전에는 받은 그대로 보여 5일 전에 받은 '2일 뒤'가 이미 지난 날짜 옆에 그대로 남았다 — 2.24.0 리뷰)
+                if at90 is not None:
+                    d90 = round(max(0.0, (at90 - now) / 86400.0), 1)
+                if atfull is not None:
+                    dfull = round(max(0.0, (atfull - now) / 86400.0), 1)
                 pct = round(100.0 * used / tot, 1) if tot > 0 else None
                 rows.append({
                     "node": nid, "region": n.get("region") or "", "url": netutil.mask_url_secret(n.get("url") or ""),
@@ -3784,8 +3801,7 @@ class PortalController:
                     "fs_total_bytes": tot, "fs_used_bytes": used, "used_pct": pct,
                     "over90": pct is not None and pct >= 90,      # 이미 90% 넘음(늘지 않아 예상일이 없어도)
                     "growth_per_day": f.get("growth_per_day"), "days_to_90pct": d90, "days_to_full": dfull,
-                    "at_90pct": (base + d90 * 86400) if (base and d90 is not None) else None,
-                    "at_full": (base + dfull * 86400) if (base and dfull is not None) else None,
+                    "at_90pct": at90, "at_full": atfull, "fs_at": f.get("fs_at"),
                     "points": f.get("points"), "enough": f.get("enough"), "reason": f.get("reason"),
                 })
 
@@ -3798,7 +3814,8 @@ class PortalController:
                 grp = 1 if t is not None else (2 if x["enough"] else 3)
             return (grp, t if t is not None else 0, -(x["used_pct"] or 0), x["node"] or "", x["root_path"] or "")
         rows.sort(key=_key)
-        live = [x for x in rows if not x["stale"]]
+        # 칩은 연결된 엣지의, 다른 경로 안에 들지 않은 경로만 — 같은 파일시스템의 바깥 · 안쪽 경로가 두 번 세어졌다(2.24.0 리뷰)
+        live = [x for x in rows if not x["stale"] and not x["nested_in"]]
         totals = {
             "roots": len(rows),
             "predicted": sum(1 for x in rows if x["at_90pct"] is not None or x["at_full"] is not None),
@@ -3810,7 +3827,7 @@ class PortalController:
             "not_enough": sum(1 for x in rows if not x["enough"]),
             "unsupported": len(unsupported), "offline": len(offline),
         }
-        return {"ok": True, "now": time.time(), "rows": rows, "totals": totals, "unsupported": unsupported,
+        return {"ok": True, "now": now, "rows": rows, "totals": totals, "unsupported": unsupported,
                 "offline": offline, "duplicates": dups}
 
     def mount_speed_series(self, nid: str, path: str, metric: str, days: int) -> dict:

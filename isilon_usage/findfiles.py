@@ -158,7 +158,11 @@ def normalize_period(raw, resolve: bool = True, now=None):
         if v is None or v == "":
             vals.append(None)
             continue
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not (0 <= v <= MAX_EPOCH):   # NaN·무한대도 걸린다
+        # 상대 기간에서 센 값은 1970년 앞(음수)도 받는다(2.24.0) — 'N일보다 오래된'의 N 이 크면(약 2만 일 넘게) 끝이 1970년
+        # 앞이 되는데, 0 이상만 받아 워커가 읽을 때 조건이 통째로 빠지고 '모든 파일'을 찾았다(리뷰에서 실측: 30000일 → 새 파일까지
+        # 찾아 바로 지우기로 지움). 날짜로 적은 기간은 예전처럼 0 이상만(음수는 잘못 적은 값).
+        lo = -MAX_EPOCH if rel is not None else 0
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not (lo <= v <= MAX_EPOCH):   # NaN·무한대도 걸린다
             return None, "기간의 시작·끝 시각이 올바르지 않습니다"
         vals.append(int(v))
     start, end = vals
@@ -175,11 +179,18 @@ def normalize_period(raw, resolve: bool = True, now=None):
     return out, None
 
 
+# 저장된 조건을 읽지 못하면(깨진 spec.json 등) 조건을 빼지 않고 '아무 파일도 고르지 않는' 조건으로 읽는다(2.24.0) —
+# 예전에는 빼서(없는 것으로) 그 조건이 없던 것처럼 더 많은 파일을 찾았다. 찾은 파일은 지울 수 있으므로 닫힌 쪽이 안전하다.
+NEVER_PERIOD = {"basis": "m", "start": MAX_EPOCH, "end": MAX_EPOCH}
+NEVER_SIZE = {"min": SIZE_MAX, "max": SIZE_MAX}
+NEVER_OWNER = {"uids": [UID_MAX], "names": ["(읽지 못한 조건)"]}
+
+
 def _period_of(spec):
-    """저장돼 있던 조건(spec.json·스캔 기록)의 기간 — 읽지 못하는 값은 없는 것으로 본다.
+    """저장돼 있던 조건(spec.json·스캔 기록)의 기간 — 없으면 None, 읽지 못하면 아무 파일도 고르지 않는 기간.
     상대 기간은 그 스캔을 시작할 때 정한 시작·끝을 그대로 쓴다(다시 세지 않는다)."""
     p, err = normalize_period(spec.get("period") if isinstance(spec, dict) else None, resolve=False)
-    return None if err else p
+    return dict(NEVER_PERIOD) if err else p
 
 
 def normalize_size(raw):
@@ -242,7 +253,7 @@ def normalize_owner(raw):
         t = str(x).strip()
         if not t:
             continue
-        if t.isdigit():
+        if re.match(r"[0-9]+\Z", t):      # ASCII 숫자만 — '²' 같은 글자도 isdigit() 은 참이라 int() 에서 죽었다(2.24.0)
             u = int(t)
             if u > UID_MAX:
                 return None, "uid 가 너무 큽니다: %s" % t[:20]
@@ -265,18 +276,20 @@ def normalize_owner(raw):
 
 
 def size_of(spec):
-    """저장된 조건의 크기 조건(2.23.0) — 없거나 읽지 못하면 None."""
+    """저장된 조건의 크기 조건(2.23.0) — 없으면 None, 읽지 못하면 아무 파일도 고르지 않는 크기."""
     s, err = normalize_size(spec.get("size") if isinstance(spec, dict) else None)
-    return None if err else s
+    return dict(NEVER_SIZE) if err else s
 
 
 def owner_of(spec):
-    """저장된 조건의 소유자 조건(2.23.0) — 없거나 읽지 못하면 None(이름을 다시 조회하지 않는다)."""
+    """저장된 조건의 소유자 조건(2.23.0) — 없으면 None, 읽지 못하면 아무 파일도 고르지 않는 소유자(이름을 다시 조회하지 않는다)."""
     o = spec.get("owner") if isinstance(spec, dict) else None
-    if not isinstance(o, dict):
+    if o is None or o is False or o == "" or o == [] or o == {}:
         return None
+    if not isinstance(o, dict):
+        return dict(NEVER_OWNER, uids=list(NEVER_OWNER["uids"]))
     o, err = normalize_owner(o)
-    return None if err else o
+    return dict(NEVER_OWNER, uids=list(NEVER_OWNER["uids"])) if err else o
 
 
 def period_only(spec) -> bool:
@@ -345,14 +358,26 @@ def extra_cond_text(spec) -> str:
     out = []
     per = _period_of(spec)
     if per:
-        out.append(period_text(per))
+        out.append(BAD_COND_TEXT % "기간" if per == NEVER_PERIOD else period_text(per))
     sz = size_of(spec)
     if sz:
-        out.append(size_text(sz))
+        out.append(BAD_COND_TEXT % "크기" if sz == NEVER_SIZE else size_text(sz))
     ow = owner_of(spec)
     if ow:
-        out.append(owner_text(ow))
+        out.append(BAD_COND_TEXT % "소유자" if ow == NEVER_OWNER else owner_text(ow))
     return "".join(" · " + x for x in out)
+
+
+BAD_COND_TEXT = "읽지 못한 %s 조건(아무 파일도 고르지 않음)"
+
+
+def shown_cond(spec) -> dict:
+    """화면 · 포탈에 보낼 기간 · 크기 · 소유자 — 읽지 못한 조건은 값 대신 None 과 cond_bad(찾을 때는 아무 파일도 고르지
+    않는다 — 날짜 '5138년' 같은 자리 값을 그대로 보이지 않게)."""
+    per, sz, ow = _period_of(spec), size_of(spec), owner_of(spec)
+    bad = per == NEVER_PERIOD or sz == NEVER_SIZE or ow == NEVER_OWNER
+    return {"period": None if per == NEVER_PERIOD else per, "size": None if sz == NEVER_SIZE else sz,
+            "owner": None if ow == NEVER_OWNER else ow, "cond_bad": bad}
 
 
 def human_size(n) -> str:

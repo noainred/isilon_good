@@ -4252,8 +4252,12 @@ if ($("scanFind")) $("scanFind").addEventListener("click", (e) => {
   else if (q === "month") { const d = new Date(now); st = _findToLocal(new Date(d.getFullYear(), d.getMonth(), 1, 0, 0).getTime()); }
   $("findStart").value = st;
   $("findEnd").value = "";
+  if ($("findRelKind")) $("findRelKind").value = "";   // 상대 기간이 켜져 있으면 날짜 칩 · 기간 지우기가 먹지 않았다(2.24.0)
   syncFindForm();
 });
+["findStart", "findEnd"].forEach(id => { if ($(id)) $(id).addEventListener("input", () => {   // 날짜를 직접 적어도 마지막 것이 이긴다
+  if ($(id).value && $("findRelKind") && $("findRelKind").value) { $("findRelKind").value = ""; syncFindForm(); }
+}); });
 if ($("findNames")) $("findNames").addEventListener("input", () => { $("findNames").dataset.touched = "1"; syncFindForm(); });
 if ($("findExclude")) $("findExclude").addEventListener("input", syncFindForm);
 ["findCase", "findMode"].forEach(id => { if ($(id)) $(id).addEventListener("change", () => { if ($("findNames")) $("findNames").dataset.touched = "1"; syncFindForm(); }); });
@@ -5095,13 +5099,15 @@ async function _loadReportNow() {
           + ' <span class="sub">(' + fc.points + '회 스캔 기준)</span><br>';
         // 증가가 아주 작으면 '197656일 후(2568년)' 같은 값이 나왔다 — 10년 넘으면 '10년 넘게'로(34회차 점검)
         const _far = (days) => days > 3650;
-        const _when = (days) => _far(days) ? '<b>10년 넘게</b>'
+        // 0 = 이미 넘음(2.24.0 — 서버가 '사용량을 잰 뒤 지난 날수'를 빼고, 이미 넘은 것은 늘지 않아도 0 으로 준다)
+        const _when = (days) => days <= 0 ? '<b>이미 넘음</b>' : _far(days) ? '<b>10년 넘게</b>'
           : ('<b>약 ' + Math.round(days) + '일 후</b> (' + new Date(Date.now() + days * 86400000).toLocaleDateString(_LOC) + ')');
-        if (g > 0 && fc.days_to_90pct != null) {
+        if (fc.days_to_90pct != null && (g > 0 || fc.days_to_90pct === 0)) {
           html += 'FS 90% 도달: <span style="color:var(--warn)">' + _when(fc.days_to_90pct) + '</span><br>';
           if (fc.days_to_full != null) {
             html += 'FS 가득 참: <span style="color:var(--danger)">' + _when(fc.days_to_full) + '</span>';
           }
+          if (g <= 0) html += '<br><span class="sub">증가 추세는 없습니다</span>';
         } else {
           html += '<span style="color:var(--ok)">증가 추세 없음 — 당분간 소진 위험 낮음</span>';
         }

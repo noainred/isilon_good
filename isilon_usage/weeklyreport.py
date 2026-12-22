@@ -118,10 +118,20 @@ def cannot_send(settings: dict, cfg: dict) -> Optional[str]:
 
 # ───────────────────────────── 언제 ─────────────────────────────
 
+def last_run_of(state) -> float:
+    """기록의 마지막 예약 시각 — 읽지 못하는 값(글 · 무한대 · NaN)은 0(보낸 적 없음). 예전에는 float() 이 죽어
+    예약 루프가 이 기능을 영영 건너뛰었다(2.24.0 리뷰)."""
+    try:
+        v = float((state or {}).get("last_run") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return 0.0
+    return v if (v == v and abs(v) < 1e12) else 0.0
+
+
 def _sched(cfg: dict, state: dict) -> dict:
     # 매주(every=1) — anchor 는 오래전 아무 날(주 묶음 계산이 '만든 날' 앞으로 가지 않게)
     return {"unit": "week", "every": 1, "at": cfg["at"], "weekdays": [cfg["weekday"]],
-            "last_run": float(state.get("last_run") or 0), "anchor": 7 * 86400}
+            "last_run": last_run_of(state), "anchor": 7 * 86400}
 
 
 def due(cfg: dict, state: dict, now: float) -> bool:
@@ -157,18 +167,21 @@ def load_state(data_dir: str) -> dict:
         return {}
 
 
-def save_state(data_dir: str, st: dict) -> None:
+def save_state(data_dir: str, st: dict) -> bool:
+    """기록을 쓴다 → 썼는가. 못 쓰면(디스크 가득 등) False — 부르는 쪽이 메모리에도 남겨 20초마다 다시 보내지 않게 한다."""
     path = os.path.join(data_dir, STATE_FILE)
     tmp = path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(st, fh, ensure_ascii=False)
         os.replace(tmp, path)
+        return True
     except OSError:
         try:
             os.unlink(tmp)
         except OSError:
             pass
+        return False
 
 
 # ───────────────────────────── 모으기 ─────────────────────────────
@@ -176,10 +189,15 @@ def save_state(data_dir: str, st: dict) -> None:
 def _stats_of(mconn, row, top_n: int):
     """소유자별 · 확장자별 상위 — 이 스캔부터 최근 완료 스캔 몇 개 중 합계를 기록한 첫 스캔. 없으면 (None, 까닭)."""
     from . import db as _db
+    from . import manager as _mgr
     from . import server as _sv
-    cand = [row] + [dict(r) for r in mconn.execute(
-        """SELECT * FROM scans WHERE root_path=? AND id<? AND status='done' ORDER BY id DESC LIMIT ?""",
-        (row["root_path"], row["id"], STATS_LOOKBACK - 1)).fetchall()]
+    cand = [row]
+    for r in mconn.execute("""SELECT * FROM scans WHERE root_path=? AND id<? AND status='done' ORDER BY id DESC""",
+                           (row["root_path"], row["id"])):
+        if len(cand) >= STATS_LOOKBACK:
+            break
+        if not _mgr.find_only(r):          # 찾기만 한 스캔은 합계가 없다 — 세지 않는다
+            cand.append(dict(r))
     for sc in cand:
         if not sc.get("db_path") or not os.path.exists(sc["db_path"]):
             continue
@@ -216,15 +234,18 @@ def _stats_of(mconn, row, top_n: int):
 def base_scan(mconn, row) -> Optional[dict]:
     """'지난주' 비교 기준: 같은 경로 · 크기 기준 · 깊이의 완료 스캔 중 이번 스캔보다 BASE_MIN_AGE 이상 앞선 가장 새 것.
     없으면 그보다 앞선 가장 오래된 완료 스캔(기간이 짧다 — 보고에 날수를 적는다). 그것도 없으면 None."""
+    from . import manager as _mgr
     q = """SELECT * FROM scans WHERE root_path=? AND id<? AND status='done'
            AND COALESCE(size_mode,'')=COALESCE(?,'') AND COALESCE(opt_max_depth,0)=COALESCE(?,0)"""
     args = (row["root_path"], row["id"], row.get("size_mode"), row.get("opt_max_depth"))
     fin = float(row.get("finished_at") or 0)
-    r = mconn.execute(q + " AND COALESCE(finished_at,0)<=? ORDER BY finished_at DESC, id DESC LIMIT 1",
-                      args + (fin - BASE_MIN_AGE,)).fetchone()
-    if r is None:
-        r = mconn.execute(q + " ORDER BY id ASC LIMIT 1", args).fetchone()
-    return dict(r) if r is not None else None
+    # 찾기만 한 스캔(용량을 세지 않음)은 기준이 될 수 없다 — diff_scans 가 거절해 그 경로의 변화가 통째로 빠졌다(2.24.0 리뷰)
+    for sql, a in ((q + " AND COALESCE(finished_at,0)<=? ORDER BY finished_at DESC, id DESC", args + (fin - BASE_MIN_AGE,)),
+                   (q + " ORDER BY id ASC", args)):
+        for r in mconn.execute(sql, a):
+            if not _mgr.find_only(r):
+                return dict(r)
+    return None
 
 
 def collect(data_dir: str, mconn, settings: dict, now: Optional[float] = None, top_n: Optional[int] = None) -> dict:
@@ -238,44 +259,27 @@ def collect(data_dir: str, mconn, settings: dict, now: Optional[float] = None, t
     roots, skipped = [], []
     for r in ov.get("roots") or []:
         rp = r.get("root_path") or ""
-        if r.get("capacity_none") or not r.get("capacity_scan_id"):
-            skipped.append({"root_path": rp, "why": "용량을 센 완료 스캔이 없습니다(찾기만 했거나 아직 끝난 스캔이 없음)"})
-            continue
-        row = mconn.execute("SELECT * FROM scans WHERE id=?", (int(r["capacity_scan_id"]),)).fetchone()
-        if row is None:
-            skipped.append({"root_path": rp, "why": "스캔 기록이 없습니다"})
-            continue
-        row = dict(row)
-        fs_t, fs_u = int(r.get("fs_total_bytes") or 0), int(r.get("fs_used_bytes") or 0)
-        item = {"root_path": rp, "scan_id": int(row["id"]), "finished_at": row.get("finished_at"),
-                "bytes": int(r.get("capacity_bytes") or 0), "files": int(r.get("capacity_files") or 0),
-                "partial": bool(r.get("capacity_partial")), "nested_in": r.get("nested_in"),
-                "fs_total": fs_t, "fs_used": fs_u, "used_pct": (fs_u * 100.0 / fs_t) if fs_t > 0 else None,
-                "base": None, "delta": None, "span_days": None, "growers": [], "change_why": None}
-        b = base_scan(mconn, row)
-        if b is None:
-            item["change_why"] = "견줄 이전 완료 스캔이 없습니다(같은 크기 기준 · 깊이)"
+        try:
+            item = _root_item(data_dir, mconn, r, top_n)
+        except Exception as e:  # noqa: BLE001 — 경로 하나(깨진 스캔 DB 등)가 보고 전체를 죽이지 않게(2.24.0 리뷰)
+            item = {"skip": "이 경로를 읽지 못했습니다: %s" % str(e)[:200]}
+        if item.get("skip"):
+            skipped.append({"root_path": rp, "why": item["skip"]})
         else:
-            d = _sv.diff_scans(data_dir, int(b["id"]), int(row["id"]), limit=400)
-            if d.get("ok"):
-                item["base"] = {"scan_id": int(b["id"]), "finished_at": b.get("finished_at")}
-                item["delta"] = int(d.get("total_delta") or 0)
-                item["span_days"] = (float(row.get("finished_at") or 0) - float(b.get("finished_at") or 0)) / 86400.0
-                item["growers"] = _sv.split_changes(d.get("rows") or [], top_n)["growers"]
-            else:
-                item["change_why"] = d.get("reason") or "견주지 못했습니다"
-        fc = _sv.forecast_capacity(mconn, {"root_path": rp})
-        item["forecast"] = dict((k, fc.get(k)) for k in ("enough", "growth_per_day", "days_to_90pct", "days_to_full", "reason", "points"))
-        st, why = _stats_of(mconn, row, top_n)
-        item["stats"], item["stats_why"] = st, why
-        roots.append(item)
+            roots.append(item)
     live = [x for x in roots if not x.get("nested_in")]       # 안쪽 경로(다른 경로 아래)는 합계에서 뺀다 — 홈 · 포탈과 같게
     fc_ = [x["forecast"] for x in live]
     over90 = [x for x in live if x["used_pct"] is not None and x["used_pct"] >= 90]
+    spans = [x["span_days"] for x in live if x["delta"] is not None and x["span_days"] is not None]
+    cap = ov.get("total_capacity_bytes")
     totals = {
-        "roots": len(roots), "bytes": int(ov.get("total_scanned_bytes") or 0),
+        # 조사 용량 = 홈 · 포탈의 '조사 용량'(안쪽 경로 빼고, 완료 스캔의 용량) — 예전에는 total_scanned_bytes(경로마다 가장
+        # 새 스캔 — 진행 중인 스캔의 '지금까지'와 안쪽 경로까지)를 써서 예약 스캔과 겹치면 크게 작게 나왔다(2.24.0 리뷰)
+        "roots": len(roots), "bytes": int(cap if cap is not None else (ov.get("total_scanned_bytes") or 0)),
         "delta": sum(x["delta"] for x in live if x["delta"] is not None),
         "compared": sum(1 for x in live if x["delta"] is not None),
+        # 견준 기간이 모두 대략 한 주(6~8일)면 '지난주보다', 아니면 '비교 스캔보다'(제목 · 요약)
+        "weekly": bool(spans) and all(6.0 <= d <= 8.0 for d in spans),
         "over90": len(over90),
         "soon30": sum(1 for x in live if x not in over90 and (x["forecast"].get("days_to_90pct") is not None)
                       and x["forecast"]["days_to_90pct"] <= 30),   # 포탈 '용량 소진 예측'의 칩과 같은 기준
@@ -283,6 +287,44 @@ def collect(data_dir: str, mconn, settings: dict, now: Optional[float] = None, t
     }
     return {"host": socket.gethostname(), "version": __version__, "generated_at": now, "top_n": top_n,
             "roots": roots, "skipped": skipped, "totals": totals}
+
+
+def _root_item(data_dir: str, mconn, r: dict, top_n: int) -> dict:
+    """경로 하나의 보고 줄 — 넣지 못하면 {"skip": 까닭}."""
+    from . import server as _sv
+    rp = r.get("root_path") or ""
+    if r.get("capacity_none") or not r.get("capacity_scan_id"):
+        return {"skip": "용량을 센 완료 스캔이 없습니다(찾기만 했거나 아직 끝난 스캔이 없음)"}
+    row = mconn.execute("SELECT * FROM scans WHERE id=?", (int(r["capacity_scan_id"]),)).fetchone()
+    if row is None:
+        return {"skip": "스캔 기록이 없습니다"}
+    row = dict(row)
+    fs_t, fs_u = int(r.get("fs_total_bytes") or 0), int(r.get("fs_used_bytes") or 0)
+    item = {"root_path": rp, "scan_id": int(row["id"]), "finished_at": row.get("finished_at"),
+            "bytes": int(r.get("capacity_bytes") or 0), "files": int(r.get("capacity_files") or 0),
+            "partial": bool(r.get("capacity_partial")), "nested_in": r.get("nested_in"),
+            "fs_total": fs_t, "fs_used": fs_u, "used_pct": (fs_u * 100.0 / fs_t) if fs_t > 0 else None,
+            "base": None, "delta": None, "span_days": None, "growers": [], "change_why": None}
+    b = base_scan(mconn, row)
+    if b is None:
+        item["change_why"] = "견줄 이전 완료 스캔이 없습니다(같은 크기 기준 · 깊이)"
+    else:
+        try:
+            d = _sv.diff_scans(data_dir, int(b["id"]), int(row["id"]), limit=400)
+        except Exception as e:  # noqa: BLE001 — 기준 스캔의 DB 가 깨져도 이 경로의 나머지(용량 · 예측)는 보낸다
+            d = {"ok": False, "reason": "기준 스캔 #%d 와 견주지 못했습니다: %s" % (int(b["id"]), str(e)[:160])}
+        if d.get("ok"):
+            item["base"] = {"scan_id": int(b["id"]), "finished_at": b.get("finished_at")}
+            item["delta"] = int(d.get("total_delta") or 0)
+            item["span_days"] = (float(row.get("finished_at") or 0) - float(b.get("finished_at") or 0)) / 86400.0
+            item["growers"] = _sv.split_changes(d.get("rows") or [], top_n)["growers"]
+        else:
+            item["change_why"] = d.get("reason") or "견주지 못했습니다"
+    fc = _sv.forecast_capacity(mconn, {"root_path": rp})
+    item["forecast"] = dict((k, fc.get(k)) for k in ("enough", "growth_per_day", "days_to_90pct", "days_to_full", "reason", "points"))
+    st, why = _stats_of(mconn, row, top_n)
+    item["stats"], item["stats_why"] = st, why
+    return item
 
 
 # ───────────────────────────── 글 ─────────────────────────────
@@ -339,8 +381,13 @@ def rel_label(path: str, root: str) -> str:
 
 def subject(rep: dict) -> str:
     t = rep["totals"]
-    return "[isilon_usage] 주간 사용량 보고 — %s · %s (지난주보다 %s)" % (
-        rep["host"], human(t["bytes"]), signed(t["delta"]) if t["compared"] else "비교 없음")
+    return "[isilon_usage] 주간 사용량 보고 — %s · %s (%s)" % (
+        rep["host"], human(t["bytes"]), ("%s %s" % (_vs(t), signed(t["delta"]))) if t["compared"] else "비교 없음")
+
+
+def _vs(t: dict) -> str:
+    """견준 기간이 모두 대략 한 주면 '지난주보다', 아니면 '비교 스캔보다'(경로마다 견준 날수는 본문에 적는다)."""
+    return "지난주보다" if t.get("weekly") else "비교 스캔보다"
 
 
 def text(rep: dict) -> str:
@@ -353,7 +400,7 @@ def text(rep: dict) -> str:
     L.append("■ 요약")
     L.append("  경로 %d곳 · 조사 용량 합계 %s%s" % (
         t["roots"], human(t["bytes"]),
-        (" · 지난주보다 %s(견준 경로 %d곳)" % (signed(t["delta"]), t["compared"])) if t["compared"] else " · 견줄 지난 스캔 없음"))
+        (" · %s %s(견준 경로 %d곳)" % (_vs(t), signed(t["delta"]), t["compared"])) if t["compared"] else " · 견줄 지난 스캔 없음"))
     L.append("  파일시스템 90%% 넘음 %d곳 · 30일 안에 90%% %d곳 · 90일 안에 가득 참 %d곳" % (t["over90"], t["soon30"], t["full90"]))
     for i, x in enumerate(rep["roots"], 1):
         L.append("")

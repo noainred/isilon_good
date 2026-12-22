@@ -869,9 +869,28 @@ class MountSpeed:
         except Exception as e:  # noqa: BLE001
             self._log("[mount-speed] 알림 실패: %s" % e)
 
+    def _forget_removed(self) -> None:
+        """잴 목록에서 빠진 경로의 알림 기록(끊김 · 느림)을 지운다(2.24.0) — 남아 있으면 빠졌다 다시 넣은 경로가 처음 재진
+        순간 몇 주 전의 끊김을 이어받아 '다시 연결됨(끊겼던 시간 11-11 ~ 12-22)'을 거짓으로 알렸다(리뷰에서 실측)."""
+        keep = set(self.targets())
+        with self._lock:
+            c = self._conn()
+            try:
+                with c:
+                    for tb in ("down_alerts", "alerts"):
+                        gone = [r[0] for r in c.execute("SELECT path FROM %s" % tb) if r[0] not in keep]
+                        for g in gone:
+                            c.execute("DELETE FROM %s WHERE path=?" % tb, (g,))
+            finally:
+                c.close()
+
     def _check_alerts(self, paths: List[str]) -> None:
         cfg = self.cfg()
         now = time.time()
+        try:
+            self._forget_removed()
+        except Exception as e:  # noqa: BLE001 — 정리 실패가 판정을 막지 않게
+            self._log("[mount-speed] 알림 기록 정리 오류: %s: %s" % (type(e).__name__, e))
         for p in paths:
             try:
                 self._check_down(p, cfg, now)
