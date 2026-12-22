@@ -1091,6 +1091,34 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
             <input type="number" id="setCheckReportMailMb" min="1" max="25" class="setinput" style="width:62px;" value="10" /> MB 까지</label>
         </div>
         <div class="sub" style="margin-top:4px;">저장하는 곳은 내보내기 폴더 아래의 content_check 폴더입니다(최근 60개만 남깁니다). 메일에 붙이는 보고서에는 의심 파일의 경로와 이름이 들어 있습니다.</div>
+        <!-- 주간 사용량 보고 메일(2.24.0) — 경로별 사용량 · 지난주 변화 · 많이 커진 폴더 · 예측 · 소유자 · 확장자(이 엣지 화면과 같은 값) -->
+        <div id="wrBox" style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line);">
+          <b>주간 사용량 보고 메일</b> <span class="sub">— 사람들이 화면에 들어오지 않아도 매주 같은 표를 받습니다</span>
+          <div style="display:flex; gap:10px 18px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+            <label style="display:inline-flex; align-items:center; gap:5px; min-height:38px;"><input type="checkbox" id="setWrOn" /> 매주 보내기</label>
+            <label style="display:inline-flex; align-items:center; gap:6px;">요일
+              <select id="setWrDay" class="optsel" style="width:auto;">
+                <option value="1">월요일</option><option value="2">화요일</option><option value="3">수요일</option><option value="4">목요일</option>
+                <option value="5">금요일</option><option value="6">토요일</option><option value="0">일요일</option>
+              </select></label>
+            <label style="display:inline-flex; align-items:center; gap:6px;">시각
+              <input type="time" id="setWrAt" class="setinput" style="width:auto; min-height:38px;" value="09:00" /></label>
+            <label style="display:inline-flex; align-items:center; gap:6px;">표마다
+              <input type="number" id="setWrTop" min="3" max="50" class="setinput" style="width:66px; min-height:38px;" value="10" /> 줄까지</label>
+            <label style="display:inline-flex; align-items:center; gap:5px; min-height:38px;"><input type="checkbox" id="setWrXlsx" /> 같은 내용을 엑셀로 붙이기</label>
+          </div>
+          <label for="setWrTo" style="display:block; margin-top:8px;">받는 사람 — 쉼표로 여러 명, 비우면 위의 알림 메일 받는 사람</label>
+          <input id="setWrTo" type="text" class="setinput mono" style="width:100%; min-height:38px;" placeholder="storage-team@example.com, lead@example.com" />
+          <div id="setWrState" class="sub" role="status" style="margin-top:8px;"></div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+            <button type="button" id="setWrPreview">미리 보기</button>
+            <button type="button" id="setWrXlsxDl">엑셀 받기</button>
+            <button type="button" id="setWrSend">지금 보내기</button>
+            <span id="setWrMsg" class="sub" role="status" style="align-self:center;"></span>
+          </div>
+          <div class="sub" style="margin-top:6px;">경로별 조사 용량 · 지난주와 견준 변화 · 가장 많이 커진 폴더 · 용량 예측 · 소유자별 · 확장자별 상위를 보냅니다(홈 · 분석 리포트와 같은 값). 소유자별 · 확장자별은 일반 스캔만 기록합니다(빠른 병렬 스캔 pscan 은 기록하지 않습니다). 시각은 이 서버의 시각이고, 서버가 꺼져 있어 놓친 보고는 같은 날 안에만 늦게 보냅니다. 미리 보기 · 지금 보내기는 저장한 설정으로 합니다.</div>
+          <pre id="setWrText" class="mono" style="display:none; margin-top:8px; max-height:460px; overflow:auto; white-space:pre-wrap; word-break:break-all; background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:10px; font-size:12.5px;"></pre>
+        </div>
       </div>
 
       <div data-scat="scan"><label style="display:block; margin-top:12px;">기본 경로(mount_bases) — 폴더 탐색기가 처음 여는 곳, 한 줄에 하나(스캔은 그 밖도 됩니다)
@@ -2817,6 +2845,13 @@ async function loadSettings() {
     if ($("setFindAuto")) $("setFindAuto").checked = !!s.find_auto;
     if ($("setFindCountOnly")) $("setFindCountOnly").checked = !!s.find_count_only;
     if ($("setFindOlderDays")) $("setFindOlderDays").value = String(s.find_older_days || 0);
+    if ($("setWrOn")) {                    // 주간 사용량 보고(2.24.0)
+      const w = s.weekly_report || {};
+      $("setWrOn").checked = !!w.on; $("setWrDay").value = String(w.weekday == null ? 1 : w.weekday);
+      $("setWrAt").value = w.at || "09:00"; $("setWrTop").value = String(w.top_n || 10);
+      $("setWrXlsx").checked = w.xlsx !== false; $("setWrTo").value = w.to || "";
+      wrStatus();
+    }
     if ($("setFindDelete")) { $("setFindDelete").checked = !!s.find_delete; $("setFindDelete")._was = !!s.find_delete; }
     if ($("setFindDir")) $("setFindDir").value = s.find_dir || "";
     if ($("setFindDirDefault")) $("setFindDirDefault").textContent = (j.server && j.server.find_default) || "";
@@ -3658,6 +3693,9 @@ function _collectSettingsPayload() {
     find_mode: $("setFindMode") ? $("setFindMode").value : undefined,
     find_auto: $("setFindAuto") ? $("setFindAuto").checked : undefined,
     find_count_only: $("setFindCountOnly") ? $("setFindCountOnly").checked : undefined,
+    weekly_report: $("setWrOn") ? {on: $("setWrOn").checked, weekday: parseInt($("setWrDay").value, 10), at: $("setWrAt").value,
+      top_n: /^\d+$/.test($("setWrTop").value.trim()) ? parseInt($("setWrTop").value.trim(), 10) : $("setWrTop").value.trim(),
+      xlsx: $("setWrXlsx").checked, to: $("setWrTo").value.trim()} : undefined,
     find_older_days: $("setFindOlderDays") ? (/^\d+$/.test($("setFindOlderDays").value.trim()) ? parseInt($("setFindOlderDays").value.trim(), 10)
       : ($("setFindOlderDays").value.trim() === "" ? 0 : $("setFindOlderDays").value.trim())) : undefined,
     find_delete: $("setFindDelete") ? $("setFindDelete").checked : undefined,
@@ -8663,6 +8701,57 @@ function _msFormFill() {
   const n = ["lat", "ls", "wr", "rd"].filter(k => c[k]).length;
   $("msSetSum").textContent = `— ${c.interval_min ? _msIvName(c.interval_min) + "마다" : "주기 측정 꺼짐"} · ${n}가지 · ${c.skip_busy ? "작업 중 건너뜀" : "작업 중에도 잼"} · ${c.alert ? "느림 알림 켬" : "느림 알림 끔"} · ${c.alert_down !== false ? "끊김 알림 켬" : "끊김 알림 끔"}`;
 }
+// ── 주간 사용량 보고 메일(2.24.0) — 상태 줄 · 미리 보기 · 엑셀 받기 · 지금 보내기(보내는 일은 서버 한 곳에서) ──
+const WR_DAYS = ["일", "월", "화", "수", "목", "금", "토"];
+function _wrWhen(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000), z = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}(${WR_DAYS[d.getDay()]}) ${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+async function wrStatus() {
+  const el = $("setWrState");
+  if (!el) return;
+  let j = null;
+  try { j = await (await fetch("/api/report/weekly", {cache: "no-store"})).json(); } catch (e) { j = null; }
+  if (!j || !j.ok) { el.textContent = "보고 상태를 읽지 못했습니다."; return; }
+  const st = j.state || {}, parts = [];
+  if (j.cfg && j.cfg.on) parts.push(j.next_run ? "다음 보내기 " + _wrWhen(j.next_run) + " (이 브라우저의 시각)" : "다음 보낼 때를 정하지 못했습니다");
+  else parts.push("꺼져 있습니다 — ‘매주 보내기’를 켜고 저장하면 보냅니다");
+  parts.push((j.to || []).length ? "받는 사람 " + j.to.length + "명" : "받는 사람 없음");
+  if (st.last_at) parts.push("지난 예약 보내기 " + _wrWhen(st.last_at) + (st.last_ok ? " — 보냄" : " — 실패: " + (st.last_why || "")));
+  if (st.manual_at) parts.push("지난 ‘지금 보내기’ " + _wrWhen(st.manual_at) + (st.manual_ok ? " — 보냄" : " — 실패: " + (st.manual_why || "")));
+  el.textContent = parts.join(" · ") + (j.why ? "  ⚠ " + j.why : "");
+  el.style.color = j.why ? "var(--warn)" : "";
+}
+async function wrPreview() {
+  const pre = $("setWrText"), msg = $("setWrMsg");
+  msg.textContent = "보고를 만드는 중…";
+  try {
+    const j = await (await fetch("/api/report/weekly?preview=1", {cache: "no-store"})).json();
+    if (!j.ok) { msg.textContent = "만들지 못했습니다: " + (j.reason || ""); return; }
+    pre.textContent = "제목: " + j.subject + "\n\n" + j.text;
+    pre.style.display = ""; msg.textContent = "";
+  } catch (e) { msg.textContent = "만들지 못했습니다: " + e; }
+}
+async function wrSend() {
+  const msg = $("setWrMsg");
+  if (!confirm("주간 사용량 보고를 지금 보냅니다(저장한 받는 사람에게). 예약 보내기 기록은 바뀌지 않습니다.\n\n보낼까요?")) return;
+  msg.textContent = "보내는 중…";
+  try {
+    const r = await fetch("/api/report/weekly/send", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { msg.textContent = "보내지 못했습니다: " + (j.reason || j.error || ("HTTP " + r.status)); return; }
+    msg.textContent = j.ok ? "✓ 보냈습니다 — 받는 사람 " + j.to + "명" + (j.attached ? " · 엑셀 붙임" : "") + (j.note ? " · " + j.note : "")
+                           : "보내지 못했습니다: " + (j.why || "");
+  } catch (e) { msg.textContent = "보내지 못했습니다: " + e; }
+  wrStatus();
+}
+if ($("setWrPreview")) {
+  $("setWrPreview").addEventListener("click", wrPreview);
+  $("setWrSend").addEventListener("click", wrSend);
+  $("setWrXlsxDl").addEventListener("click", () => { location.href = "/api/report/weekly/xlsx"; });
+}
+
 async function msSave() {
   const msg = $("msSaveMsg"), bases = (_ms.sum && _ms.sum.bases) || [];
   const sel = [...document.querySelectorAll("#msPaths input")].filter(i => i.checked).map(i => i.value);

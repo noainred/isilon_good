@@ -53,6 +53,7 @@ from . import contentcheck as checkmod
 from . import excludes as exclmod
 from . import mounts as mountsmod
 from . import mountspeed as msmod
+from . import weeklyreport as wrmod
 from . import finddelete as finddelmod
 from . import finddry as finddrymod
 from . import findexport as findexpmod
@@ -221,7 +222,7 @@ def _dir_disk_free(path: str) -> Optional[dict]:
 # 인증이 필요한 POST — '설정'(설정 저장·예약 시차 배치·감사 로그 조회)과 되돌릴 수 없는 작업
 # (완료데이터 삭제·보존 정리·업그레이드 설치·진단 이력 삭제·테스트 데이터 생성). 그 외 작업은 인증 없이 허용.
 OP_PROTECTED_POSTS = frozenset({
-    "/api/settings", "/api/schedules/stagger", "/api/audit",
+    "/api/settings", "/api/schedules/stagger", "/api/audit", "/api/report/weekly/send",
     "/api/scan/delete", "/api/prune", "/api/upgrade/install",
     "/api/troubleshoot/history/clear", "/api/gentest/start",
     "/api/mounts/check", "/api/find/probe",
@@ -1233,6 +1234,29 @@ def forecast_capacity(mconn, scan_row) -> dict:
     return out
 
 
+def prev_done_scan(mconn, row):
+    """같은 경로 · 같은 크기 기준(apparent/disk) · 같은 최대 깊이의 바로 앞 완료 스캔(없으면 None) — '분석 리포트'의 변화 기준.
+    (29회차 점검: 기준이 다르면 엉뚱한 증가)"""
+    r = mconn.execute(
+        """SELECT * FROM scans WHERE root_path=? AND id<? AND status='done'
+           AND COALESCE(size_mode,'')=COALESCE(?,'')
+           AND COALESCE(opt_max_depth,0)=COALESCE(?,0)
+           ORDER BY id DESC LIMIT 1""",
+        (row["root_path"], row["id"], row["size_mode"], dict(row).get("opt_max_depth"))).fetchone()
+    return dict(r) if r is not None else None
+
+
+def split_changes(rows, limit: int) -> dict:
+    """diff_scans 의 줄 → 가장 많이 커진 · 줄어든 · 새로 생긴 · 없어진 폴더(각 limit 줄). '분석 리포트'(/api/growers)와
+    주간 보고 메일(2.24.0)이 같은 함수로 고른다 — 두 곳의 '많이 커진 폴더'가 같은 줄."""
+    return {
+        "growers": [r for r in rows if r["delta"] > 0][:limit],
+        "shrinkers": [r for r in rows if r["delta"] < 0][:limit],
+        "added": [r for r in rows if r["base_bytes"] == 0 and r["target_bytes"] > 0][:limit],
+        "removed": [r for r in rows if r["target_bytes"] == 0 and r["base_bytes"] > 0][:limit],
+    }
+
+
 def diff_scans(data_dir: str, base_id: int, target_id: int, *,
                limit: int = 100, max_depth: Optional[int] = None) -> dict:
     """두 스캔(같은/다른 per-run DB)의 디렉터리별 재귀 용량 변화를 비교한다."""
@@ -2119,6 +2143,11 @@ class ScanController:
             if _mse:
                 return {"ok": False, "_status": 400, "reason": _mse}
             new["mount_speed"] = dict(msmod.normalize_settings(self.settings.get("mount_speed")), **new["mount_speed"])
+        if "weekly_report" in new:         # 주간 사용량 보고(2.24.0) — 일부 키만 보내도 나머지는 지금 값 그대로
+            _wre = wrmod.validate_settings(new.get("weekly_report"))
+            if _wre:
+                return {"ok": False, "_status": 400, "reason": _wre}
+            new["weekly_report"] = dict(wrmod.normalize_settings(self.settings.get("weekly_report")), **new["weekly_report"])
         if "node_mounts" in new:           # 분산 마운트 목록 검사(전체 경로만)
             _me = mountsmod.validate(new.get("node_mounts"))
             if _me:
@@ -4512,6 +4541,67 @@ class ScanController:
             why = None
         return {"on": why is None, "to": to, "why": why}
 
+    # ----- 주간 사용량 보고 메일(2.24.0) -----
+    def weekly_report_status(self) -> dict:
+        """설정 · 다음에 보낼 때 · 지난 기록 · 지금 보낼 수 없는 까닭(화면이 그대로 보인다)."""
+        cfg = wrmod.normalize_settings(self.settings.get("weekly_report"))
+        st = wrmod.load_state(self.data_dir)
+        now = time.time()
+        return {"ok": True, "cfg": cfg, "state": st, "next_run": wrmod.next_run(cfg, st, now), "now": now,
+                "to": wrmod.recipients(self.settings, cfg), "why": wrmod.cannot_send(self.settings, cfg),
+                "busy": bool(getattr(self, "_wr_busy", False))}
+
+    def weekly_report_build(self) -> dict:
+        mconn = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
+        try:
+            return wrmod.collect(self.data_dir, mconn, dict(self.settings))
+        finally:
+            mconn.close()
+
+    def weekly_report_send(self, *, scheduled: bool = False, ip: str = "") -> dict:
+        """보고를 만들어 보낸다(한 번에 하나). scheduled 면 '지난 기록'(last_*)에, 아니면 '지금 보내기 기록'(manual_*)에 남긴다."""
+        lk = getattr(self, "_wr_lock", None)
+        if lk is None:
+            lk = self._wr_lock = threading.Lock()
+        if not lk.acquire(False):
+            return {"ok": False, "why": "보고를 이미 만들고 있습니다 — 잠시 뒤에 다시 해 주세요."}
+        self._wr_busy = True
+        try:
+            settings = dict(self.settings)
+            try:
+                rep = self.weekly_report_build()
+                res = wrmod.send(settings, rep)
+            except Exception as e:  # noqa: BLE001 — 보고 하나의 실패가 예약 루프를 멈추지 않게
+                res = {"ok": False, "to": 0, "why": "보고를 만들지 못했습니다: %s" % str(e)[:200]}
+            st = wrmod.load_state(self.data_dir)
+            key = "last" if scheduled else "manual"
+            st.update({key + "_at": time.time(), key + "_ok": bool(res.get("ok")), key + "_why": res.get("why"),
+                       key + "_to": int(res.get("to") or 0), key + "_note": res.get("note") or ""})
+            wrmod.save_state(self.data_dir, st)
+            self._finddel_audit("weekly_report_mail", bool(res.get("ok")), detail="%s · 받는 사람 %d명%s" % (
+                "예약" if scheduled else "지금 보내기", int(res.get("to") or 0),
+                (" · " + res["why"]) if res.get("why") else ""), ip=ip)
+            self._log("weekly report %s: %s (%d)" % ("scheduled" if scheduled else "manual",
+                                                    "ok" if res.get("ok") else res.get("why"), int(res.get("to") or 0)))
+            return res
+        finally:
+            self._wr_busy = False
+            lk.release()
+
+    def _check_weekly_report(self, now: float) -> None:
+        """예약 루프(20초)에서 — 정한 요일 · 시각이 지났고 이번 슬롯을 보내지 않았으면 보낸다(따로 도는 스레드에서)."""
+        cfg = wrmod.normalize_settings(self.settings.get("weekly_report"))
+        if not cfg["on"]:
+            return
+        st = wrmod.load_state(self.data_dir)
+        if not wrmod.due(cfg, st, now):
+            return
+        # 보내기 전에 이번 슬롯을 기록한다 — 메일이 실패해도 20초마다 다시 보내지 않는다(실패는 기록 · 화면에 남는다)
+        st["last_run"] = now
+        wrmod.save_state(self.data_dir, st)
+        threading.Thread(target=self.weekly_report_send, kwargs={"scheduled": True}, name="weekly-report",
+                         daemon=True).start()
+
     FIND_NOTICE_NAMES = 20       # 알림에 이름별로 적는 수(많이 찾은 순) — 나머지는 '그 밖에 N개 이름'으로
 
     def _find_notice(self, row):
@@ -5151,6 +5241,10 @@ class ScanController:
                 pass
             try:
                 self._check_pause_watch(time.time())
+            except Exception:
+                pass
+            try:
+                self._check_weekly_report(time.time())   # 주간 사용량 보고(2.24.0)
             except Exception:
                 pass
 
@@ -6281,6 +6375,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
 
+            if path == "/api/report/weekly":       # 주간 사용량 보고(2.24.0) — 상태, ?preview=1 이면 지금 보낼 글까지
+                out = self.controller.weekly_report_status()
+                if (qs.get("preview") or [""])[0] in ("1", "true"):
+                    rep = self.controller.weekly_report_build()
+                    out.update(subject=wrmod.subject(rep), text=wrmod.text(rep), report=rep)
+                self._send_json(out)
+                return
+
+            if path == "/api/report/weekly/xlsx":  # 지금 보낼 엑셀(메일에 붙이는 것과 같은 파일)
+                rep = self.controller.weekly_report_build()
+                data = wrmod.xlsx_bytes(rep)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % wrmod.file_name(rep))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
             if path == "/api/forecast":
                 # 용량 소진 예측: 같은 루트의 완료 스캔 이력으로 선형 추세 계산
                 scan_id, row = self._resolve_scan_db(mconn, self._query_int(qs, "scan"))
@@ -6297,12 +6411,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "reason": "no_runs"})
                     return
                 # 같은 크기 기준(apparent/disk)의 직전 완료 스캔과 비교(29회차 점검: 기준이 다르면 엉뚱한 증가)
-                prev = mconn.execute(
-                    """SELECT id FROM scans WHERE root_path=? AND id<? AND status='done'
-                       AND COALESCE(size_mode,'')=COALESCE(?,'')
-                       AND COALESCE(opt_max_depth,0)=COALESCE(?,0)
-                       ORDER BY id DESC LIMIT 1""",
-                    (row["root_path"], scan_id, row["size_mode"], dict(row).get("opt_max_depth"))).fetchone()
+                prev = prev_done_scan(mconn, dict(row, id=scan_id))
                 if not prev:
                     self._send_json({"ok": True, "has_base": False,
                                      "reason": "비교할 이전 완료 스캔이 없습니다."})
@@ -6317,18 +6426,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         return
                     self._send_json(d)
                     return
-                rows = d["rows"]
-                out = {
-                    "ok": True, "has_base": True,
-                    "base_scan": d["base"], "target_scan": d["target"],
-                    "total_delta": d["total_delta"],
-                    "growers": [r for r in rows if r["delta"] > 0][:limit],
-                    "shrinkers": [r for r in rows if r["delta"] < 0][:limit],
-                    "added": [r for r in rows if r["base_bytes"] == 0
-                              and r["target_bytes"] > 0][:limit],
-                    "removed": [r for r in rows if r["target_bytes"] == 0
-                                and r["base_bytes"] > 0][:limit],
-                }
+                out = {"ok": True, "has_base": True,
+                       "base_scan": d["base"], "target_scan": d["target"],
+                       "total_delta": d["total_delta"]}
+                out.update(split_changes(d["rows"], limit))
                 self._send_json(out)
                 return
 
@@ -7345,6 +7446,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 result = self.controller.update_settings(body.get("settings") or body)
                 self._send_json(result, status=200 if result.get("ok") else int(result.pop("_status", 403)))
+                return
+
+            if path == "/api/report/weekly/send":  # 주간 사용량 보고를 지금 보내기(2.24.0 — 예약 기록은 바꾸지 않는다)
+                res = self.controller.weekly_report_send(scheduled=False, ip=self.client_address[0])
+                self._send_json(res, status=200)
                 return
 
             if path == "/api/schedules/stagger":
