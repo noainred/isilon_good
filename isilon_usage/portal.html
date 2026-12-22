@@ -388,6 +388,51 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
 /* 데스크톱 폭에서도 긴 경로(띄어쓰기 없는 문자열) 표가 페이지 전체를 옆으로 밀지 않게 — 예전엔 900px 이하에만
    적용돼 1280px 에서 긴 루트 경로가 있으면 홈·탐색이 가로로 밀렸다(2026-11 리뷰). 카드 안에 떠 있는 팝업은 없다. */
 .card{ overflow-x:auto; }
+/* 마운트 속도(2.21.0) — 엣지 '도구 → 마운트 속도' · 포탈 '비교'의 법인별 마운트 속도(같은 표 모양) */
+.ms-row{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.ms-col{ display:flex; flex-direction:column; gap:8px; }
+.ms-chips{ display:flex; gap:6px; flex-wrap:wrap; }
+.ms-alert{ background:var(--danger-weak); border:1px solid var(--danger); color:var(--danger); border-radius:var(--radius); padding:12px 16px; margin-bottom:16px; display:flex; flex-direction:column; gap:4px; }
+.ms-alert span{ color:var(--text); }
+.ms-tab{ width:100%; }
+.ms-tab td{ vertical-align:top; }
+.ms-tab tbody tr[data-mspath], .ms-tab tbody tr[data-pmsel]{ cursor:pointer; }
+.ms-tab tbody tr.on{ background:var(--panel2); box-shadow:inset 3px 0 0 var(--focus); }
+.ms-big{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+.ms-nw{ white-space:nowrap; }
+.ms-u{ margin-left:4px; font-size:12px; color:var(--muted); }
+.ms-avg{ font-size:12px; color:var(--muted); margin-top:2px; font-variant-numeric:tabular-nums; }
+.ms-bad{ color:var(--danger); }
+.ms-kpis{ margin-top:14px; }
+.ms-sum{ cursor:pointer; font-weight:600; font-size:16px; }
+.ms-opt{ display:grid; grid-template-columns:120px 1fr; gap:12px; padding:12px 0; border-top:1px solid var(--line); }
+.ms-k{ font-weight:600; padding-top:4px; }
+.ms-chk{ display:flex; gap:8px; align-items:flex-start; }
+.ms-chk input[type=checkbox]{ margin-top:4px; }
+.ms-warn{ border-left:3px solid var(--line-strong); padding:6px 10px; font-size:13px; color:var(--muted); background:var(--panel2); }
+.pm-bar{ position:relative; height:10px; background:var(--panel2); border-radius:5px; min-width:120px; }
+.pm-bar > i{ position:absolute; left:0; top:0; bottom:0; border-radius:5px; background:var(--focus); }
+.pm-bar > b{ position:absolute; top:-3px; bottom:-3px; width:2px; background:var(--text); }
+@media (max-width: 720px){
+  .ms-opt{ grid-template-columns:1fr; gap:6px; }
+  .ms-tab thead{ display:none; }
+  .ms-tab tbody tr{ display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; padding:12px 0; border-bottom:1px solid var(--line); }
+  .ms-tab tbody td{ border:0; padding:0; }
+  .ms-tab tbody td:first-child{ grid-column:1 / -1; }
+  .ms-tab tbody tr.on{ padding-left:10px; }
+  .ms-kpis{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
+  .ms-kpis .kpi{ padding:12px 14px; }
+  .ms-kpis .kpi .kv2{ font-size:26px; }
+  .ms-tab tbody td[data-l]::before{ content:attr(data-l); display:block; font-size:12px; color:var(--muted); }
+}
+.ms-tab tr.pm-grp td{ background:var(--panel2); font-weight:600; }
+@media (max-width: 720px){
+  .ms-tab tbody tr.pm-grp{ display:block; padding:8px 0; }
+  .ms-tab tbody tr.pm-grp td{ display:inline; }
+  .ms-tab tbody tr[data-pmsel]{ padding-left:12px; }
+  .ms-tab tbody td.pm-barcell{ grid-column:1 / -1; width:auto !important; }
+  .ms-tab tbody td.num{ text-align:left; }
+}
 </style>
 <!-- THEME:END -->
 <script src="/i18n.js"></script>
@@ -1222,6 +1267,38 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
 
 <!-- 경로 비교(Cross-DC) -->
 <div class="wrap view" id="view-compare">
+  <!-- 법인별 마운트 속도(2.21.0) — 각 엣지의 '마운트 속도'가 잰 평균을 나란히(값·느림 판정은 엣지 것 그대로) -->
+  <h1 class="page-title">비교</h1>
+  <p class="page-desc">여러 법인을 나란히 놓고 봅니다 — 마운트 속도와 같은 경로의 용량.</p>
+  <div class="grid cols-4" id="pmKpis" style="margin-bottom:14px;"></div>
+  <div class="card" style="margin-bottom:14px;">
+    <div class="ms-row" style="justify-content:space-between;">
+      <h2 style="margin:0;">법인별 마운트 속도 <span class="sub" style="font-weight:400;">— 각 법인 엣지가 잰 값</span></h2>
+      <div class="ms-row">
+        <div role="group" aria-label="무엇을 볼지" class="ms-chips" id="pmMetrics"><button class="chip" type="button" data-pmm="rd">읽기</button><button class="chip" type="button" data-pmm="wr">쓰기</button><button class="chip" type="button" data-pmm="lat">응답 지연</button><button class="chip" type="button" data-pmm="ls">목록 읽기</button></div>
+        <div role="group" aria-label="기간" class="ms-chips" id="pmRanges"><button class="chip" type="button" data-pmr="avg24">24시간</button><button class="chip" type="button" data-pmr="avg7">7일</button><button class="chip" type="button" data-pmr="avg30">30일</button></div>
+        <select class="optsel" id="pmSort" aria-label="정렬" style="min-height:36px;"><option value="node">법인 순</option><option value="fast">빠른 순</option><option value="slow">느린 순</option></select>
+      </div>
+    </div>
+    <div style="overflow-x:auto; margin-top:12px;"><table class="ms-tab" id="pmTab">
+      <thead><tr><th>법인 · 마운트</th><th id="pmHBar">7일 평균(막대 · 점선 = 전체 중앙값)</th><th class="num" id="pmHMain">7일</th><th class="num" id="pmHAlt">24시간</th><th class="num">지금</th>
+        <th class="num" title="전체 법인 마운트의 중앙값과 비교">중앙값 대비</th><th class="num" title="이 마운트 자신의 7일 평균과 비교">자기 평소 대비</th><th>마지막 측정</th></tr></thead>
+      <tbody id="pmRows"><tr><td colspan="8" class="sub">불러오는 중…</td></tr></tbody></table></div>
+    <ul class="sub" style="margin:12px 0 0; padding-left:18px; line-height:1.7;">
+      <li><b>중앙값 대비</b>는 다른 법인과의 차이입니다. NAS 기종·회선·부하가 달라 생기는 차이라 그것만으로 문제라는 뜻은 아닙니다.</li>
+      <li><b>빨간 표시</b>는 그 마운트가 <b>자기 평소</b>(7일 평균)보다 많이 느릴 때만 — 엣지의 ‘마운트 속도’ 화면과 같은 기준·같은 값입니다(기준은 각 엣지의 설정).</li>
+      <li>포탈에는 법인마다 <b>마운트별 평균 숫자만</b> 모입니다(동기화 때 함께). 측정 기록 전체는 각 엣지에 — ‘엣지에서 열기 ↗’. 줄을 누르면 아래 겹쳐 보기에 넣거나 뺍니다.</li>
+    </ul>
+  </div>
+  <div class="card" style="margin-bottom:14px;">
+    <div class="ms-row" style="justify-content:space-between;">
+      <h2 style="margin:0;">겹쳐 보기 <span class="sub" style="font-weight:400;" id="pmChartTitle"></span></h2>
+      <div class="ms-row" id="pmPicks"></div>
+    </div>
+    <div id="pmChart" style="margin-top:10px;"></div>
+    <div class="sub" id="pmChartNote">각 엣지에 저장된 기록을 이 차트를 그릴 때만 받아 옵니다(엣지 시각은 포탈 시계로 맞춤) · 끊긴 곳 = 그 엣지가 작업 중이라 건너뜀 또는 측정 없음 · 점선 = 전체 중앙값.</div>
+  </div>
+  <h2 style="margin:22px 0 8px; font-family:var(--serif); font-weight:500;">같은 경로의 용량 비교</h2>
   <div class="card" style="margin-bottom:14px;">
     <h2>같은 경로를 데이터센터별로 비교 — <b>논리 경로</b> 입력(노드별 경로 별칭으로 로컬 경로에 매핑)</h2>
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -1632,7 +1709,7 @@ function show(v){
   // 화면마다 기록(뒤로/앞으로 — 35회차 점검: 뒤로 누르면 포탈을 떠났다). 새로고침해도 같은 화면(32회차)
   try{ if(location.hash!=="#"+v){ if(window._pViewReplace) history.replaceState(null,"","#"+v); else history.pushState(null,"","#"+v); } }catch(e){}
   window._pViewReplace=false;
-  if(v==="compare") loadCompare();
+  if(v==="compare"){ loadCompare(); loadMountSpeedCmp(); }
   if(v==="netmon") netmonStart(); else netmonStop();
   if(v==="finds") findsStart(); else findsStop();
   document.querySelectorAll(".navbtn").forEach(b=>b.classList.toggle("active", b.dataset.view===v));
@@ -2899,6 +2976,171 @@ $("csvImportBtn").addEventListener("click", async ()=>{
 });
 // ---- 경로 비교(Cross-DC) ----
 let cmpCur = "";
+// ── 법인별 마운트 속도(2.21.0) — /api/portal/mountspeed 한 곳(카드·표·겹쳐 보기가 같은 값을 쓴다) ──
+const _pm = {j: null, metric: "rd", range: "avg7", sort: "node", picks: null, seq: 0};
+const PM_NAMES = {lat: "응답 지연", ls: "목록 읽기", wr: "쓰기", rd: "읽기"};
+const PM_UNITS = {lat: "ms", ls: "파일/초", wr: "MB/s", rd: "MB/s"};
+const PM_RANGE = {avg24: "24시간", avg7: "7일", avg30: "30일"};
+const PM_DAYS = {avg24: 1, avg7: 7, avg30: 30};
+const PM_COLORS = ["var(--focus)", "var(--ok)", "var(--clay)", "#7A4FB5"];
+function _pmFmt(v, k) { if (v == null) return "—"; return k === "lat" ? (v < 10 ? v.toFixed(2) : v.toFixed(1)) : fmtNum(Math.round(v)); }
+function _pmKey(r, m) { return r.id + "\n" + m.path; }
+function _pmLabel(key, n) { const [id, p] = key.split("\n"); return id + " " + (p.length > n ? "…" + p.slice(-(n - 1)) : p); }
+async function loadMountSpeedCmp() {
+  let j = null;
+  try { j = await (await fetch("/api/portal/mountspeed", {cache: "no-store"})).json(); } catch (e) { j = null; }
+  if (!j || !j.ok) { $("pmRows").innerHTML = '<tr><td colspan="8" class="sub">포탈에서 값을 받지 못했습니다.</td></tr>'; return; }
+  _pm.j = j;
+  if (_pm.picks === null) {                       // 처음: 느린 마운트 먼저, 그다음 표 순서로 4개까지
+    const all = [];
+    j.nodes.forEach(r => r.mounts.forEach(m => all.push([r, m])));
+    all.sort((a, b) => (b[1].state === "slow") - (a[1].state === "slow"));
+    _pm.picks = all.slice(0, 4).map(([r, m]) => _pmKey(r, m));
+  }
+  _pmRender();
+  _pmChart();
+}
+function _pmRender() {
+  const j = _pm.j, k = _pm.metric, f = _pm.range, med = j.medians[k][f], t = j.totals;
+  document.querySelectorAll("#pmMetrics [data-pmm]").forEach(b => { const on = b.dataset.pmm === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  document.querySelectorAll("#pmRanges [data-pmr]").forEach(b => { const on = b.dataset.pmr === f; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  const alt = f === "avg24" ? "avg7" : "avg24";
+  $("pmHBar").textContent = `${PM_RANGE[f]} 평균(막대 · 점선 = 전체 중앙값)`;
+  $("pmHMain").textContent = PM_RANGE[f]; $("pmHAlt").textContent = PM_RANGE[alt];
+  // 카드
+  const vals = [];
+  j.nodes.forEach(r => r.mounts.forEach(m => { const v = m.metrics[k][f]; if (v != null) vals.push([v, r, m]); }));
+  vals.sort((a, b) => a[0] - b[0]);
+  const lowBetter = k === "lat", best = vals.length ? (lowBetter ? vals[0] : vals[vals.length - 1]) : null, worst = vals.length ? (lowBetter ? vals[vals.length - 1] : vals[0]) : null;
+  const slowList = [];
+  j.nodes.forEach(r => r.mounts.forEach(m => { if (m.state === "slow") slowList.push(r.id + " " + m.path); }));
+  const notes = [];
+  if (t.unsupported) notes.push(`${t.unsupported}곳은 측정 기능 없음(엣지 2.21.0 미만)`);
+  if (t.offline) notes.push(`${t.offline}곳 연결 끊김`);
+  $("pmKpis").innerHTML =
+    `<div class="card"><h2>값이 모인 법인</h2><div class="big">${t.with_values} / ${t.nodes}</div><div class="sub">${_he(notes.join(" · ") || "모두 모였습니다")}</div></div>`
+    + `<div class="card"><h2>마운트</h2><div class="big">${t.mounts}</div><div class="sub">각 엣지의 기본 경로(mount_bases)</div></div>`
+    + `<div class="card"><h2>전체 중앙값 · ${PM_RANGE[f]} ${PM_NAMES[k]}</h2><div class="big">${_pmFmt(med, k)} <span class="sub" style="font-size:15px;">${PM_UNITS[k]}</span></div>`
+    + `<div class="sub">${best ? `가장 빠름 ${_pmFmt(best[0], k)} · 가장 느림 ${_pmFmt(worst[0], k)}` : "값 없음"}</div></div>`
+    + `<div class="card"><h2>지금 평소보다 느림</h2><div class="big"${t.slow ? ' style="color:var(--danger);"' : ""}>${t.slow}</div><div class="sub" translate="no" style="overflow-wrap:anywhere;">${_he(slowList.slice(0, 2).join(" · ")) || "없음"}${slowList.length > 2 ? " 외" : ""}</div></div>`;
+  // 표
+  const mx = Math.max(1e-9, ...vals.map(v => v[0]));
+  const mrow = (r, m, label) => {
+    const x = m.metrics[k], v = x[f], slow = x.slow, off = r.stale;
+    const vsMed = v != null && med ? Math.round(100 * v / med) + "%" : "—";
+    const own = x.last != null && x.avg7 ? (lowBetter ? (x.last / x.avg7).toFixed(1) + "배" : Math.round(100 * x.last / x.avg7) + "%") : "—";
+    const red = ' style="color:var(--danger); font-weight:700;"';
+    const st = m.state === "learning" ? ' <span class="badge paused">기준 쌓는 중</span>' : m.state === "error" ? ' <span class="badge error">오류</span>' : "";
+    const key = _pmKey(r, m), pi = (_pm.picks || []).indexOf(key);
+    return `<tr data-pmsel="${escAttr(key)}" tabindex="0" aria-pressed="${pi >= 0}" title="겹쳐 보기에 넣기·빼기"${pi >= 0 ? ` style="box-shadow:inset 4px 0 0 ${PM_COLORS[pi]};"` : ""}>`
+      + `<td class="mono" translate="no" style="padding-left:${label ? 8 : 24}px; overflow-wrap:anywhere;">${label ? _he(r.id) + " " : ""}${_he(m.path)}${st}</td>`
+      + `<td data-l="${PM_RANGE[f]} 평균" class="pm-barcell" style="width:24%;"><div class="pm-bar"${off ? ' style="opacity:.55"' : ""}><i style="width:${v != null ? (v / mx * 100).toFixed(1) : 0}%;${slow ? " background:var(--danger);" : ""}"></i>${med ? `<b style="left:${(med / mx * 100).toFixed(1)}%"></b>` : ""}</div></td>`
+      + `<td class="num" data-l="${PM_RANGE[f]}"><b>${_pmFmt(v, k)}</b></td>`
+      + `<td class="num" data-l="${PM_RANGE[alt]}">${_pmFmt(x[alt], k)}</td>`
+      + `<td class="num" data-l="지금"${slow && !off ? red : ""}>${off ? "—" : _pmFmt(x.last, k)}</td>`
+      + `<td class="num" data-l="중앙값 대비">${vsMed}</td>`
+      + `<td class="num" data-l="평소 대비"${slow && !off ? red : ""}>${off ? "—" : own}</td>`
+      + `<td data-l="마지막 측정" class="sub" style="white-space:nowrap;">${m.last_ts ? fmtClock(m.last_ts) : "—"}</td></tr>`;
+  };
+  const head = r => {
+    const h = _edgeHref(r), href = h === "#" ? "#" : h + "#mspeed", nslow = r.mounts.filter(m => m.state === "slow").length;
+    const b = r.state === "unsupported" ? `<span class="badge paused">측정 기능 없음</span> <span class="sub" style="font-weight:400;">엣지가 2.21.0 으로 업그레이드되면 모입니다</span>`
+      : r.state === "nomount" ? `<span class="badge paused">잴 마운트 없음</span> <span class="sub" style="font-weight:400;">엣지의 기본 경로(mount_bases)가 비어 있습니다</span>`
+      : r.state === "offline" ? `<span class="badge error">연결 끊김</span> <span class="sub" style="font-weight:400;">${r.mounts.length ? "마지막으로 받은 값 · " + fmtClock(r.updated) : "받은 값 없음"}</span>`
+      : r.state === "never" ? `<span class="badge error">응답 없음</span>` : r.state === "off" ? `<span class="badge">꺼짐</span>`
+      : nslow ? `<span class="badge error">평소보다 느린 마운트 ${nslow}개</span>` : `<span class="badge done">보통</span>`;
+    return `<tr class="pm-grp"><td colspan="2" translate="no">${_he(r.id)} <span class="sub" style="font-weight:400;">${_he(r.region)}${r.version ? " · 엣지 " + _he(r.version) : ""}</span></td>`
+      + `<td colspan="5">${b}</td><td style="text-align:right; white-space:nowrap;">${href !== "#" && r.state !== "off" ? `<a class="link" href="${escAttr(href)}" target="_blank" rel="noopener" style="font-weight:400;">엣지에서 열기 ↗</a>` : ""}</td></tr>`;
+  };
+  let html = "";
+  if (_pm.sort === "node") {
+    html = j.nodes.map(r => head(r) + r.mounts.map(m => mrow(r, m, false)).join("")).join("");
+  } else {
+    const flat = [];
+    j.nodes.forEach(r => r.mounts.forEach(m => flat.push([r, m])));
+    const fast = (_pm.sort === "fast") !== lowBetter;     // 지연은 낮을수록 빠르다
+    flat.sort((a, b) => {
+      const va = a[1].metrics[k][f], vb = b[1].metrics[k][f];
+      if (va == null) return 1; if (vb == null) return -1;
+      return fast ? vb - va : va - vb;
+    });
+    html = flat.map(([r, m]) => mrow(r, m, true)).join("");
+  }
+  $("pmRows").innerHTML = html || '<tr><td colspan="8" class="sub">등록된 노드가 없습니다.</td></tr>';
+}
+async function _pmChart() {
+  const k = _pm.metric, f = _pm.range, days = PM_DAYS[f], seq = ++_pm.seq;
+  const picks = (_pm.picks || []).slice(0, 4);
+  $("pmChartTitle").textContent = `— ${PM_RANGE[f]} ${PM_NAMES[k]} 추이 · 최대 4개`;
+  $("pmPicks").innerHTML = picks.map((key, i) => {
+    return `<button class="chip on" type="button" data-pmrm="${escAttr(key)}" title="빼기 — ${escAttr(key.replace("\n", " "))}"><span style="display:inline-block; width:10px; height:10px; border-radius:50%; background:${PM_COLORS[i]}; margin-right:6px;"></span><span translate="no">${_he(_pmLabel(key, 28))}</span> ×</button>`;
+  }).join("") || '<span class="sub">표의 줄을 누르면 여기에 넣습니다.</span>';
+  if (!picks.length) { $("pmChart").innerHTML = ""; return; }
+  $("pmChart").innerHTML = '<div class="sub" style="padding:24px 0;">각 엣지에서 기록을 받아 오는 중…</div>';
+  const res = await Promise.all(picks.map(key => {
+    const [id, path] = key.split("\n");
+    return fetch(`/api/portal/mountspeed/series?node=${encodeURIComponent(id)}&path=${encodeURIComponent(path)}&metric=${k}&days=${days}`, {cache: "no-store"})
+      .then(r => r.json()).catch(e => ({ok: false, reason: String(e)}));
+  }));
+  if (seq !== _pm.seq) return;                     // 그사이 다른 지표·기간을 골랐다
+  const lines = res.map((r, i) => ({key: picks[i], col: PM_COLORS[i], r}));
+  const okl = lines.filter(l => l.r.ok && l.r.points.some(p => p[1] != null));
+  const fails = lines.filter(l => !l.r.ok).map(l => l.key.replace("\n", " ") + ": " + (l.r.reason || ""));
+  const el = $("pmChart");
+  if (!okl.length) { el.innerHTML = `<div class="sub" style="padding:24px 0;">그릴 값이 없습니다.${fails.length ? " " + _he(fails.join(" · ")) : ""}</div>`; return; }
+  const W = Math.max(320, Math.min(1400, Math.round(el.clientWidth || 1000))), narrow = W < 600, H = narrow ? 240 : 260;
+  const L = 52, R = narrow ? 12 : 170, T = 14, B = 30, now = Date.now() / 1000, t0 = now - days * 86400;
+  const all = okl.flatMap(l => l.r.points.map(p => p[1]).filter(v => v != null)), med = _pm.j.medians[k][f];
+  const top = Math.max(...all, med || 0) * 1.12 || 1, step = Math.pow(10, Math.floor(Math.log10(top / 4))), ym = Math.ceil(top / 4 / step) * step * 4;
+  const x = t => L + (t - t0) / (now - t0) * (W - L - R), y = v => T + (1 - v / ym) * (H - T - B);
+  let svg = "";
+  for (let i = 0; i <= 4; i++) { const v = ym * i / 4;
+    svg += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${k === "lat" ? +v.toFixed(2) : fmtNum(Math.round(v))}</text>`; }
+  const tick = days === 1 ? (narrow ? 6 : 3) * 3600 : days === 7 ? (narrow ? 2 : 1) * 86400 : (narrow ? 10 : 5) * 86400, off = new Date().getTimezoneOffset() * 60;
+  for (let t = Math.ceil((t0 - off) / tick) * tick + off; t < now; t += tick) {
+    const d = new Date(t * 1000), p2 = n => String(n).padStart(2, "0");
+    svg += `<line x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}" stroke="var(--line)" stroke-dasharray="2 3"/><text x="${x(t) + 4}" y="${H - 10}" font-size="11" fill="var(--muted)">${days === 1 ? p2(d.getHours()) + ":00" : p2(d.getMonth() + 1) + "-" + p2(d.getDate())}</text>`;
+  }
+  if (med) svg += `<line x1="${L}" x2="${W - R}" y1="${y(med)}" y2="${y(med)}" stroke="var(--text)" stroke-dasharray="6 4" stroke-width="1.2"/>`;
+  const ends = [];
+  okl.forEach(l => {
+    const pts = l.r.points.filter(p => p[0] >= t0), iv = Math.max(2 * 3600, 3 * ((_pm.j.nodes.find(r => r.id === l.key.split("\n")[0]) || {}).interval_min || 30) * 60);
+    let d = "", prev = null, last = null;
+    pts.forEach(([t, v]) => { if (v == null) { prev = null; return; } d += (prev != null && t - prev < iv ? "L" : "M") + x(t).toFixed(1) + "," + y(v).toFixed(1); prev = t; last = v; });
+    svg += `<path d="${d}" fill="none" stroke="${l.col}" stroke-width="1.6" opacity=".92"/>`;
+    if (last != null) ends.push({l, y: y(last)});
+  });
+  if (!narrow) {
+    ends.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 15) ends[i].y = ends[i - 1].y + 15;
+    ends.forEach(e => { svg += `<circle cx="${W - R + 6}" cy="${e.y}" r="3.5" fill="${e.l.col}"/><text x="${W - R + 14}" y="${e.y + 4}" font-size="11.5" fill="var(--text)">${_he(_pmLabel(e.l.key, 18))}</text>`; });
+  }
+  if (med) { const lab = `전체 중앙값 ${_pmFmt(med, k)} ${PM_UNITS[k]}`;
+    svg += `<rect x="${L + 6}" y="${T + 2}" width="${52 + lab.length * 7}" height="20" rx="4" fill="var(--panel)" stroke="var(--line)"/><line x1="${L + 12}" x2="${L + 30}" y1="${T + 12}" y2="${T + 12}" stroke="var(--text)" stroke-dasharray="6 4"/><text x="${L + 36}" y="${T + 16}" font-size="11.5" fill="var(--text)">${lab}</text>`; }
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="법인별 ${PM_NAMES[k]} 추이">${svg}</svg>`
+    + (fails.length ? `<div class="sub ms-bad">받지 못한 줄: ${_he(fails.join(" · "))}</div>` : "");
+}
+document.addEventListener("click", (e) => {
+  const v = $("view-compare");
+  if (!v || !e.target.closest || !v.contains(e.target) || e.target.closest("a")) return;
+  const t = e.target.closest("[data-pmm],[data-pmr],[data-pmsel],[data-pmrm]");
+  if (!t || !_pm.j) return;
+  const ds = t.dataset;
+  if (ds.pmm) { _pm.metric = ds.pmm; _pmRender(); _pmChart(); }
+  else if (ds.pmr) { _pm.range = ds.pmr; _pmRender(); _pmChart(); }
+  else if (ds.pmrm) { _pm.picks = _pm.picks.filter(x => x !== ds.pmrm); _pmRender(); _pmChart(); }
+  else if (ds.pmsel) {
+    const key = ds.pmsel;
+    _pm.picks = _pm.picks.includes(key) ? _pm.picks.filter(x => x !== key) : [..._pm.picks, key].slice(-4);
+    _pmRender(); _pmChart();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  const tr = e.target && e.target.closest ? e.target.closest("#pmRows tr[data-pmsel]") : null;
+  if (tr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); tr.click(); }
+});
+document.addEventListener("change", (e) => { if (e.target && e.target.id === "pmSort") { _pm.sort = e.target.value; if (_pm.j) _pmRender(); } });
+
 async function loadCompare(path){
   if(path==="" ){   // 칸을 비우고 '비교'를 누르면 말없이 이전 경로를 다시 조회했다(32회차 점검)
     $("cmpNote").textContent="비교할 경로를 입력하세요."; return; }

@@ -52,6 +52,7 @@ from . import checkxlsx as xlsxmod
 from . import contentcheck as checkmod
 from . import excludes as exclmod
 from . import mounts as mountsmod
+from . import mountspeed as msmod
 from . import finddelete as finddelmod
 from . import finddry as finddrymod
 from . import findexport as findexpmod
@@ -1073,7 +1074,7 @@ def list_errors(pconn, run_id: int, *, limit: int = 1000) -> dict:
     return out
 
 
-def overall_live(mconn, data_dir: str, finddel=None, check=None) -> dict:
+def overall_live(mconn, data_dir: str, finddel=None, check=None, mspeed=None) -> dict:
     """overall_capacity + 진행 중 스캔의 '느려짐'(최근 1시간 속도가 평균의 20% 미만) — 화면(/api/scans)과 포탈 복제
     meta 가 같은 값을 쓰게 한 곳에서(단일 소스, 1.99.52: 홈 카드 '느려졌습니다'·포탈 '확인이 필요한 엣지').
     finddel(찾은 파일 지우기 관리자)을 주면 찾기 요약에 지운 수·지금 도는 지우기 작업도 붙인다(2.3.0 포탈 '파일 찾기')."""
@@ -1092,6 +1093,11 @@ def overall_live(mconn, data_dir: str, finddel=None, check=None) -> dict:
             overall["content_check"] = check.summary() or None
         except Exception:  # noqa: BLE001 — 표시용, 실패해도 나머지 값은 그대로
             overall["content_check"] = None
+    if mspeed is not None:                  # 마운트 속도(2.21.0) — 마운트별 평균 숫자만(측정 기록 전체는 엣지에)
+        try:
+            overall["mount_speed"] = mspeed.portal_summary()
+        except Exception:  # noqa: BLE001 — 표시용
+            overall["mount_speed"] = None
     return overall
 
 
@@ -1463,6 +1469,46 @@ class ScanController:
         # 회차로 나눠 지우기(2.11.0) — 기다리는 작업을 때가 되면 이어 돌린다(시작할 때 한 번, 다시 올릴 작업이 있는지도 본다)
         self._finddel_thread = threading.Thread(target=self._finddel_loop, name="find-del-clock", daemon=True)
         self._finddel_thread.start()
+        # 마운트 속도(2.21.0) — 기본 경로(mount_bases)의 마운트를 재고 주기마다 다시 재서 평균을 낸다(mountspeed.db 한 곳)
+        self.mountspeed = msmod.MountSpeed(self.data_dir, settings=lambda: self.settings, busy=self._mspeed_busy,
+                                           notify=self._mspeed_notify, log=self._log)
+        self._mspeed_thread = threading.Thread(target=self._mspeed_loop, name="mount-speed-clock", daemon=True)
+        self._mspeed_thread.start()
+
+    # ----- 마운트 속도(2.21.0) -----
+    def _mspeed_busy(self) -> Optional[str]:
+        """예약 측정을 건너뛸 까닭(없으면 None) — 측정이 작업을 늦추지 않게, 작업의 부하가 평균에 섞이지 않게."""
+        if self.running_ids():
+            return "scan"
+        try:
+            if self.contentcheck.working():
+                return "check"
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if self.finddel.working():
+                return "delete"
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def _mspeed_notify(self, payload: dict) -> None:
+        """느려짐·회복 알림 — 설정 → 알림의 웹훅·메일(스캔 알림과 같은 받는 곳)."""
+        from . import notify as notifymod
+        payload = dict(payload, hostname=socket.gethostname())
+        webhook = self.settings.get("notify_webhook", "")
+        if webhook:
+            notifymod.send(webhook, dict(payload, text="[isilon_usage] " + payload.get("text", "")))
+        if self.settings.get("notify_email"):
+            notifymod.send_email(self.settings, "[isilon_usage] 마운트 속도: %s" % payload.get("text", "")[:120],
+                                 payload.get("text", "") + "\n\n서버: %s" % payload["hostname"])
+
+    def _mspeed_loop(self) -> None:
+        while not self._rate_stop.wait(15.0):
+            try:
+                self.mountspeed.tick()
+            except Exception as e:  # noqa: BLE001 — 한 번의 오류가 이 스레드를 끝내지 않게
+                self._log("[mount-speed] 예약 확인 오류: %s: %s" % (type(e).__name__, e))
 
     def _storage_cfg_key(self) -> str:
         s = self.settings
@@ -2048,6 +2094,11 @@ class ScanController:
             _xe = exclmod.validate(new.get("scan_exclude"))
             if _xe:
                 return {"ok": False, "_status": 400, "reason": _xe}
+        if "mount_speed" in new:           # 마운트 속도(2.21.0) — 일부 키만 보내도 나머지는 지금 값 그대로
+            _mse = msmod.validate_settings(new.get("mount_speed"))
+            if _mse:
+                return {"ok": False, "_status": 400, "reason": _mse}
+            new["mount_speed"] = dict(msmod.normalize_settings(self.settings.get("mount_speed")), **new["mount_speed"])
         if "node_mounts" in new:           # 분산 마운트 목록 검사(전체 경로만)
             _me = mountsmod.validate(new.get("node_mounts"))
             if _me:
@@ -5668,7 +5719,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/scans":
                 ctrl = self.controller
                 overall = overall_live(mconn, self.data_dir, ctrl.finddel if ctrl else None,
-                                       ctrl.contentcheck if ctrl else None)
+                                       ctrl.contentcheck if ctrl else None, ctrl.mountspeed if ctrl else None)
                 _scans_with_partial(overall["roots"], ctrl, key="scan_id")
                 self._send_json({
                     "ok": True,
@@ -5696,6 +5747,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
             if path.startswith("/api/check/"):    # 내용 점검(2.14.0) 읽기 — 상태·기록·결과·의심 파일 목록·내려받기
                 self._check_api(path, qs)
+                return
+
+            if path == "/api/mountspeed" or path.startswith("/api/mountspeed/"):   # 마운트 속도(2.21.0) 읽기
+                self._mspeed_api(path, qs)
                 return
 
             if path == "/api/mountstats":   # 고른 스캔의 분산 마운트별 처리량(없으면 null)
@@ -6553,6 +6608,42 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         self._send_json({"ok": False, "reason": "unknown_endpoint"}, status=404)
 
+    def _mspeed_api(self, path: str, qs: dict) -> None:
+        """마운트 속도(2.21.0) 읽기 — 요약(표)·한 마운트의 추이와 최근 측정·CSV. 읽기 화면이라 로그인 없이."""
+        ctl = self.controller
+        if ctl is None:
+            self._send_json({"ok": False, "reason": "이 서버는 웹 작업이 꺼져 있습니다."}, status=403)
+            return
+        ms = ctl.mountspeed
+        mpath = (qs.get("path", [""])[0] or "").strip() or None
+        if path == "/api/mountspeed":
+            self._send_json(ms.summary())
+            return
+        if mpath is not None and mpath not in ms.targets():
+            self._send_json({"ok": False, "reason": "측정 대상이 아닌 경로입니다."}, status=404)
+            return
+        if path == "/api/mountspeed/series":
+            metric = qs.get("metric", ["rd"])[0]
+            if metric not in msmod.METRICS or mpath is None:
+                self._send_json({"ok": False, "reason": "path · metric(lat/ls/wr/rd)이 필요합니다."}, status=400)
+                return
+            days = self._query_int(qs, "days") or 7
+            days = days if days in (1, 7, 30) else 7
+            out = ms.series(mpath, metric, days)
+            out["recent"] = ms.recent(mpath, 12)
+            self._send_json(out)
+            return
+        if path == "/api/mountspeed/export":
+            data = ms.csv(mpath)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", 'attachment; filename="mount_speed.csv"')
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self._send_json({"ok": False, "reason": "알 수 없는 요청"}, status=404)
+
     def _check_api(self, path: str, qs: dict) -> None:
         """내용 점검(2.14.0) 읽기. 읽기 화면의 일부라 파일 찾기 결과와 같이 로그인 없이 본다(시작·이어 하기·지우기만 로그인)."""
         ctl = self.controller
@@ -6739,7 +6830,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         # 전부(기본 200개 제한이면 동기화 사이에 200개 넘게 끝난 스캔이 복제에서 영영 빠졌다 — 37회차 점검)
         scans = mgrmod.list_scans(mconn, limit=-1)
         overall = overall_live(mconn, self.data_dir, self.controller.finddel if self.controller else None,
-                               self.controller.contentcheck if self.controller else None)
+                               self.controller.contentcheck if self.controller else None,
+                               self.controller.mountspeed if self.controller else None)
         # 반복(완료 후 자동 재시작) 중인 루트를 표시해 포탈도 '반복 동작 중'을 알 수 있게 한다.
         if self.controller:
             _ar = set(self.controller.auto_restart_ids())
@@ -6986,6 +7078,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 )
                 _st = result.pop("_status", None)
                 self._send_json(result, status=_st or (200 if result.get("ok") else 400))
+                return
+
+            if path == "/api/mountspeed/run":          # 마운트 속도(2.21.0) — 지금 측정(한 번에 한 회차)
+                _ps = body.get("paths")
+                res = self.controller.mountspeed.start(
+                    "manual", [p for p in _ps if isinstance(p, str)] if isinstance(_ps, list) else None)
+                _st = res.pop("_status", None)
+                self._send_json(res, status=_st or 200)
                 return
 
             if path.startswith("/api/check/"):         # 내용 점검(2.14.0) — 시작·멈춤·이어 하기·그만두기·기록 지우기

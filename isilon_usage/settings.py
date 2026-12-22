@@ -109,6 +109,7 @@ DEFAULTS: dict = {
     "mount_bases": [],                  # 웹에서 스캔 허용할 경로 목록(빈 목록=전체 허용)
     "scan_exclude": [],                 # 스캔에서 뺄 디렉터리(절대 경로·이름·패턴, excludes.py) — 모든 스캔의 기본값
     "skip_dir_minutes": 0,              # 한 폴더에서 이 분을 넘기면 자동으로 건너뜀(0=끔) — 빠른 병렬 스캔(pscan)
+    "mount_speed": {},                  # 마운트 속도(2.21.0, mountspeed.py) — 주기·재는 것·알림·보관(빈 값=기본값)
     "node_mounts": [],                  # 분산 마운트 — 같은 저장소를 다른 노드로 마운트한 경로들(mounts.py, pscan 이 나눠 훑는다)
     # 파일 찾기(2.1.0, findfiles.py) — 스캔하면서 파일 이름을 찾아 목록을 저장한다(빠른 병렬 스캔)
     "find_patterns": [],                # 기본으로 찾을 이름(한 줄에 하나 — 특수문자는 글자 그대로, * ? 만 와일드카드)
@@ -310,6 +311,8 @@ def sanitize(raw: dict) -> dict:
     s["find_count_only"] = s.get("find_count_only") is True
     s["find_delete"] = s.get("find_delete") is True
 
+    from . import mountspeed as _msp  # 마운트 속도 — 모르는 값은 기본값(저장할 때는 서버가 사유를 알린다)
+    s["mount_speed"] = _msp.normalize_settings(s.get("mount_speed"))
     s["schedules"] = _sanitize_schedules(s.get("schedules"))
     s["storage_arrays"] = _sanitize_storage_arrays(s.get("storage_arrays"))
     return s
