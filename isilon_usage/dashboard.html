@@ -388,6 +388,51 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
 /* 데스크톱 폭에서도 긴 경로(띄어쓰기 없는 문자열) 표가 페이지 전체를 옆으로 밀지 않게 — 예전엔 900px 이하에만
    적용돼 1280px 에서 긴 루트 경로가 있으면 홈·탐색이 가로로 밀렸다(2026-11 리뷰). 카드 안에 떠 있는 팝업은 없다. */
 .card{ overflow-x:auto; }
+/* 마운트 속도(2.21.0) — 엣지 '도구 → 마운트 속도' · 포탈 '비교'의 법인별 마운트 속도(같은 표 모양) */
+.ms-row{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.ms-col{ display:flex; flex-direction:column; gap:8px; }
+.ms-chips{ display:flex; gap:6px; flex-wrap:wrap; }
+.ms-alert{ background:var(--danger-weak); border:1px solid var(--danger); color:var(--danger); border-radius:var(--radius); padding:12px 16px; margin-bottom:16px; display:flex; flex-direction:column; gap:4px; }
+.ms-alert span{ color:var(--text); }
+.ms-tab{ width:100%; }
+.ms-tab td{ vertical-align:top; }
+.ms-tab tbody tr[data-mspath], .ms-tab tbody tr[data-pmsel]{ cursor:pointer; }
+.ms-tab tbody tr.on{ background:var(--panel2); box-shadow:inset 3px 0 0 var(--focus); }
+.ms-big{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+.ms-nw{ white-space:nowrap; }
+.ms-u{ margin-left:4px; font-size:12px; color:var(--muted); }
+.ms-avg{ font-size:12px; color:var(--muted); margin-top:2px; font-variant-numeric:tabular-nums; }
+.ms-bad{ color:var(--danger); }
+.ms-kpis{ margin-top:14px; }
+.ms-sum{ cursor:pointer; font-weight:600; font-size:16px; }
+.ms-opt{ display:grid; grid-template-columns:120px 1fr; gap:12px; padding:12px 0; border-top:1px solid var(--line); }
+.ms-k{ font-weight:600; padding-top:4px; }
+.ms-chk{ display:flex; gap:8px; align-items:flex-start; }
+.ms-chk input[type=checkbox]{ margin-top:4px; }
+.ms-warn{ border-left:3px solid var(--line-strong); padding:6px 10px; font-size:13px; color:var(--muted); background:var(--panel2); }
+.pm-bar{ position:relative; height:10px; background:var(--panel2); border-radius:5px; min-width:120px; }
+.pm-bar > i{ position:absolute; left:0; top:0; bottom:0; border-radius:5px; background:var(--focus); }
+.pm-bar > b{ position:absolute; top:-3px; bottom:-3px; width:2px; background:var(--text); }
+@media (max-width: 720px){
+  .ms-opt{ grid-template-columns:1fr; gap:6px; }
+  .ms-tab thead{ display:none; }
+  .ms-tab tbody tr{ display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; padding:12px 0; border-bottom:1px solid var(--line); }
+  .ms-tab tbody td{ border:0; padding:0; }
+  .ms-tab tbody td:first-child{ grid-column:1 / -1; }
+  .ms-tab tbody tr.on{ padding-left:10px; }
+  .ms-kpis{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
+  .ms-kpis .kpi{ padding:12px 14px; }
+  .ms-kpis .kpi .kv2{ font-size:26px; }
+  .ms-tab tbody td[data-l]::before{ content:attr(data-l); display:block; font-size:12px; color:var(--muted); }
+}
+.ms-tab tr.pm-grp td{ background:var(--panel2); font-weight:600; }
+@media (max-width: 720px){
+  .ms-tab tbody tr.pm-grp{ display:block; padding:8px 0; }
+  .ms-tab tbody tr.pm-grp td{ display:inline; }
+  .ms-tab tbody tr[data-pmsel]{ padding-left:12px; }
+  .ms-tab tbody td.pm-barcell{ grid-column:1 / -1; width:auto !important; }
+  .ms-tab tbody td.num{ text-align:left; }
+}
 </style>
 <!-- THEME:END -->
 <script src="/i18n.js"></script>
@@ -449,6 +494,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <button class="navbtn" data-group="tools" data-view="depth">대상 분석</button>
   <button class="navbtn" data-group="tools" data-view="trouble">트러블슈팅</button>
   <button class="navbtn" data-group="tools" data-view="tune">튜닝 점검</button>
+  <button class="navbtn" data-group="tools" data-view="mspeed">마운트 속도</button>
   <button class="navbtn" data-group="tools" data-view="extra">추가 기능</button>
   <button class="navbtn" data-group="tools" data-view="gentest">테스트 데이터</button>
   <button class="navbtn" data-group="settings" data-view="settings">설정</button>
@@ -1881,6 +1927,73 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <div id="tuneSummary" class="card" style="margin-top:14px;"></div>
     <div id="tuneSections"></div>
   </div>
+</div>
+
+<!-- 마운트 속도(2.21.0) — 기본 경로(mount_bases)의 마운트를 재고, 주기마다 다시 재서 평균을 낸다(mountspeed.py) -->
+<div class="wrap view" id="view-mspeed" style="display:none;">
+  <h1 class="page-title">마운트 속도</h1>
+  <p class="page-desc">마운트한 NAS 디렉터리가 지금 얼마나 빠른지 재고, 정해 둔 주기마다 다시 재서 평균을 냅니다. 스캔이 느릴 때 NAS 쪽이 느려진 것인지 가려 볼 수 있습니다.</p>
+  <div id="msAlert" class="ms-alert" role="status" style="display:none;"></div>
+  <div class="card" style="margin-bottom:16px;">
+    <div class="ms-row">
+      <button type="button" id="msRun" class="primary">지금 측정</button>
+      <span id="msPill" class="pill">—</span>
+      <span id="msLast" class="sub">—</span>
+    </div>
+    <div id="msRunMsg" class="sub" role="status" style="margin-top:6px;"></div>
+    <div class="sub" style="margin-top:8px;">측정 대상은 설정의 <b>기본 경로(mount_bases)</b> — 홈의 ‘NAS별 현황’과 같은 목록입니다. 한 번 재는 데 마운트마다 몇 초(쓰기·읽기를 켜면 더) 걸립니다.</div>
+  </div>
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin:0 0 4px;">마운트별 속도 <span class="sub" style="font-weight:normal;">— 큰 숫자는 마지막 측정, 아래는 평균</span></h2>
+    <div style="overflow-x:auto; margin-top:10px;"><table class="ms-tab">
+      <thead><tr><th>마운트</th><th>응답 지연</th><th>목록 읽기</th><th>읽기</th><th>쓰기</th><th>7일 추이</th></tr></thead>
+      <tbody id="msBody"><tr><td colspan="6" class="sub">불러오는 중…</td></tr></tbody></table></div>
+    <div class="sub" id="msRule" style="margin-top:10px;"></div>
+  </div>
+  <div class="card" id="msDetail" style="margin-bottom:16px; display:none;">
+    <div class="ms-row" style="justify-content:space-between;">
+      <h2 style="margin:0;">자세히 <span class="mono" id="msDPath" translate="no" style="overflow-wrap:anywhere;"></span></h2>
+      <div class="ms-row">
+        <div role="group" aria-label="무엇을 볼지" class="ms-chips" id="msMetrics"><button class="chip" type="button" data-msm="rd">읽기</button><button class="chip" type="button" data-msm="wr">쓰기</button><button class="chip" type="button" data-msm="lat">응답 지연</button><button class="chip" type="button" data-msm="ls">목록 읽기</button></div>
+        <div role="group" aria-label="기간" class="ms-chips" id="msDays"><button class="chip" type="button" data-msd="1">24시간</button><button class="chip" type="button" data-msd="7">7일</button><button class="chip" type="button" data-msd="30">30일</button></div>
+      </div>
+    </div>
+    <div class="kpis ms-kpis" id="msKpis"></div>
+    <div id="msChart"></div>
+    <div class="sub" style="margin-top:6px;">파란 선 = 잰 값 · 점선 = 이 기간 평균 · 옅은 띠 = 평소 범위(하위 10%~상위 10%) · 빨간 점 = 7일 평균보다 많이 느린 측정 · 끊긴 곳 = 건너뜀(스캔·점검 중) 또는 측정 없음</div>
+    <h3 style="margin:18px 0 6px;">최근 측정</h3>
+    <div style="overflow-x:auto;"><table>
+      <thead><tr><th>측정한 때</th><th class="num">응답 지연(ms)</th><th class="num">목록 읽기(파일/초)</th><th class="num">읽기(MB/s)</th><th class="num">쓰기(MB/s)</th><th>메모</th></tr></thead>
+      <tbody id="msRecent"></tbody></table></div>
+    <div class="ms-row" style="margin-top:10px;"><a class="link" id="msCsv" href="#" download>CSV 로 내려받기</a><span class="sub">이 마운트의 기록 전체</span></div>
+  </div>
+  <details class="card" id="msSet">
+    <summary class="ms-sum">주기 측정 설정 <span class="sub" id="msSetSum"></span></summary>
+    <div style="margin-top:12px;">
+      <div class="ms-opt"><div class="ms-k">주기</div><div role="group" aria-label="주기" class="ms-chips" id="msIv"><button class="chip" type="button" data-msiv="10">10분</button><button class="chip" type="button" data-msiv="30">30분</button><button class="chip" type="button" data-msiv="60">1시간</button><button class="chip" type="button" data-msiv="360">6시간</button><button class="chip" type="button" data-msiv="0">끄기</button></div></div>
+      <div class="ms-opt"><div class="ms-k">측정 대상</div><div><div id="msPaths" class="ms-row"></div>
+        <div class="sub" style="margin-top:6px;">기본 경로(mount_bases)에서 가져옵니다 — 바꾸려면 <a href="#settings" class="link" data-goview="settings">설정</a>의 기본 경로.</div></div></div>
+      <div class="ms-opt"><div class="ms-k">재는 것</div><div class="ms-col">
+        <label class="ms-chk"><input type="checkbox" id="msLat"><span><b>응답 지연</b> <span class="sub">— 없는 이름을 매번 새로 20번 조회(NFS 왕복 한 번씩, 캐시에 걸리지 않게) · 중앙값</span></span></label>
+        <label class="ms-chk"><input type="checkbox" id="msLs"><span><b>목록 읽기</b> <span class="sub">— 마운트 아래 폴더를 3초 동안 목록 + 파일 정보(stat) · 스캔이 하는 일과 같은 종류 · 잴 때마다 다른 하위 폴더부터</span></span></label>
+        <label class="ms-chk"><input type="checkbox" id="msWr"><span><b>쓰기</b> <span class="sub">— 임시 파일을 1MB씩 쓰고 디스크에 닿을 때까지(fsync)</span></span></label>
+        <label class="ms-chk"><input type="checkbox" id="msRd"><span><b>읽기</b> <span class="sub">— 그 파일을 이 서버의 캐시를 비운 뒤 다시 읽음</span></span></label>
+        <label class="ms-chk" style="align-items:center;"><span class="sub">임시 파일 크기</span><select id="msWmb" class="optsel" style="min-height:36px;"><option value="64">64 MB</option><option value="256">256 MB</option><option value="1024">1 GB</option></select></label>
+        <div class="ms-warn">쓰기·읽기는 NAS 에 임시 파일을 씁니다 — <span class="mono" translate="no">&lt;마운트&gt;/.davinci_speedtest/</span>, 잰 뒤 바로 지웁니다. 그래서 기본은 꺼져 있습니다. 읽기 전용 마운트·쓰기 권한이 없는 곳은 건너뜁니다. 읽기는 NAS 쪽 캐시에서 나올 수 있어 디스크 속도보다 빠르게 나올 수 있습니다.</div>
+      </div></div>
+      <div class="ms-opt"><div class="ms-k">작업 중</div><label class="ms-chk"><input type="checkbox" id="msSkip"><span>스캔·내용 점검·지우기가 도는 동안은 건너뜀 <span class="sub">— 측정이 작업을 늦추지 않게, 작업의 부하가 평균에 섞이지 않게(건너뛴 횟수는 따로 셉니다)</span></span></label></div>
+      <div class="ms-opt"><div class="ms-k">알림</div><div class="ms-col">
+        <label class="ms-chk" style="align-items:center; flex-wrap:wrap;"><input type="checkbox" id="msAl"><span>목록 읽기·쓰기·읽기가 7일 평균의</span><input id="msPct" class="setinput" type="number" min="5" max="95" step="5" style="width:80px;"><span>% 아래이거나, 지연이</span><input id="msLx" class="setinput" type="number" min="1.2" max="20" step="0.5" style="width:80px;"><span>배를 넘으면</span></label>
+        <div class="sub">두 번 잇달아 그럴 때 한 번 알리고, 평소로 돌아오면 한 번 더 알립니다 — 받는 곳은 <a href="#settings" class="link" data-goview="settings">설정</a>의 알림(웹훅·메일). 기준이 될 측정이 7일 안에 6번은 있어야 판정합니다.</div></div></div>
+      <div class="ms-opt"><div class="ms-k">기록 보관</div><div class="ms-row"><select id="msKeep" class="optsel" style="min-height:36px;"><option value="30">30일</option><option value="90">90일</option><option value="365">1년</option></select><span class="sub">한 번 잴 때마다 마운트당 한 줄</span></div></div>
+      <div class="ms-row" style="margin-top:12px;"><button type="button" id="msSave" class="primary">저장</button><span id="msSaveMsg" class="sub" role="status"></span><span class="sub">설정 저장은 로그인한 사람만 합니다.</span></div>
+      <ul class="sub" style="margin:14px 0 0; padding-left:18px; line-height:1.7;">
+        <li>이 서버 한 대와 NAS 사이의 속도입니다 — 클러스터 전체 성능이 아니라, 이 서버가 체감하는 값입니다.</li>
+        <li>잴 때 다른 일(다른 서버의 작업 · 백업)이 섞입니다. 한 번 값보다 평균과 평소 범위로 보세요.</li>
+        <li>응답이 없는 마운트는 3분에서 그만 재고 ‘응답 없음’으로 남깁니다(다음 마운트는 그대로 잽니다).</li>
+      </ul>
+    </div>
+  </details>
 </div>
 
 <!-- 처리량 추이(버킷별 처리 용량/파일/디렉터리) 페이지 -->
@@ -8259,10 +8372,228 @@ function setShowCat(cat) {
     });
   }
 })();
-const VIEWS = ["summary", "scanrun", "analysis", "found", "check", "depth", "trouble", "tune", "throughput", "trends", "report", "scans", "settings", "gentest", "extra"];
+// ── 마운트 속도(2.21.0) — /api/mountspeed 한 곳(표·알림 줄·자세히·설정이 같은 요약을 쓴다, mountspeed.py) ──
+const _ms = {sum: null, timer: null, sel: null, metric: null, days: 7, formDone: false, iv: 30, tick: 0, busy: false};
+const MS_NAMES = {lat: "응답 지연", ls: "목록 읽기", wr: "쓰기", rd: "읽기"};
+const MS_UNITS = {lat: "ms", ls: "파일/초", wr: "MB/s", rd: "MB/s"};
+const MS_SKIP = {scan: "스캔 중이라 건너뜀", check: "내용 점검 중이라 건너뜀", delete: "지우는 중이라 건너뜀"};
+function _msFmt(v, k) { if (v == null) return "—"; return k === "lat" ? (v < 10 ? v.toFixed(2) : v.toFixed(1)) : fmtNum(Math.round(v)); }
+function _msHM(ts) { const d = new Date(ts * 1000), p = n => String(n).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; }
+function _msIvName(m) { return m >= 60 ? (m / 60) + "시간" : m + "분"; }
+function _msSlowVal(k, v, base, c) {
+  if (v == null || base == null || base <= 0) return false;
+  return k === "lat" ? v > base * c.alert_lat_x : v < base * c.alert_pct / 100;
+}
+function _msBadge(m) {
+  return ({ok: ["done", "보통"], slow: ["error", "평소보다 느림"], learning: ["paused", "기준 쌓는 중"],
+           none: ["", "아직 안 잼"], error: ["error", "오류"]})[m.state] || ["", m.state];
+}
+function _msSpark(a, slow) {
+  const v = a.filter(x => x != null);
+  if (!v.length) return '<span class="sub">—</span>';
+  const w = 124, h = 32, mx = Math.max(...v) * 1.1 || 1, pts = [];
+  a.forEach((x, i) => { if (x != null) pts.push([(i / (a.length - 1) * (w - 6)).toFixed(1), (h - 2 - x / mx * (h - 4)).toFixed(1)]); });
+  const last = pts[pts.length - 1];
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline fill="none" stroke="var(--focus)" stroke-width="1.5" points="${pts.map(p => p.join(",")).join(" ")}"/>`
+    + `<circle cx="${last[0]}" cy="${last[1]}" r="3" fill="${slow ? "var(--danger)" : "var(--focus)"}"/></svg>`;
+}
+async function msLoad(first) {
+  const j = await _ckGet("/api/mountspeed");
+  if (!j || !j.ok) {
+    if (first) $("msBody").innerHTML = '<tr><td colspan="6" class="sub">서버에서 값을 받지 못했습니다.</td></tr>';
+    _msSched(30000); return;
+  }
+  const wasRunning = !!(_ms.sum && _ms.sum.status && _ms.sum.status.running);
+  _ms.sum = j;
+  if (!_ms.formDone) _msFormFill();
+  const prevSel = _ms.sel;
+  if (!_ms.sel || !j.targets.includes(_ms.sel)) _ms.sel = (j.mounts.find(m => m.state === "slow") || j.mounts[0] || {}).path || null;
+  _msRender();
+  _ms.tick++;
+  if (first || prevSel !== _ms.sel || (wasRunning && !j.status.running) || !j.status.running) await msDetail();
+  _msSched(j.status.running ? 2000 : 30000);
+}
+function _msSched(ms) {
+  if (_ms.timer) clearTimeout(_ms.timer);
+  _ms.timer = $("view-mspeed").style.display === "none" ? null : setTimeout(() => msLoad(false), ms);
+}
+function msLeave() { if (_ms.timer) { clearTimeout(_ms.timer); _ms.timer = null; } }
+function _msRender() {
+  const j = _ms.sum, c = j.settings, st = j.status;
+  $("msPill").textContent = st.running ? `재는 중 — ${st.path || ""} (${st.done}/${st.total})`
+    : c.interval_min ? `주기 측정 켜짐 · ${_msIvName(c.interval_min)}마다 · 다음 ${st.next_due ? _msHM(st.next_due) : "—"}` : "주기 측정 꺼짐";
+  const lastTs = Math.max(0, ...j.mounts.map(m => m.last_ts || 0));
+  const n24 = Math.max(0, ...j.mounts.map(m => m.count24)), s24 = Math.max(0, ...j.mounts.map(m => m.skipped24));
+  const lr = st.last && !st.running ? ` (${st.last.n}곳 ${st.last.dur}초)` : "";
+  $("msLast").textContent = lastTs ? `마지막 측정 ${_ckWhen(lastTs)}${lr} · 최근 24시간 ${n24}회 · 건너뜀 ${s24}회` : "아직 잰 적이 없습니다.";
+  $("msRun").disabled = st.running || !j.targets.length;
+  // 알림 줄 — 평소보다 느린 마운트·응답 없는 마운트
+  const al = [];
+  j.mounts.forEach(m => {
+    if (m.state === "slow") {
+      const parts = m.slow.map(k => {
+        const x = m.metrics[k];
+        return k === "lat" ? `${MS_NAMES[k]} ${_msFmt(x.last, k)} ms(7일 평균 ${_msFmt(x.avg7, k)} ms의 ${(x.last / x.avg7).toFixed(1)}배)`
+          : `${MS_NAMES[k]} ${_msFmt(x.last, k)} ${MS_UNITS[k]}(7일 평균 ${_msFmt(x.avg7, k)}의 ${Math.round(100 * x.last / x.avg7)}%)`;
+      });
+      al.push(`<div><b translate="no">${escHtml(m.path)}</b> <b>가 평소보다 느립니다</b> <span>— ${escHtml(parts.join(" · "))}${m.since ? " · " + _ckWhen(m.since) + " 부터" : ""}</span></div>`);
+    } else if (m.state === "error") {
+      al.push(`<div><b translate="no">${escHtml(m.path)}</b> <b>를 재지 못했습니다</b> <span>— ${escHtml(m.error || "")}</span></div>`);
+    }
+  });
+  $("msAlert").innerHTML = al.join("");
+  $("msAlert").style.display = al.length ? "" : "none";
+  // 표
+  if (!j.targets.length) {
+    $("msBody").innerHTML = `<tr><td colspan="6" class="sub">잴 마운트가 없습니다 — <a href="#settings" class="link" data-goview="settings">설정</a>의 기본 경로(mount_bases)에 마운트한 경로를 등록하세요.</td></tr>`;
+  } else {
+    $("msBody").innerHTML = j.mounts.map(m => {
+      const [cls, lab] = _msBadge(m), mi = m.mount || {};
+      const cell = k => {
+        const x = m.metrics[k];
+        if (x.last == null) {
+          const why = !c[k] ? "재지 않음" : ((k === "wr" || k === "rd") && m.last_note) ? m.last_note : "";
+          return `<td data-l="${MS_NAMES[k]}"><span class="sub">—</span><div class="ms-avg">${escHtml(why)}</div></td>`;
+        }
+        const bad = m.slow.includes(k);
+        return `<td data-l="${MS_NAMES[k]}"><span class="ms-nw"><span class="ms-big${bad ? " ms-bad" : ""}">${_msFmt(x.last, k)}</span><span class="ms-u">${MS_UNITS[k]}</span></span>`
+          + `<div class="ms-avg"><span class="ms-nw">24시간 ${_msFmt(x.avg24, k)}</span> · <span class="ms-nw">7일 ${_msFmt(x.avg7, k)}</span></div></td>`;
+      };
+      const src = mi.fstype ? `${mi.fstype} · ${mi.source || ""}` : "";
+      return `<tr data-mspath="${escHtml(m.path)}" tabindex="0" class="${m.path === _ms.sel ? "on" : ""}">`
+        + `<td><b class="mono" translate="no">${escHtml(m.path)}</b> <span class="badge ${cls}">${lab}</span>`
+        + `<div class="ms-avg mono" translate="no">${escHtml(src)}</div>${m.state === "error" ? `<div class="ms-avg ms-bad">${escHtml(m.error || "")}</div>` : ""}</td>`
+        + ["lat", "ls", "rd", "wr"].map(cell).join("")
+        + `<td data-l="7일 추이">${_msSpark(m.spark, m.state === "slow")}<div class="ms-avg">${MS_NAMES[m.spark_metric]}</div></td></tr>`;
+    }).join("");
+  }
+  $("msRule").textContent = `지연은 낮을수록, 나머지는 높을수록 좋습니다. ‘평소보다 느림’ = 마지막 값이 그 마운트 자신의 7일 평균의 ${c.alert_pct}% 아래(지연은 ${c.alert_lat_x}배 위) — 7일 안에 측정이 6번 이상일 때만 판정합니다. 줄을 누르면 아래 ‘자세히’가 그 마운트로 바뀝니다.`;
+}
+async function msDetail() {
+  const p = _ms.sel, card = $("msDetail");
+  const m = p && _ms.sum ? _ms.sum.mounts.find(x => x.path === p) : null;
+  if (!m) { card.style.display = "none"; return; }
+  if (!_ms.metric || !_ms.sum.settings[_ms.metric] && m.metrics[_ms.metric].avg7 == null)
+    _ms.metric = ["rd", "wr", "ls", "lat"].find(k => m.metrics[k].avg30 != null) || "ls";
+  const k = _ms.metric, days = _ms.days, c = _ms.sum.settings;
+  const r = await _ckGet(`/api/mountspeed/series?path=${encodeURIComponent(p)}&metric=${k}&days=${days}`);
+  if (!r || !r.ok) { $("msChart").innerHTML = '<div class="sub">추이를 받지 못했습니다.</div>'; return; }
+  card.style.display = "";
+  $("msDPath").textContent = "— " + p;
+  document.querySelectorAll("#msMetrics [data-msm]").forEach(b => { const on = b.dataset.msm === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  document.querySelectorAll("#msDays [data-msd]").forEach(b => { const on = +b.dataset.msd === days; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  const x = m.metrics[k], u = MS_UNITS[k], slow = m.slow.includes(k);
+  const tile = (lab, val, sub, red) => `<div class="kpi"><div class="kl">${lab}</div><div class="kv2"${red ? ' style="color:var(--danger)"' : ""}>${val}</div><div class="ks">${sub}</div></div>`;
+  $("msKpis").innerHTML = tile("지금", _msFmt(x.last, k), `${u} · ${m.last_ts ? _ckWhen(m.last_ts) : "—"}`, slow)
+    + tile("24시간 평균", _msFmt(x.avg24, k), `${u} · 측정 ${m.count24}회`)
+    + tile("7일 평균", _msFmt(x.avg7, k), `${u} · ${x.n7}회 · 건너뜀 ${m.skipped7}회`)
+    + tile("평소 범위", r.p10 == null ? "—" : `${_msFmt(r.p10, k)}–${_msFmt(r.p90, k)}`, `${u} · 이 기간 하위 10% ~ 상위 10%`);
+  $("msChart").innerHTML = _msChart(r, k, x.avg7, c, days);
+  $("msRecent").innerHTML = (r.recent || []).map(row => {
+    const memo = row.skipped ? (MS_SKIP[row.skipped] || "건너뜀") : row.error ? row.error : (row.note || "");
+    const v = kk => {
+      const bad = !row.skipped && m.metrics[kk].n7 >= 6 && _msSlowVal(kk, row[kk], m.metrics[kk].avg7, c);
+      return `<td class="num"${bad ? ' style="color:var(--danger); font-weight:600;"' : ""}>${row.skipped || row.error ? "" : _msFmt(row[kk], kk)}</td>`;
+    };
+    return `<tr><td class="mono ms-nw">${_ckWhen(row.ts)}</td>${v("lat")}${v("ls")}${v("rd")}${v("wr")}<td class="sub">${escHtml(memo)}</td></tr>`;
+  }).join("") || '<tr><td colspan="6" class="sub">아직 측정이 없습니다.</td></tr>';
+  $("msCsv").href = "/api/mountspeed/export?path=" + encodeURIComponent(p);
+}
+function _msChart(r, k, avg7, c, days) {
+  const pts = r.points || [], vals = pts.map(q => q[1]).filter(v => v != null);
+  if (!vals.length) return '<div class="sub" style="padding:24px 0;">이 기간에 잰 값이 없습니다.</div>';
+  // 그리는 곳의 실제 폭으로 그린다 — 휴대폰에서 1000 폭을 줄여 그리면 글자가 4px 로 작아졌다
+  const W = Math.max(320, Math.min(1400, Math.round(($("msChart") || {}).clientWidth || 1000))), H = W < 600 ? 220 : 250;
+  const L = 56, R = 14, T = 14, B = 30, now = Date.now() / 1000, t0 = now - days * 86400;
+  const top = Math.max(...vals, r.p90 || 0, r.avg || 0) * 1.15 || 1;
+  const step = Math.pow(10, Math.floor(Math.log10(top / 4))), ym = Math.ceil(top / 4 / step) * step * 4;
+  const x = t => L + (t - t0) / (now - t0) * (W - L - R), y = v => T + (1 - v / ym) * (H - T - B);
+  const gap = Math.max(3 * (c.interval_min || 30) * 60, 2 * 3600);
+  let g = "", d = "", prev = null, dots = "";
+  for (let i = 0; i <= 4; i++) { const v = ym * i / 4;
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${k === "lat" ? +v.toFixed(2) : fmtNum(Math.round(v))}</text>`; }
+  const tick = days === 1 ? (W < 600 ? 6 : 3) * 3600 : days === 7 ? (W < 600 ? 2 : 1) * 86400 : (W < 600 ? 10 : 5) * 86400;
+  const off = new Date().getTimezoneOffset() * 60;
+  for (let t = Math.ceil((t0 - off) / tick) * tick + off; t < now; t += tick) {
+    const dt = new Date(t * 1000), p2 = n => String(n).padStart(2, "0");
+    const lab = days === 1 ? `${p2(dt.getHours())}:00` : `${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}`;
+    g += `<line x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}" stroke="var(--line)" stroke-dasharray="2 3"/><text x="${x(t) + 4}" y="${H - 10}" font-size="11" fill="var(--muted)">${lab}</text>`;
+  }
+  pts.forEach(([t, v]) => {
+    if (v == null) { prev = null; return; }
+    d += (prev != null && t - prev < gap ? "L" : "M") + x(t).toFixed(1) + "," + y(v).toFixed(1); prev = t;
+    if (_msSlowVal(k, v, avg7, c)) dots += `<circle cx="${x(t).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.2" fill="var(--danger)"/>`;
+  });
+  const single = vals.length === 1 ? pts.filter(q => q[1] != null).map(([t, v]) => `<circle cx="${x(t)}" cy="${y(v)}" r="3.5" fill="var(--focus)"/>`).join("") : "";
+  const band = r.p10 != null ? `<rect x="${L}" y="${y(r.p90)}" width="${W - L - R}" height="${Math.max(1, y(r.p10) - y(r.p90))}" fill="var(--focus)" opacity=".08"/>` : "";
+  const avg = r.avg != null ? `<line x1="${L}" x2="${W - R}" y1="${y(r.avg)}" y2="${y(r.avg)}" stroke="var(--text)" stroke-dasharray="6 4" stroke-width="1.2"/>`
+    + `<rect x="${L + 6}" y="${T + 2}" width="${40 + (_msFmt(r.avg, k) + MS_UNITS[k]).length * 8}" height="20" rx="4" fill="var(--panel)" stroke="var(--line)"/><text x="${L + 14}" y="${T + 16}" font-size="11.5" fill="var(--text)">평균 ${_msFmt(r.avg, k)} ${MS_UNITS[k]}</text>` : "";
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${MS_NAMES[k]} 추이">${band}${g}<path d="${d}" fill="none" stroke="var(--focus)" stroke-width="1.6"/>${single}${dots}${avg}</svg>`;
+}
+function _msIvChips() {
+  document.querySelectorAll("#msIv [data-msiv]").forEach(b => { const on = +b.dataset.msiv === _ms.iv; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+}
+function _msFormFill() {
+  const c = _ms.sum.settings;
+  _ms.formDone = true; _ms.iv = c.interval_min; _msIvChips();
+  $("msLat").checked = c.lat; $("msLs").checked = c.ls; $("msWr").checked = c.wr; $("msRd").checked = c.rd;
+  $("msWmb").value = String(c.write_mb); $("msSkip").checked = c.skip_busy; $("msAl").checked = c.alert;
+  $("msPct").value = c.alert_pct; $("msLx").value = c.alert_lat_x; $("msKeep").value = String(c.keep_days);
+  const bases = _ms.sum.bases || [];
+  $("msPaths").innerHTML = bases.length ? bases.map(b => `<label class="ms-chk" style="align-items:center;"><input type="checkbox" value="${escHtml(b)}"${!c.paths.length || c.paths.includes(b) ? " checked" : ""}><span class="mono" translate="no">${escHtml(b)}</span></label>`).join("")
+    : '<span class="sub">기본 경로가 비어 있습니다.</span>';
+  const n = ["lat", "ls", "wr", "rd"].filter(k => c[k]).length;
+  $("msSetSum").textContent = `— ${c.interval_min ? _msIvName(c.interval_min) + "마다" : "주기 측정 꺼짐"} · ${n}가지 · ${c.skip_busy ? "작업 중 건너뜀" : "작업 중에도 잼"} · ${c.alert ? "알림 켬" : "알림 끔"}`;
+}
+async function msSave() {
+  const msg = $("msSaveMsg"), bases = (_ms.sum && _ms.sum.bases) || [];
+  const sel = [...document.querySelectorAll("#msPaths input")].filter(i => i.checked).map(i => i.value);
+  if (bases.length && !sel.length) { msg.textContent = "측정할 마운트를 하나 이상 고르세요."; return; }
+  const pct = parseInt($("msPct").value, 10), lx = parseFloat($("msLx").value);
+  if (!(pct >= 5 && pct <= 95)) { msg.textContent = "알림 기준(%)은 5~95 사이로 적으세요."; return; }
+  if (!(lx >= 1.2 && lx <= 20)) { msg.textContent = "지연 배수는 1.2~20 사이로 적으세요."; return; }
+  if (!["lat", "ls", "wr", "rd"].some(k => $("ms" + k[0].toUpperCase() + k.slice(1)).checked)) { msg.textContent = "재는 것을 하나 이상 고르세요."; return; }
+  const ms = {interval_min: _ms.iv, paths: sel.length === bases.length ? [] : sel, lat: $("msLat").checked, ls: $("msLs").checked,
+              wr: $("msWr").checked, rd: $("msRd").checked, write_mb: parseInt($("msWmb").value, 10), skip_busy: $("msSkip").checked,
+              alert: $("msAl").checked, alert_pct: pct, alert_lat_x: lx, keep_days: parseInt($("msKeep").value, 10)};
+  msg.textContent = "저장하는 중…";
+  try {
+    const j = await (await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                  body: JSON.stringify({settings: {mount_speed: ms}})})).json();
+    if (j.ok === false) { msg.textContent = "저장하지 못했습니다: " + (j.reason || j.error || ""); return; }
+    msg.textContent = "✓ 저장했습니다.";
+    _ms.formDone = false; await msLoad(false);
+  } catch (e) { msg.textContent = "저장하지 못했습니다: " + e; }
+}
+document.addEventListener("click", async (e) => {
+  const view = $("view-mspeed");
+  if (!view || !e.target.closest || !view.contains(e.target)) return;
+  const t = e.target.closest("[data-mspath],[data-msm],[data-msd],[data-msiv],#msRun,#msSave");
+  if (!t) return;
+  const ds = t.dataset;
+  if (ds.mspath) { _ms.sel = ds.mspath; _msRender(); await msDetail(); $("msDetail").scrollIntoView({behavior: "smooth", block: "start"}); }
+  else if (ds.msm) { _ms.metric = ds.msm; await msDetail(); }
+  else if (ds.msd) { _ms.days = +ds.msd; await msDetail(); }
+  else if (ds.msiv != null && ds.msiv !== undefined && t.closest("#msIv")) { _ms.iv = +ds.msiv; _msIvChips(); }
+  else if (t.id === "msSave") await msSave();
+  else if (t.id === "msRun") {
+    t.disabled = true; $("msRunMsg").textContent = "재기 시작…";
+    let j = null;
+    try { j = await (await fetch("/api/mountspeed/run", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})).json(); }
+    catch (err) { j = {ok: false, reason: String(err)}; }
+    $("msRunMsg").textContent = j && j.ok ? "" : "시작하지 못했습니다: " + ((j && j.reason) || "");
+    await msLoad(false);
+  }
+});
+document.addEventListener("keydown", (e) => {
+  const tr = e.target && e.target.closest ? e.target.closest("#msBody tr[data-mspath]") : null;
+  if (tr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); tr.click(); }
+});
+
+const VIEWS = ["summary", "scanrun", "analysis", "found", "check", "depth", "trouble", "tune", "mspeed", "throughput", "trends", "report", "scans", "settings", "gentest", "extra"];
 // 왼쪽 메뉴(그룹) → 하위 탭(뷰). 메뉴는 5개+설정으로 묶고, 화면(뷰)과 해시 주소(#summary 등)는 예전 그대로 둔다.
 const VIEW_GROUP = {summary: "home", scanrun: "scan", scans: "scan", throughput: "scan", analysis: "explore", found: "explore", check: "explore",
-  report: "report", trends: "report", depth: "tools", trouble: "tools", tune: "tools", extra: "tools",
+  report: "report", trends: "report", depth: "tools", trouble: "tools", tune: "tools", mspeed: "tools", extra: "tools",
   gentest: "tools", settings: "settings"};
 const _groupLast = {};   // 메뉴별로 마지막에 본 하위 탭(다시 누르면 그 탭으로)
 function showGroup(g) {
@@ -8797,6 +9128,7 @@ function showView(name) {
   if (name === "analysis" || name === "report" || name === "found") mountScanControls(name);
   if (name === "found") foundLoad(true);
   if (name === "check") checkLoad(true); else checkLeave();     // 내용 점검(2.14.0) — 이 화면이 보일 때만 진행 상태를 묻는다
+  if (name === "mspeed") msLoad(true); else msLeave();          // 마운트 속도(2.21.0) — 이 화면이 보일 때만 묻는다
   if (name === "scanrun" || name === "summary") mountRunsCard(name);
   if (name === "report") loadReport(true);
   if (name === "trouble") { if (typeof tsRun === "function") tsRun(); if (typeof tsHistLoad === "function") tsHistLoad(); }

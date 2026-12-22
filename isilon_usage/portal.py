@@ -446,7 +446,49 @@ def _sanitize_overall(ov) -> dict:
         out["find_delete"] = _sanitize_find_delete(out["find_delete"])
     if "content_check" in out:
         out["content_check"] = _sanitize_check(out["content_check"])
+    if "mount_speed" in out:               # 마운트 속도(2.21.0) — 키가 없으면 구버전 엣지(측정 기능 없음)
+        out["mount_speed"] = _sanitize_mount_speed(out["mount_speed"])
     return out
+
+
+MS_METRICS = ("lat", "ls", "wr", "rd")          # mountspeed.METRICS 와 같게
+MS_STATES = ("ok", "slow", "learning", "none", "error")
+MS_MOUNTS_MAX = 64
+
+
+MS_VAL_MAX = 1e12          # 속도·지연 값의 상한 — 10**400 같은 거대한 정수가 중앙값 계산에서 OverflowError 를 내지 않게
+
+
+def _ms_val(v):
+    """마운트 속도 값(0 이상의 유한한 수, 상한 MS_VAL_MAX) → float, 아니면 None."""
+    n = _num(v)
+    return float(n) if (n is not None and 0 <= n < MS_VAL_MAX) else None
+
+
+def _sanitize_mount_speed(d):
+    """엣지가 보낸 마운트 속도 요약(mountspeed.MountSpeed.portal_summary — 마운트별 평균 숫자만) → 포탈이 믿고 쓸 모양.
+    아니면 None. 느림 판정(slow·state)은 엣지가 내린 것을 그대로 쓴다 — 엣지 화면과 포탈이 같은 기준·같은 값(2.21.0)."""
+    if not isinstance(d, dict):
+        return None
+    mounts = []
+    for m in (d.get("mounts") if isinstance(d.get("mounts"), list) else [])[:MS_MOUNTS_MAX * 4]:
+        if len(mounts) >= MS_MOUNTS_MAX:          # (상한은 걸러낸 뒤에 — 이상한 항목이 정상 항목 자리를 차지하지 않게)
+            break
+        if not isinstance(m, dict) or not isinstance(m.get("path"), str) or not m["path"].startswith("/"):
+            continue
+        met = m.get("metrics") if isinstance(m.get("metrics"), dict) else {}
+        mm = {}
+        for k in MS_METRICS:
+            x = met.get(k) if isinstance(met.get(k), dict) else {}
+            v = {}
+            for f in ("last", "avg24", "avg7", "avg30"):
+                v[f] = _ms_val(x.get(f))
+            v["n7"] = _count(x.get("n7")) or 0
+            v["slow"] = x.get("slow") is True
+            mm[k] = v
+        mounts.append({"path": m["path"][:4096], "state": m.get("state") if m.get("state") in MS_STATES else "none",
+                       "last_ts": _ts(m.get("last_ts")), "since": _ts(m.get("since")), "metrics": mm})
+    return {"at": _ts(d.get("at")), "interval_min": _count(d.get("interval_min")), "mounts": mounts}
 
 
 FIND_PAT_MAX = 64            # 찾는 이름 수(엣지 normalize_spec 상한과 같게 넉넉히)
@@ -3581,6 +3623,109 @@ class PortalController:
             "check": ov.get("content_check") if isinstance(ov.get("content_check"), dict) else None,
         }
 
+    def mount_speed_overview(self) -> dict:
+        """전체 법인(엣지)의 마운트 속도 — 엣지가 동기화 때 보낸 마운트별 평균(overall.mount_speed)만 모은다(2.21.0).
+        측정 기록 전체·차트는 각 엣지에 있다(겹쳐 보기만 mount_speed_series 로 그때 받아 온다). 같은 엣지를 두 번
+        등록한 노드는 현황과 같은 규칙(_edge_reps)으로 한 번만 센다. 연결이 끊긴 노드는 마지막으로 받은 값에 stale 표시.
+        상태: ok(값 있음) · nomount(잴 마운트 없음) · unsupported(엣지가 2.21.0 미만 — 측정 기능 없음) ·
+        offline(연결 끊김 — 마지막 값) · never(응답 없음) · off(꺼짐)."""
+        with self._lock:
+            cache = dict(self._cache)
+            nodes_snapshot = list(self.nodes)
+        reps = self._edge_reps(nodes_snapshot, cache)
+        rows, dups = [], 0
+        for n in nodes_snapshot:
+            nid = n.get("id")
+            k_ = self._edge_key(n.get("url"))
+            if k_ and reps.get(k_) not in (None, nid):
+                dups += 1
+                continue
+            c = cache.get(nid, {}) or {}
+            ov = c.get("overall") if isinstance(c.get("overall"), dict) else {}
+            enabled = bool(n.get("enabled", True))
+            is_on = bool(c.get("online")) and enabled
+            ms = ov.get("mount_speed") if isinstance(ov.get("mount_speed"), dict) else None
+            recv, edge_now = c.get("ts"), c.get("edge_now")
+            try:
+                skew = float(recv) - float(edge_now) if (recv and edge_now) else 0.0
+            except (TypeError, ValueError, OverflowError):
+                skew = 0.0
+            skew = skew if abs(skew) >= 60 else 0.0       # (_edge_to_portal_clock 과 같은 규칙)
+            mounts = []
+            for m in (ms or {}).get("mounts") or []:
+                m = dict(m)
+                for f in ("last_ts", "since"):
+                    if m.get(f):
+                        m[f] = m[f] + skew
+                mounts.append(m)
+            if not enabled:
+                state = "off"
+            elif not is_on:
+                state = "offline" if (ov or recv) else "never"
+            elif "mount_speed" not in ov:
+                state = "unsupported"
+            elif not mounts:
+                state = "nomount"
+            else:
+                state = "ok"
+            rows.append({"id": nid, "region": n.get("region") or "", "url": netutil.mask_url_secret(n.get("url") or ""),
+                         "version": c.get("version"), "state": state, "online": is_on, "stale": not is_on,
+                         "updated": recv, "interval_min": (ms or {}).get("interval_min"), "mounts": mounts})
+        meds = {}
+        for k in MS_METRICS:
+            meds[k] = {}
+            for f in ("avg24", "avg7", "avg30"):
+                vals = sorted(m["metrics"][k][f] for r in rows for m in r["mounts"] if m["metrics"][k][f] is not None)
+                meds[k][f] = (vals[len(vals) // 2] if len(vals) % 2 else (vals[len(vals) // 2 - 1] + vals[len(vals) // 2]) / 2) \
+                    if vals else None
+        totals = {"nodes": len(rows), "with_values": sum(1 for r in rows if r["mounts"]),
+                  "mounts": sum(len(r["mounts"]) for r in rows),
+                  "slow": sum(1 for r in rows for m in r["mounts"] if m["state"] == "slow"),
+                  "unsupported": sum(1 for r in rows if r["state"] == "unsupported"),
+                  "offline": sum(1 for r in rows if r["state"] in ("offline", "never"))}
+        return {"ok": True, "now": time.time(), "nodes": rows, "medians": meds, "totals": totals, "duplicates": dups}
+
+    def mount_speed_series(self, nid: str, path: str, metric: str, days: int) -> dict:
+        """겹쳐 보기 한 줄 — 그 엣지의 /api/mountspeed/series 를 그때 받아 와 시각을 포탈 시계로 옮긴다(엣지에 저장된
+        기록을 포탈에 복제하지 않는다)."""
+        if metric not in MS_METRICS or days not in (1, 7, 30) or not isinstance(path, str) or not path.startswith("/"):
+            return {"ok": False, "_status": 400, "reason": "node · path(/로 시작) · metric(lat/ls/wr/rd) · days(1/7/30)가 필요합니다."}
+        with self._lock:
+            n = next((x for x in self.nodes if x.get("id") == nid), None)
+        if n is None:
+            return {"ok": False, "_status": 404, "reason": "그런 노드가 없습니다."}
+        if not n.get("enabled", True):
+            return {"ok": False, "_status": 409, "reason": "꺼 둔 노드입니다."}
+        from urllib.parse import quote
+        url = "%s/api/mountspeed/series?path=%s&metric=%s&days=%d" % (n["url"].rstrip("/"), quote(path, safe=""), metric, days)
+        t0 = time.time()
+        try:
+            resp = _http_get(url, n.get("token"), timeout=10.0)
+            j = json.loads(resp.read(8 << 20).decode("utf-8"))
+        except urllib.error.HTTPError as exc:        # 엣지가 사유를 붙여 거절(예: 측정 대상이 아닌 경로 404)
+            try:
+                jr = json.loads(exc.read(65536).decode("utf-8"))
+            except Exception:  # noqa: BLE001
+                jr = None
+            why = jr.get("reason") if isinstance(jr, dict) and isinstance(jr.get("reason"), str) else "HTTP %d" % exc.code
+            return {"ok": False, "_status": 502, "reason": "엣지가 거절했습니다: %s" % why[:300]}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "_status": 502, "reason": "엣지에서 받지 못했습니다: %s" % netutil.redact_urls(str(exc))}
+        if not isinstance(j, dict) or not j.get("ok"):
+            return {"ok": False, "_status": 502, "reason": "엣지가 거절했습니다: %s" % (j.get("reason") if isinstance(j, dict) else "")}
+        skew = 0.0
+        en = _ts(j.get("now"))
+        if en:
+            skew = (t0 + time.time()) / 2 - en
+            skew = skew if abs(skew) >= 60 else 0.0
+        pts = []
+        for pt in (j.get("points") if isinstance(j.get("points"), list) else [])[:20000]:
+            ts = _ts(pt[0]) if isinstance(pt, list) and len(pt) == 2 else None
+            if ts:                          # (정리한 값을 쓴다 — 문자열 시각이 그대로 더해져 TypeError 가 나지 않게)
+                pts.append([ts + skew, _ms_val(pt[1])])
+        return {"ok": True, "node": nid, "path": path, "metric": metric, "days": days, "points": pts,
+                "avg": _ms_val(j.get("avg")), "n": _count(j.get("n")) or 0}
+
     FIND_STATE_KO = {"deleting": "지우기", "finding": "찾는 중", "stopped": "멈춤·오류", "done": "끝남",
                      "none": "찾기 안 함", "offline": "연결 끊김", "off": "꺼짐", "never": "응답 없음"}
 
@@ -4788,6 +4933,19 @@ class PortalHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+                return
+            if path == "/api/portal/mountspeed":          # 법인별 마운트 속도(2.21.0) — 동기화 때 받은 평균만
+                self._send_json(c.mount_speed_overview())
+                return
+            if path == "/api/portal/mountspeed/series":   # 겹쳐 보기 한 줄 — 그 엣지에서 그때 받아 온다
+                _q = parse_qs(urlparse(self.path).query)
+                try:
+                    _days = int(_q.get("days", ["7"])[0])
+                except ValueError:
+                    _days = 0
+                res = c.mount_speed_series(_q.get("node", [""])[0], _q.get("path", [""])[0], _q.get("metric", ["rd"])[0], _days)
+                _st = res.pop("_status", None)
+                self._send_json(res, status=_st or 200)
                 return
             if path == "/api/portal/compare":
                 qp = parse_qs(urlparse(self.path).query).get("path", [""])[0]
