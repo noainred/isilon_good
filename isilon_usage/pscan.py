@@ -34,9 +34,12 @@ from . import findfiles as _find
 # 단위에서 나오면 그 단위의 값은 버리고 기본 경로로 다시 훑는다(스캔 도중 죽은 마운트의 작은 값을 받아들이지 않게 —
 # 2.0.0 리뷰). ESTALE 은 뺀다: 훑는 사이 지워진 파일에서도 흔하다(단위 루트가 그러면 목록 실패로 따로 잡힌다).
 import errno as _errno
+# 분산 마운트 장애로 보는 오류(그 단위를 기본 경로로 다시 훑는다 — 이 판정에만 쓴다). EINVAL(2.24.1): 실제 NFS 에서 잰 것 —
+# 노드 주소로 가는 길이 막히면(blackhole 경로) 열려 있던 연결은 응답 없이 기다리다(~180초) 끊기고, 다시 연결하려는 호출은
+# EINVAL 로 끝났다. 목록에 없어 도중에 끊긴 하위 폴더가 보통 읽기 오류로 세져 그 아래 파일이 빠졌다(파일 125개).
 _MOUNT_ERRNOS = frozenset(getattr(_errno, _n) for _n in (
     "EIO", "ETIMEDOUT", "ENOTCONN", "ECONNRESET", "ECONNREFUSED", "EHOSTDOWN", "EHOSTUNREACH",
-    "ENETDOWN", "ENETUNREACH", "ENXIO", "ENODEV", "EREMOTEIO") if hasattr(_errno, _n))
+    "ENETDOWN", "ENETUNREACH", "ENXIO", "ENODEV", "EREMOTEIO", "EINVAL") if hasattr(_errno, _n))
 
 
 def _mount_trouble(exc) -> bool:
@@ -88,6 +91,11 @@ def _give_msg(unit: str, useq: int, dirs: list) -> bool:
 
 REPORT_FILES = 4096
 REPORT_SECS = 2.0
+# 분산 마운트 응답 확인(2.24.1) — 스캔하는 동안 이 초마다 각 마운트에 제한 시간(HUNG_PROBE_TIMEOUT) 있는 statvfs 를 보낸다.
+# 답하지 않는 마운트엔 새 단위를 보내지 않는다. 실제 NFS(hard)에서 잰 것: 노드 하나가 답하지 않으면 그 마운트의 단위는 오류 없이
+# 멈추고, 끝난 워커가 다음 단위를 받으며 차례로 그 마운트로 가 몇 초 만에 **모든 워커**가 거기서 멈췄다(진행 150초 동안 0).
+HUNG_PROBE_SECS = 5.0
+HUNG_PROBE_TIMEOUT = 3.0
 XP_UNIT_MAX = 500           # 작업 단위 하나가 경로까지 돌려주는 제외 폴더 수 상한(수는 정확히 센다)
 
 # ---- 스캔 중 건너뛰기(2.0.1) ----
@@ -620,6 +628,15 @@ def _scan_unit(path: str, size_mode: str = "disk", per_file_work: int = 0,
     """
     _bind_to_parent()
     _bind_worker(opts)
+    if _opt(opts, "mroot", None):
+        # 분산 마운트로 훑는 단위 — 그 마운트가 답하는지 먼저 본다(2.24.1, 실제 NFS 에서 잼). 답하지 않으면 바로 '루트를 못 읽음'
+        # 으로 돌려보내 코디네이터가 기본 경로로 다시 훑게 한다(원래 있던 장애 넘김 길). 그러지 않으면 그 마운트로 정해져 줄에
+        # 서 있던 단위를 받은 워커가 차례로 거기서 멈춰 스캔 전체가 섰다. 묻는 곳은 단위 경로가 아니라 그 마운트의 스캔 루트
+        # (mroot) — 한 번 답하지 않으면 그 확인이 끝날 때까지 이 워커는 다시 묻지 않고 바로 '답하지 않음'(mounts 의 멈춘 확인
+        # 표시, 프로세스마다)이라 워커마다 처음 한 번만 기다린다.
+        from . import mounts as _m
+        if not _m.responds(_opt(opts, "mroot", None), timeout=HUNG_PROBE_TIMEOUT)[0]:
+            return (path, 0, 0, 0, 0, {}, [], 0.0, 0, [], True, [], None, [])
     if not recursive:
         return _scan_shallow(path, size_mode, deadline, opts)
     if threads and threads > 1 and not per_file_work:
@@ -1475,6 +1492,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
             "dir_secs": 0.0 if deadline else max(0.0, float(skip_dir_secs or 0))}
     # ---- 분산 마운트: 같은 폴더로 확인된 것만 쓴다(다른 저장소를 잘못 주면 다른 트리를 세게 된다) ----
     pool: list = []             # [{path, dev, inflight, assigned, suspect, units, files, bytes, secs, errors, fails, dead}]
+    watch_stop = threading.Event()   # 분산 마운트 응답 감시를 끝낸다(2.24.1)
     mounts_dropped: list = []   # 쓰지 않는 마운트 [{path, reason}]
     prim = {"units": 0, "files": 0, "bytes": 0, "secs": 0.0, "errors": 0}   # 기본 경로(root)로 훑은 단위
     prior_m: dict = {}          # 이전 세션(재개 전)에 마운트별로 끝낸 몫
@@ -1892,7 +1910,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                 '한가해' 보여 일을 다 끌어간다."""
                 best = None
                 for i, m_ in enumerate(pool):
-                    if m_["dead"] or m_["suspect"] >= 3:
+                    if m_["dead"] or m_["suspect"] >= 3 or m_.get("hung"):
                         continue
                     if best is None or (m_["inflight"], m_["assigned"]) < (pool[best]["inflight"], pool[best]["assigned"]):
                         best = i
@@ -2275,6 +2293,23 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                 return {"n": n_, "total": sum(n_), "bytes": sum(fcol.b), "parts": fcol.parts, "err": fcol.err,
                         "lost": fcol.lost}
 
+            def _watch_mounts():
+                """분산 마운트가 답하는지 — 답하지 않으면 hung(새 단위를 보내지 않음), 다시 답하면 푼다(2.24.1).
+                이미 그 마운트에서 멈춘 단위는 그대로 기다린다(오류가 나면 지금처럼 기본 경로로 다시 훑는다)."""
+                while not watch_stop.wait(HUNG_PROBE_SECS):
+                    for m_ in pool:
+                        if m_["dead"]:
+                            continue
+                        ok_, _ = _mounts.responds(m_["path"], timeout=HUNG_PROBE_TIMEOUT)
+                        if not ok_ and not m_.get("hung"):
+                            m_["hung"] = time.time()
+                            m_["hung_n"] = m_.get("hung_n", 0) + 1
+                        elif ok_ and m_.get("hung"):
+                            m_["hung_secs"] = m_.get("hung_secs", 0.0) + (time.time() - m_["hung"])
+                            m_["hung"] = None
+
+            if pool:
+                threading.Thread(target=_watch_mounts, name="pscan-mount-watch", daemon=True).start()
             _submit_more()
             while futs:
                 if stop_event is not None and stop_event.is_set():
@@ -2317,7 +2352,8 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                     on_progress({"done": done_n, "units": done_n + (len(units) - next_j) + len(futs) + len(retry),
                                  "mounts": [{"path": m_["path"], "inflight": m_["inflight"], "units": m_["units"],
                                              "files": m_["files"], "bytes": m_["bytes"], "secs": round(m_["secs"], 3),
-                                             "errors": m_["errors"], "dead": m_["dead"]} for m_ in pool],
+                                             "errors": m_["errors"], "dead": m_["dead"],
+                                             "hung": bool(m_.get("hung"))} for m_ in pool],
                                  "failovers": n_failover,
                                  "skipped": list(skipped_all),
                                  # 워커마다 지금 연 폴더·머문 시간·마지막 소식 뒤 시간(멈춘 폴더 찾기 — 큐 보고와 별개)
@@ -2331,6 +2367,7 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
                                  "dist": _dist(),     # 하위 폴더별 작업 분배(2.4.0 — 화면 '작업 분배')
                                  "failed": len(failed_units)})
         finally:
+            watch_stop.set()
             try:
                 ex.shutdown(wait=not stopped)
             except Exception:  # noqa: BLE001
@@ -2367,8 +2404,9 @@ def parallel_scan(root: str, *, processes: int = 4, size_mode: str = "disk",
         "size_mode": size_mode, "node_mounts": list(node_mounts or []),
         # 분산 마운트별 처리 — 단위 수·파일·용량·작업 시간(초, 그 마운트로 훑은 단위의 합)·작업 시간당 파일 수.
         # dead: 스캔 중 쓰지 않게 된 사유. prior: 이전 세션(재개 전)에만 쓰인 마운트.
+        # hung_n: 스캔 중 답하지 않아 새 단위를 보내지 않은 횟수(2.24.1)
         "mounts": ([dict({k_: m_[k_] for k_ in ("path", "units", "files", "bytes", "errors", "dead")},
-                         secs=round(m_["secs"], 3),
+                         secs=round(m_["secs"], 3), hung_n=m_.get("hung_n", 0),
                          files_per_sec=(m_["files"] / m_["secs"]) if m_["secs"] > 0 else 0.0) for m_ in pool]
                    + [dict(v_, path=k_, secs=round(v_["secs"], 3), dead=None, prior=True,
                            files_per_sec=(v_["files"] / v_["secs"]) if v_["secs"] > 0 else 0.0)

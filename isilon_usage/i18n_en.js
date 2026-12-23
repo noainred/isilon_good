@@ -481,7 +481,7 @@
     "수정한 때": "Modified",
     "점검 기록": "Check history",
     // 마운트 속도(2.21.0) — 엣지 '도구 → 마운트 속도' · 포탈 '비교'의 법인별 마운트 속도
-    "마운트 속도": "Mount Speed",
+    "마운트 속도": "Mount Speed", "응답 없음 — 새 작업을 보내지 않음": "Not responding — no new work sent",
     "마운트한 NAS 디렉터리가 지금 얼마나 빠른지 재고, 정해 둔 주기마다 다시 재서 평균을 냅니다. 스캔이 느릴 때 NAS 쪽이 느려진 것인지 가려 볼 수 있습니다.": "Measures how fast each mounted NAS directory is right now, and measures again on a schedule to build averages. When a scan is slow, this tells you whether the NAS side slowed down.",
     "지금 측정": "Measure now",
     "측정 대상은 설정의": "Targets are the",

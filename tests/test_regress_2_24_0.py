@@ -384,7 +384,8 @@ def check_d_ui_docs() -> None:
     for k in ("주간 사용량 보고 메일", "매주 보내기", "같은 내용을 엑셀로 붙이기", "미리 보기", "엑셀 받기", "지금 보내기",
               "받는 사람 — 쉼표로 여러 명, 비우면 위의 알림 메일 받는 사람", "줄까지", "월요일", "일요일"):
         assert ('"%s":' % k) in en, k
-    assert __version__ == "2.24.0"
+    v = tuple(int(x) for x in __version__.split(".")[:3])
+    assert v >= (2, 24, 0), __version__
     ch = _doc("CHANGELOG.md")
     assert "## [2.24.0]" in ch and "주간 사용량 보고" in ch.split("## [2.24.0]")[1].split("## [")[0]
     ug = _doc("docs", "USER_GUIDE.md")

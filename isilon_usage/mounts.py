@@ -74,6 +74,49 @@ def _run_all(jobs, timeout: float, keys=None) -> list:
     return [r[0] if r is not None else None for r in list(res)]
 
 
+def timed_call(fn, timeout: Optional[float] = None, key=None):
+    """fn() 을 제한 시간 안에 부른다 → (True, 돌려준 값) · 끝나지 않으면 (False, None). fn 의 예외는 그대로 다시 던진다.
+    key 를 주면 같은 key 의 앞선 호출이 아직 멈춰 있는 동안은 새로 띄우지 않고 바로 (False, None)(2.24.1).
+    timeout 을 주지 않으면 PROBE_TIMEOUT(부를 때의 값)."""
+    timeout = PROBE_TIMEOUT if timeout is None else timeout
+    r = _run_all([lambda: (fn(),)], timeout, keys=[key] if key is not None else None)[0]
+    if r is None:
+        return False, None
+    if isinstance(r, _Failed):
+        raise r.exc
+    return True, r[0]
+
+
+def responds(path: str, timeout: Optional[float] = None) -> Tuple[bool, Optional[str]]:
+    """path 가 제한 시간 안에 답하는가 → (참, None) · (거짓, 사유)(2.24.1 — 실제 NFS 에서 잰 것).
+
+    NFS 서버가 멈추면(hard 마운트) 그 아래 경로를 건드리는 호출은 서버가 돌아올 때까지 끝나지 않는다. 스캔 시작이 모든
+    시작이 함께 쓰는 잠금을 쥔 채 os.path.isdir 에서 멈춰, 건강한 다른 경로의 스캔(예약 · 포탈)까지 서버가 돌아올 때까지
+    시작하지 못했다. 그래서 경로를 쓰기 전에 이것으로 먼저 묻는다. stat 은 NFS 클라이언트의 속성 캐시에서 바로 나와
+    서버가 멈춰도 답할 수 있다 — statvfs 는 매번 서버에 묻는다(FSSTAT). 없는 경로 · 권한 오류도 '답한 것'으로 본다
+    (알맞은 문장은 원래 검사가 낸다). 같은 경로를 다시 물으면 멈춘 확인이 끝날 때까지 바로 '응답 없음'."""
+    p = os.path.abspath(path)
+    timeout = PROBE_TIMEOUT if timeout is None else timeout
+
+    def job():
+        try:
+            os.statvfs(p)
+        except (OSError, ValueError):
+            pass
+        return True
+    ok, _ = timed_call(job, timeout, key="responds:" + p)
+    if ok:
+        return True, None
+    return False, unresponsive_text(p, timeout)
+
+
+def unresponsive_text(path: str, timeout: Optional[float] = None) -> str:
+    """'답하지 않음' 문장 — 경로 확인 · 폴더 탐색이 같은 말을 쓴다."""
+    timeout = PROBE_TIMEOUT if timeout is None else timeout
+    return ("%s 가 %d초 안에 답하지 않습니다 — NAS(NFS)가 응답하지 않는 것 같습니다. 마운트 상태를 확인한 뒤 다시 하세요."
+            % (path, max(1, int(round(timeout)))))
+
+
 def _is_snapshot_path(p: str) -> bool:
     """스냅샷 안의 경로인가 — 스냅샷은 폴더 번호·항목 번호가 원본과 같아 '같은 폴더'로 보이지만 내용은 과거 시점이다."""
     return "/.snapshot/" in (p.rstrip("/") + "/")

@@ -2438,6 +2438,9 @@ class ScanController:
     def path_allowed(self, path: str):
         # realpath 로 심볼릭 링크를 해소해 비교한다(어휘적 commonpath 만 쓰면 허용 마운트
         # 안의 심볼릭 링크로 경계를 벗어날 수 있다 — 보안 감사 지적, 2026-06-27).
+        ok_, why_ = mountsmod.responds(path)    # 멈춘 NFS 에서 끝없이 기다리지 않게(2.24.1)
+        if not ok_:
+            return False, why_
         if not all(os.path.isdir(v) for v in self._path_views(path)):
             return False, "디렉터리가 아니거나 접근할 수 없습니다."
         if self.mount_bases and not self._under_bases(path):
@@ -2464,6 +2467,9 @@ class ScanController:
         반환: (ok, err_dict_or_None). err_dict 는 그대로 응답으로 보낼 수 있다.
         """
         ap = os.path.abspath(path)
+        ok_, why_ = mountsmod.responds(ap)      # 멈춘 NFS 에서 끝없이 기다리지 않게(2.24.1)
+        if not ok_:
+            return False, {"ok": False, "reason": why_, "unresponsive": True}
         if not os.path.isdir(ap):
             return False, {"ok": False,
                            "reason": "디렉터리가 아니거나 접근할 수 없습니다."}
@@ -2749,8 +2755,11 @@ class ScanController:
         from . import systune as sysmod
         if not scan_root:
             scan_root = self.mount_bases[0] if self.mount_bases else None
+        why = None
+        if scan_root:   # 대상이 답하지 않으면 경로를 풀지(realpath) 않는다 — 멈춘 NFS 에서 끝없이 기다렸다(2.24.1, 실측 130초)
+            _ok, why = mountsmod.responds(scan_root)
         try:
-            return sysmod.check(scan_root=scan_root, data_dir=self.data_dir)
+            return sysmod.check(scan_root=scan_root, data_dir=self.data_dir, unresponsive=why)
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": "점검 오류: %s" % exc}
 
@@ -2965,6 +2974,12 @@ class ScanController:
     def start_scan(self, path: str, **kw) -> dict:
         """새 스캔을 시작한다. '중복 검사 → 등록 → 실행' 을 한 임계 구역에서 처리해, 동시 요청이
         같은 루트를 두 번 등록하지 못하게 한다(같은 루트가 이미 스캔 중이면 거부)."""
+        # 경로가 답하는지 잠금 '밖'에서 먼저(2.24.1 — 실제 NFS 에서 잼): 예전엔 잠금을 쥔 채 isdir 에서 멈춰, NFS 서버가
+        # 멈춘 경로 하나 때문에 건강한 다른 경로의 스캔(예약 · 포탈 · 반복)까지 서버가 돌아올 때까지 시작하지 못했다.
+        ok_, why_ = mountsmod.responds(os.path.abspath(path))
+        if not ok_:
+            self._log("scan start refused: " + why_)
+            return {"ok": False, "reason": why_, "unresponsive": True}
         with self._start_lock:
             return self._start_scan_locked(path, **kw)
 
@@ -4343,11 +4358,15 @@ class ScanController:
                 pscanmod.write_run_db(db_path, path, res, size_mode=size_mode,
                                       started=started, run_id=run_id)
                 fs_total = fs_used = fs_free = 0
-                try:
-                    v = os.statvfs(path)
-                    fs_total = v.f_blocks * v.f_frsize
-                    fs_free = v.f_bavail * v.f_frsize
-                    fs_used = fs_total - (v.f_bfree * v.f_frsize)
+                try:   # 제한 시간 안에(2.24.1 — 실제 NFS 에서 잼): 서버가 멈춘 채 '중지'하면 워커는 끝났는데 여기서 서버가
+                    # 돌아올 때까지 기다려, 화면에는 계속 '진행 중'으로 남았다. 답하지 않으면 이번엔 적지 않는다(예측은 앞선 값을 쓴다).
+                    _vd, v = mountsmod.timed_call(lambda: os.statvfs(path), key="statvfs:" + path)
+                    if _vd:
+                        fs_total = v.f_blocks * v.f_frsize
+                        fs_free = v.f_bavail * v.f_frsize
+                        fs_used = fs_total - (v.f_bfree * v.f_frsize)
+                    else:
+                        self._log("pscan #%d: %s — 파일시스템 사용량은 이번에 적지 않습니다" % (scan_id, mountsmod.unresponsive_text(path)))
                 except OSError:
                     pass
                 # 워커 실패(예외)가 있으면 부분 집계 → 'error' 로 끝낸다(0바이트 성공으로 합치지 않음)
@@ -6113,7 +6132,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 # 지정 경로 밖도 비밀번호(2.20.3) · 확인창(2.20.4) 없이 연다(사용자 요청). 예전엔 밖이면 'outside_base' 를
                 # 돌려줘 확인을 받고 confirm=1 로 다시 불렀고, 확인 전에는 '위로'가 지정 경로에서 멈췄다 — 이제 그대로 올라간다.
                 # (confirm 인자는 예전 화면과 맞추려고 받기만 한다.) 탐색은 디렉터리 이름만 나열한다 — 파일 내용은 읽지 않는다.
-                self._send_json(browse_dir(qpath))
+                # 제한 시간 안에(2.24.1) — 멈춘 NFS 를 열면 요청이 서버가 돌아올 때까지(실측 250초) 끝나지 않았다.
+                _bp = os.path.abspath(qpath or "/")
+                _done, _res = mountsmod.timed_call(lambda: browse_dir(qpath), key="browse:" + _bp)
+                self._send_json(_res if _done else {"ok": False, "path": _bp, "reason": mountsmod.unresponsive_text(_bp),
+                                                    "unresponsive": True})
                 return
 
             if path == "/api/status":
@@ -6629,6 +6652,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "reason": "확인할 스캔 경로(절대 경로)를 주세요."}, status=400)
                 return
             _tp = os.path.abspath(_tp)
+            _ok_t, _why_t = mountsmod.responds(_tp)   # 멈춘 NFS 에서 끝없이 기다리지 않게(2.24.1)
+            if not _ok_t:
+                self._send_json({"ok": False, "reason": _why_t, "path": _tp, "unresponsive": True})
+                return
             if not os.path.isdir(_tp):      # 스캔 시작과 같은 검사(지정 경로 밖도 스캔할 수 있으므로 여기서 막지 않는다)
                 self._send_json({"ok": False, "reason": "디렉터리가 아니거나 접근할 수 없습니다.", "path": _tp}, status=400)
                 return
