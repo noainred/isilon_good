@@ -2607,7 +2607,9 @@ function mountStatsHtml(ms, running) {
       <td class="num">${_secsKo(m.secs || 0)}</td>
       <td class="num" style="min-width:120px;">${fmtNum(Math.round(rate(m)))}
         <div class="bar thin" aria-hidden="true"><span style="width:${(rate(m) / top * 100).toFixed(1)}%"></span></div></td>
-      <td class="sub">${m.dead ? '<span style="color:var(--warn)">' + escHtml(m.dead) + '</span>' : (m.errors ? "읽기 오류 " + fmtNum(m.errors) : "")}</td>
+      <td class="sub">${m.dead ? '<span style="color:var(--warn)">' + escHtml(m.dead) + '</span>'
+        : (m.hung ? '<span style="color:var(--warn)">응답 없음 — 새 작업을 보내지 않음</span>'
+        : (m.errors ? "읽기 오류 " + fmtNum(m.errors) : (m.hung_n ? "응답 없던 때 " + fmtNum(m.hung_n) + "번" : "")))}</td>
     </tr>`).join("");
   const pr = ms.primary;
   const notes = [];

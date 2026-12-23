@@ -74,6 +74,9 @@ WAL_CKPT_EVERY = 30.0
 WAL_CKPT_MAX = 600.0
 # 디스크 여유/DB 크기 가드 점검 주기(초) — 체크포인트 backoff 와 무관하게 유지
 GUARD_EVERY = 30.0
+# 중지한 뒤 이만큼 기다려도 끝나지 않는 탐색 워커(응답 없는 NFS 의 커널 호출 안에서 기다림 — 파이썬은 끊을 수 없다)는
+# 두고 스캔을 멈춘다(2.24.1, 실제 NFS 에서 잼). 내용 점검(contentcheck.ABANDON_SECS)과 같은 규칙 · 같은 값.
+ABANDON_SECS = 30.0
 # 청크 작업 나눔은 stat 이 I/O 대기형(파일당 이 µs 이상)일 때만 켠다. 로컬 SSD 처럼 stat 이 수 µs 면
 # 나눠 봐야 GIL 경쟁만 늘어 되레 느리다(측정: 평면 3만 파일 로컬 — 워커 8 이 1보다 5배 느림).
 # NFS 는 파일당 수십 µs~수백 ms 라 나눔이 켜져 거대 평면 폴더도 워커 수만큼 병렬이 된다.
@@ -1224,11 +1227,18 @@ class Scanner:
         if status == "done":
             # 파일시스템 사용량을 끝날 때 다시 잰다(2.24.0) — 시작 때 잰 값을 끝난 시각의 값으로 써 용량 예측이 스캔에 걸린
             # 시간(큰 트리는 며칠)만큼 늦게 셌다. 끝난 시각 = 잰 시각이 되게(pscan 은 원래 끝날 때 잰다). 못 재면 시작 때 값 그대로
-            t_, u_, f_ = self._statvfs()
-            try:   # 스캔 도중 NAS 가 풀려 마운트 폴더(로컬 디스크)만 남았으면 그 숫자를 쓰지 않는다(시작 때 값 그대로 — 리뷰)
-                same_dev = self._root_dev is None or os.stat(self.root_path).st_dev == self._root_dev
-            except OSError:
-                same_dev = False
+            # 스캔 도중 NAS 가 풀려 마운트 폴더(로컬 디스크)만 남았으면 그 숫자를 쓰지 않는다(시작 때 값 그대로 — 리뷰).
+            # 제한 시간 안에(2.24.1): 끝나는 순간 NFS 서버가 멈췄으면 여기서 서버가 돌아올 때까지 기다리지 않는다.
+            def _remeasure():
+                v_ = self._statvfs()
+                try:
+                    sd_ = self._root_dev is None or os.stat(self.root_path).st_dev == self._root_dev
+                except OSError:
+                    sd_ = False
+                return v_, sd_
+            from . import mounts as _mounts
+            _ok, _rv = _mounts.timed_call(_remeasure, key="statvfs:" + self.root_path)
+            (t_, u_, f_), same_dev = _rv if _ok else ((0, 0, 0), False)
             if t_ > 0 and same_dev:
                 self._fs_total, self._fs_used, self._fs_free = t_, u_, f_
                 self._fs_at = time.time()
@@ -1304,16 +1314,18 @@ class Scanner:
                            for i in range(n)]
                 for t in threads:
                     t.start()
-                for t in threads:
-                    t.join()
+                self._join_disc_workers(threads)
         finally:
-            with self._dlock:
-                try:
-                    self._commit_disc_locked()
-                    self._disc_conn.close()
-                except Exception:
-                    pass
-                self._disc_conn = None
+            # (두고 온 워커가 잠금을 쥐고 멈춰 있을 수는 없다 — scandir/stat 은 잠금 밖. 그래도 끝없이 기다리지 않게)
+            _got = self._dlock.acquire(timeout=60)
+            try:
+                self._commit_disc_locked()
+                self._disc_conn.close()
+            except Exception:
+                pass
+            self._disc_conn = None
+            if _got:
+                self._dlock.release()
             self._worker_dirs = {}   # 탐색 종료 → 비움(집계 단계는 단일 current_dir)
             self._chunk_q = None
 
@@ -1331,6 +1343,26 @@ class Scanner:
         dbmod.update_run(conn, self.run_id, total_dirs=self._discovered)
         conn.commit()
         self._seen_inodes.clear()  # 집계 단계에선 불필요 — 메모리 회수
+
+    def _join_disc_workers(self, threads) -> int:
+        """탐색 워커가 끝나기를 기다린다 → 두고 온 수. 중지한 뒤 ABANDON_SECS 가 지나도 끝나지 않는 것은 두고 간다(2.24.1).
+
+        실제 NFS 에서 잰 것: 서버가 멈춘 채 '중지'하면 워커가 커널 안(rpc_wait_bit_killable)에서 기다려 서버가 돌아올 때까지
+        스캔이 '진행 중'으로 남았다(기본 엔진). 두고 온 워커는 깨어나면 중지를 보고 DB 를 건드리지 않고 끝난다 — 폴더를 맡는
+        곳(_discover_worker)과 완료 블록(_discover_one)이 먼저 _stopped() 를 본다. 맡았던(claimed) 폴더는 재개 때 다시 훑고,
+        통계는 완료 때만 합치므로 두 번 세지 않는다(재개가 원래 하던 복구와 같다)."""
+        gave_up = None
+        while True:
+            alive = [t for t in threads if t.is_alive()]
+            if not alive:
+                return 0
+            if self.stop_event.is_set():
+                gave_up = gave_up or time.monotonic() + ABANDON_SECS
+                if time.monotonic() >= gave_up:
+                    self._log("중지: 응답을 기다리는 탐색 스레드 %d개를 두고 멈춥니다(NFS 가 답하지 않음 — 답하면 스스로 끝납니다)"
+                              % len(alive))
+                    return len(alive)
+            alive[0].join(0.2)
 
     def _claim_batch(self):
         """프론티어에서 pending 디렉터리 한 배치를 원자적으로 '맡는다'(claimed).
