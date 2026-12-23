@@ -124,6 +124,15 @@ def _tot(r):
     return (r["total_bytes"], r["total_files"], r["total_dirs"], r["error_count"], r["excluded_dirs"])
 
 
+def _wait_force_skip(sid, t=180) -> None:
+    """강제 건너뛰기(멈춤 → 제외 규칙 기록 → 재개) 스레드가 끝날 때까지 기다린다. 그 사이 잠깐 ‘도는 스캔 없음’이 되어,
+    running_ids() 만 보면 느린 CI 에서 재개 전에 판정한다(2.20.5 CI 에서 한 번: discovering · 0 —
+    재개를 0.6초 늦추면 매번 재현). 강제가 아니면 그런 스레드가 없어 바로 돌아온다."""
+    t0 = time.time()
+    while time.time() - t0 < t and any(th.name == "skip-%d" % sid and th.is_alive() for th in threading.enumerate()):
+        time.sleep(0.05)
+
+
 def check_a_engine_skip() -> None:
     d = tempfile.mkdtemp(prefix="iu201a_")
     try:
@@ -298,6 +307,7 @@ def check_d_server() -> None:
             again = ctl.skip_dir(b["scan_id"], big, force=True)          # 처리 중(또는 이미 멈추는 중·끝남)이면 거절
             assert again["ok"] is False and any(k in again["reason"] for k in ("이미", "멈추는 중", "실행 중인 스캔이 아닙니다")), again
             time.sleep(1.0)
+            _wait_force_skip(b["scan_id"])
             wait()
             time.sleep(0.5)
             wait()
@@ -448,6 +458,7 @@ def check_f_review() -> None:
                 time.sleep(0.8)
                 assert ctl.skip_dir(a["scan_id"], odd, force=force)["ok"]
                 time.sleep(1.0)
+                _wait_force_skip(a["scan_id"])
                 wait()
                 time.sleep(0.4)
                 wait()
@@ -603,6 +614,7 @@ def check_g_review2() -> None:
                 time.sleep(0.8)
                 assert ctl.skip_dir(a["scan_id"], odd, force=force)["ok"]
                 time.sleep(1.0)
+                _wait_force_skip(a["scan_id"])
                 wait()
                 time.sleep(0.4)
                 wait()

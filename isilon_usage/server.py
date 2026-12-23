@@ -52,6 +52,8 @@ from . import checkxlsx as xlsxmod
 from . import contentcheck as checkmod
 from . import excludes as exclmod
 from . import mounts as mountsmod
+from . import mountspeed as msmod
+from . import weeklyreport as wrmod
 from . import finddelete as finddelmod
 from . import finddry as finddrymod
 from . import findexport as findexpmod
@@ -220,7 +222,7 @@ def _dir_disk_free(path: str) -> Optional[dict]:
 # 인증이 필요한 POST — '설정'(설정 저장·예약 시차 배치·감사 로그 조회)과 되돌릴 수 없는 작업
 # (완료데이터 삭제·보존 정리·업그레이드 설치·진단 이력 삭제·테스트 데이터 생성). 그 외 작업은 인증 없이 허용.
 OP_PROTECTED_POSTS = frozenset({
-    "/api/settings", "/api/schedules/stagger", "/api/audit",
+    "/api/settings", "/api/schedules/stagger", "/api/audit", "/api/report/weekly/send",
     "/api/scan/delete", "/api/prune", "/api/upgrade/install",
     "/api/troubleshoot/history/clear", "/api/gentest/start",
     "/api/mounts/check", "/api/find/probe",
@@ -1073,7 +1075,24 @@ def list_errors(pconn, run_id: int, *, limit: int = 1000) -> dict:
     return out
 
 
-def overall_live(mconn, data_dir: str, finddel=None, check=None) -> dict:
+FORECAST_KEYS = ("points", "enough", "growth_per_day", "days_to_90pct", "days_to_full", "reason",
+                 "fs_total_bytes", "fs_used_bytes", "fs_at", "full_now")   # (사용률도 예측이 쓴 파일시스템 숫자 그대로 — 같은 값)
+
+
+def attach_forecast(mconn, overall: dict) -> None:
+    """루트마다 용량 소진 예측(forecast_capacity — 엣지 '분석 리포트'의 예측과 같은 함수 · 같은 값)을 붙인다(2.22.0).
+    포탈 동기화 요약에만 붙인다 — 화면이 몇 초마다 부르는 /api/scans 에는 붙이지 않는다(루트마다 질의 3번)."""
+    for r in overall.get("roots") or []:
+        if r.get("capacity_none") or not r.get("root_path"):
+            continue
+        try:
+            f = forecast_capacity(mconn, {"root_path": r["root_path"]})
+        except Exception:  # noqa: BLE001 — 표시용, 한 루트의 실패가 요약 전체를 막지 않게
+            continue
+        r["forecast"] = {k: f.get(k) for k in FORECAST_KEYS}
+
+
+def overall_live(mconn, data_dir: str, finddel=None, check=None, mspeed=None, forecast: bool = False) -> dict:
     """overall_capacity + 진행 중 스캔의 '느려짐'(최근 1시간 속도가 평균의 20% 미만) — 화면(/api/scans)과 포탈 복제
     meta 가 같은 값을 쓰게 한 곳에서(단일 소스, 1.99.52: 홈 카드 '느려졌습니다'·포탈 '확인이 필요한 엣지').
     finddel(찾은 파일 지우기 관리자)을 주면 찾기 요약에 지운 수·지금 도는 지우기 작업도 붙인다(2.3.0 포탈 '파일 찾기')."""
@@ -1092,6 +1111,13 @@ def overall_live(mconn, data_dir: str, finddel=None, check=None) -> dict:
             overall["content_check"] = check.summary() or None
         except Exception:  # noqa: BLE001 — 표시용, 실패해도 나머지 값은 그대로
             overall["content_check"] = None
+    if mspeed is not None:                  # 마운트 속도(2.21.0) — 마운트별 평균 숫자만(측정 기록 전체는 엣지에)
+        try:
+            overall["mount_speed"] = mspeed.portal_summary()
+        except Exception:  # noqa: BLE001 — 표시용
+            overall["mount_speed"] = None
+    if forecast:                            # 용량 소진 예측(2.22.0) — 포탈 동기화 요약에만
+        attach_forecast(mconn, overall)
     return overall
 
 
@@ -1169,18 +1195,33 @@ def forecast_capacity(mconn, scan_row) -> dict:
            FROM scans WHERE root_path=? AND status='done' AND scanned_bytes>0
              AND COALESCE(size_mode,'')=? AND COALESCE(opt_max_depth,0)=?
            ORDER BY id""", (root, _sm, _md))]
+    # 파일시스템 사용량은 그 값을 기록한 가장 새 스캔에서, 그 값을 잰 시각(fs_at)과 함께(2.24.0). 예전에는 상태와 무관하게 가장
+    # 새 스캔을 봐서, 다시 스캔하는 동안(pscan 은 끝날 때 기록 — 진행 중엔 0) 90% 넘은 파일시스템이 예측에서 통째로 빠졌다.
+    # 예측 날수는 그때의 사용량에서 센 것이므로 지난 날수만큼 빼야 '지금부터'가 된다. 잰 시각은 스캐너 · pscan 이 적는다(재개한
+    # 스캔은 다시 잰 때 — 처음 시작한 때가 아니다). 그 열이 없는 예전 기록은 완료면 끝난 시각, 아니면 마지막 갱신 시각.
     latest = mconn.execute(
-        "SELECT fs_total_bytes, fs_used_bytes, fs_free_bytes FROM scans "
-        "WHERE root_path=? ORDER BY id DESC LIMIT 1", (root,)).fetchone()
+        "SELECT fs_total_bytes, fs_used_bytes, fs_free_bytes, "
+        "COALESCE(fs_at, CASE WHEN status='done' THEN finished_at END, updated_at, finished_at, started_at) AS ts "
+        "FROM scans WHERE root_path=? AND fs_total_bytes>0 ORDER BY id DESC LIMIT 1", (root,)).fetchone()
     fs_total = int(latest["fs_total_bytes"] or 0) if latest else 0
     fs_used = int(latest["fs_used_bytes"] or 0) if latest else 0
     fs_free = int(latest["fs_free_bytes"] or 0) if latest else 0
+    fs_at = float(latest["ts"] or 0) if latest else None
     out = {"ok": True, "root_path": root, "points": len(pts),
            "history": [{"ts": p["ts"], "bytes": p["scanned_bytes"]} for p in pts[-50:]],
            "fs_total_bytes": fs_total, "fs_used_bytes": fs_used,
-           "fs_free_bytes": fs_free,
+           "fs_free_bytes": fs_free, "fs_at": fs_at,
            "enough": len(pts) >= 2, "growth_per_day": None,
            "days_to_90pct": None, "days_to_full": None}
+    # 이미 넘은 것은 추세와 무관하게 0(2.24.0) — 100% 찬 파일시스템이 '가득 참: —'으로 90일 안 칩에서 빠졌다.
+    # over90_now · full_now = 잰 값으로 넘었다('이미 넘음'). 잰 값은 아니지만 추세로 센 날이 이미 지났으면 0 인데 이것은
+    # '예상일 지남'(다시 스캔하면 확인된다) — 화면이 둘을 다르게 적는다(85% 막대 옆에 '이미 넘음'이 보였다 — 리뷰)
+    out["over90_now"] = bool(fs_total > 0 and fs_used >= fs_total * 0.9)
+    out["full_now"] = bool(fs_total > 0 and fs_free <= 0)
+    if out["over90_now"]:
+        out["days_to_90pct"] = 0.0
+    if out["full_now"]:
+        out["days_to_full"] = 0.0
     if len(pts) < 2:
         return out
     # 최소제곱 기울기(bytes/sec). 시각 범위가 0 이면 추세 없음.
@@ -1201,11 +1242,38 @@ def forecast_capacity(mconn, scan_row) -> dict:
     per_day = slope * 86400.0
     out["growth_per_day"] = int(per_day)
     if per_day > 0 and fs_total > 0:
-        to90 = (fs_total * 0.9 - fs_used) / per_day
+        age = max(0.0, (time.time() - fs_at) / 86400.0) if fs_at else 0.0   # 사용량을 잰 뒤 지난 날수
+        to90 = (fs_total * 0.9 - fs_used) / per_day - age
         out["days_to_90pct"] = round(max(0.0, to90), 1)
         if fs_free > 0:
-            out["days_to_full"] = round(max(0.0, fs_free / per_day), 1)
+            out["days_to_full"] = round(max(0.0, fs_free / per_day - age), 1)
     return out
+
+
+def prev_done_scan(mconn, row):
+    """같은 경로 · 같은 크기 기준(apparent/disk) · 같은 최대 깊이의 바로 앞 완료 스캔(없으면 None) — '분석 리포트'의 변화 기준.
+    (29회차 점검: 기준이 다르면 엉뚱한 증가) 찾기만 한 스캔(용량을 세지 않음)은 건너뛴다(2.24.0 — 비교가 '찾기만 한 스캔이라
+    견줄 수 없음'으로 끝났다)."""
+    for r in mconn.execute(
+            """SELECT * FROM scans WHERE root_path=? AND id<? AND status='done'
+               AND COALESCE(size_mode,'')=COALESCE(?,'')
+               AND COALESCE(opt_max_depth,0)=COALESCE(?,0)
+               ORDER BY id DESC""",
+            (row["root_path"], row["id"], row["size_mode"], dict(row).get("opt_max_depth"))):
+        if not mgrmod.find_only(r):
+            return dict(r)
+    return None
+
+
+def split_changes(rows, limit: int) -> dict:
+    """diff_scans 의 줄 → 가장 많이 커진 · 줄어든 · 새로 생긴 · 없어진 폴더(각 limit 줄). '분석 리포트'(/api/growers)와
+    주간 보고 메일(2.24.0)이 같은 함수로 고른다 — 두 곳의 '많이 커진 폴더'가 같은 줄."""
+    return {
+        "growers": [r for r in rows if r["delta"] > 0][:limit],
+        "shrinkers": [r for r in rows if r["delta"] < 0][:limit],
+        "added": [r for r in rows if r["base_bytes"] == 0 and r["target_bytes"] > 0][:limit],
+        "removed": [r for r in rows if r["target_bytes"] == 0 and r["base_bytes"] > 0][:limit],
+    }
 
 
 def diff_scans(data_dir: str, base_id: int, target_id: int, *,
@@ -1393,6 +1461,12 @@ class ScanController:
     def __init__(self, data_dir: str, *, lock_settings: bool = False):
         self.data_dir = data_dir
         self.lock_settings = lock_settings
+        # 주간 사용량 보고(2.24.0): 보내기는 한 번에 하나(_wr_lock) · 기록 파일 읽고 쓰기도 하나씩(_wr_state_lock) ·
+        # 기록을 못 써도(디스크 가득) 같은 슬롯을 다시 보내지 않게 메모리에도 마지막 예약 시각을 둔다
+        self._wr_lock = threading.Lock()
+        self._wr_state_lock = threading.Lock()
+        self._wr_busy = False
+        self._wr_mem_last_run = 0.0
         self.settings = setmod.load(data_dir)
         self._scans: Dict[int, dict] = {}   # manager scan_id -> {stop, thread}
         self._partial_jobs: Dict[int, dict] = {}   # scan_id -> 멈춘 자료 집계(부분 집계) 작업
@@ -1463,6 +1537,47 @@ class ScanController:
         # 회차로 나눠 지우기(2.11.0) — 기다리는 작업을 때가 되면 이어 돌린다(시작할 때 한 번, 다시 올릴 작업이 있는지도 본다)
         self._finddel_thread = threading.Thread(target=self._finddel_loop, name="find-del-clock", daemon=True)
         self._finddel_thread.start()
+        # 마운트 속도(2.21.0) — 기본 경로(mount_bases)의 마운트를 재고 주기마다 다시 재서 평균을 낸다(mountspeed.db 한 곳)
+        self.mountspeed = msmod.MountSpeed(self.data_dir, settings=lambda: self.settings, busy=self._mspeed_busy,
+                                           notify=self._mspeed_notify, log=self._log)
+        self._mspeed_thread = threading.Thread(target=self._mspeed_loop, name="mount-speed-clock", daemon=True)
+        self._mspeed_thread.start()
+
+    # ----- 마운트 속도(2.21.0) -----
+    def _mspeed_busy(self) -> Optional[str]:
+        """예약 측정을 건너뛸 까닭(없으면 None) — 측정이 작업을 늦추지 않게, 작업의 부하가 평균에 섞이지 않게."""
+        if self.running_ids():
+            return "scan"
+        try:
+            if self.contentcheck.working():
+                return "check"
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if self.finddel.working():
+                return "delete"
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def _mspeed_notify(self, payload: dict) -> None:
+        """느려짐·회복 · 끊김·다시 연결됨(2.21.1) 알림 — 설정 → 알림의 웹훅·메일(스캔 알림과 같은 받는 곳)."""
+        from . import notify as notifymod
+        payload = dict(payload, hostname=socket.gethostname())
+        webhook = self.settings.get("notify_webhook", "")
+        if webhook:
+            notifymod.send(webhook, dict(payload, text="[isilon_usage] " + payload.get("text", "")))
+        if self.settings.get("notify_email"):
+            kind = "마운트 연결" if payload.get("event") in ("mount_speed_down", "mount_speed_up") else "마운트 속도"
+            notifymod.send_email(self.settings, "[isilon_usage] %s: %s" % (kind, payload.get("text", "")[:120]),
+                                 payload.get("text", "") + "\n\n서버: %s" % payload["hostname"])
+
+    def _mspeed_loop(self) -> None:
+        while not self._rate_stop.wait(15.0):
+            try:
+                self.mountspeed.tick()
+            except Exception as e:  # noqa: BLE001 — 한 번의 오류가 이 스레드를 끝내지 않게
+                self._log("[mount-speed] 예약 확인 오류: %s: %s" % (type(e).__name__, e))
 
     def _storage_cfg_key(self) -> str:
         s = self.settings
@@ -2048,6 +2163,16 @@ class ScanController:
             _xe = exclmod.validate(new.get("scan_exclude"))
             if _xe:
                 return {"ok": False, "_status": 400, "reason": _xe}
+        if "mount_speed" in new:           # 마운트 속도(2.21.0) — 일부 키만 보내도 나머지는 지금 값 그대로
+            _mse = msmod.validate_settings(new.get("mount_speed"))
+            if _mse:
+                return {"ok": False, "_status": 400, "reason": _mse}
+            new["mount_speed"] = dict(msmod.normalize_settings(self.settings.get("mount_speed")), **new["mount_speed"])
+        if "weekly_report" in new:         # 주간 사용량 보고(2.24.0) — 일부 키만 보내도 나머지는 지금 값 그대로
+            _wre = wrmod.validate_settings(new.get("weekly_report"))
+            if _wre:
+                return {"ok": False, "_status": 400, "reason": _wre}
+            new["weekly_report"] = dict(wrmod.normalize_settings(self.settings.get("weekly_report")), **new["weekly_report"])
         if "node_mounts" in new:           # 분산 마운트 목록 검사(전체 경로만)
             _me = mountsmod.validate(new.get("node_mounts"))
             if _me:
@@ -2066,6 +2191,11 @@ class ScanController:
                 return {"ok": False, "_status": 400, "reason": "%s 는 참/거짓이어야 합니다" % _k}
         if "find_mode" in new and new.get("find_mode") not in ("exact", "contains"):
             return {"ok": False, "_status": 400, "reason": "find_mode 는 exact 또는 contains 여야 합니다"}
+        if "find_older_days" in new:        # 기본 찾기의 'N일보다 오래된'(2.23.0) — 0 = 기간 없음
+            _od = new.get("find_older_days")
+            if not (isinstance(_od, int) and not isinstance(_od, bool) and 0 <= _od <= findmod.REL_DAYS_MAX):
+                return {"ok": False, "_status": 400,
+                        "reason": "기본 찾기의 날수는 0~%d 사이의 정수로 적어 주세요(0 = 기간 없음)" % findmod.REL_DAYS_MAX}
         find_dir_note = None
         if "find_dir" in new:              # 찾은 목록 저장 폴더: 절대 경로 + 실제로 쓸 수 있는지
             _fd = new.get("find_dir")
@@ -2308,6 +2438,9 @@ class ScanController:
     def path_allowed(self, path: str):
         # realpath 로 심볼릭 링크를 해소해 비교한다(어휘적 commonpath 만 쓰면 허용 마운트
         # 안의 심볼릭 링크로 경계를 벗어날 수 있다 — 보안 감사 지적, 2026-06-27).
+        ok_, why_ = mountsmod.responds(path)    # 멈춘 NFS 에서 끝없이 기다리지 않게(2.24.1)
+        if not ok_:
+            return False, why_
         if not all(os.path.isdir(v) for v in self._path_views(path)):
             return False, "디렉터리가 아니거나 접근할 수 없습니다."
         if self.mount_bases and not self._under_bases(path):
@@ -2334,6 +2467,9 @@ class ScanController:
         반환: (ok, err_dict_or_None). err_dict 는 그대로 응답으로 보낼 수 있다.
         """
         ap = os.path.abspath(path)
+        ok_, why_ = mountsmod.responds(ap)      # 멈춘 NFS 에서 끝없이 기다리지 않게(2.24.1)
+        if not ok_:
+            return False, {"ok": False, "reason": why_, "unresponsive": True}
         if not os.path.isdir(ap):
             return False, {"ok": False,
                            "reason": "디렉터리가 아니거나 접근할 수 없습니다."}
@@ -2619,8 +2755,11 @@ class ScanController:
         from . import systune as sysmod
         if not scan_root:
             scan_root = self.mount_bases[0] if self.mount_bases else None
+        why = None
+        if scan_root:   # 대상이 답하지 않으면 경로를 풀지(realpath) 않는다 — 멈춘 NFS 에서 끝없이 기다렸다(2.24.1, 실측 130초)
+            _ok, why = mountsmod.responds(scan_root)
         try:
-            return sysmod.check(scan_root=scan_root, data_dir=self.data_dir)
+            return sysmod.check(scan_root=scan_root, data_dir=self.data_dir, unresponsive=why)
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": "점검 오류: %s" % exc}
 
@@ -2835,6 +2974,12 @@ class ScanController:
     def start_scan(self, path: str, **kw) -> dict:
         """새 스캔을 시작한다. '중복 검사 → 등록 → 실행' 을 한 임계 구역에서 처리해, 동시 요청이
         같은 루트를 두 번 등록하지 못하게 한다(같은 루트가 이미 스캔 중이면 거부)."""
+        # 경로가 답하는지 잠금 '밖'에서 먼저(2.24.1 — 실제 NFS 에서 잼): 예전엔 잠금을 쥔 채 isdir 에서 멈춰, NFS 서버가
+        # 멈춘 경로 하나 때문에 건강한 다른 경로의 스캔(예약 · 포탈 · 반복)까지 서버가 돌아올 때까지 시작하지 못했다.
+        ok_, why_ = mountsmod.responds(os.path.abspath(path))
+        if not ok_:
+            self._log("scan start refused: " + why_)
+            return {"ok": False, "reason": why_, "unresponsive": True}
         with self._start_lock:
             return self._start_scan_locked(path, **kw)
 
@@ -2853,9 +2998,12 @@ class ScanController:
         find_arg = find
         find_from_settings = False
         if find is None:
-            if self.settings.get("find_auto") and self.settings.get("find_patterns"):
-                find = {"patterns": self.settings.get("find_patterns"),
+            _od = int(self.settings.get("find_older_days") or 0)
+            if self.settings.get("find_auto") and (self.settings.get("find_patterns") or _od):
+                find = {"patterns": self.settings.get("find_patterns") or [],
                         "case": self.settings.get("find_case", True), "mode": self.settings.get("find_mode")}
+                if _od:                     # 'N일보다 오래된'(2.23.0) — 이 스캔을 시작하는 지금부터 센다(반복은 회차마다 다시)
+                    find["period"] = {"basis": "m", "older_days": _od}
                 if self.settings.get("find_count_only"):     # 예약·포털·반복 스캔의 기본 찾기도 목록 없이 수·용량만(2.7.0)
                     find["list"] = False
                 find_from_settings = True
@@ -4210,11 +4358,15 @@ class ScanController:
                 pscanmod.write_run_db(db_path, path, res, size_mode=size_mode,
                                       started=started, run_id=run_id)
                 fs_total = fs_used = fs_free = 0
-                try:
-                    v = os.statvfs(path)
-                    fs_total = v.f_blocks * v.f_frsize
-                    fs_free = v.f_bavail * v.f_frsize
-                    fs_used = fs_total - (v.f_bfree * v.f_frsize)
+                try:   # 제한 시간 안에(2.24.1 — 실제 NFS 에서 잼): 서버가 멈춘 채 '중지'하면 워커는 끝났는데 여기서 서버가
+                    # 돌아올 때까지 기다려, 화면에는 계속 '진행 중'으로 남았다. 답하지 않으면 이번엔 적지 않는다(예측은 앞선 값을 쓴다).
+                    _vd, v = mountsmod.timed_call(lambda: os.statvfs(path), key="statvfs:" + path)
+                    if _vd:
+                        fs_total = v.f_blocks * v.f_frsize
+                        fs_free = v.f_bavail * v.f_frsize
+                        fs_used = fs_total - (v.f_bfree * v.f_frsize)
+                    else:
+                        self._log("pscan #%d: %s — 파일시스템 사용량은 이번에 적지 않습니다" % (scan_id, mountsmod.unresponsive_text(path)))
                 except OSError:
                     pass
                 # 워커 실패(예외)가 있으면 부분 집계 → 'error' 로 끝낸다(0바이트 성공으로 합치지 않음)
@@ -4256,6 +4408,7 @@ class ScanController:
                                    error_dirs=int(res.get("error_count", 0)),
                                    fs_total_bytes=fs_total, fs_used_bytes=fs_used,
                                    fs_free_bytes=fs_free, finished_at=time.time(),
+                                   fs_at=(time.time() if fs_total > 0 else None),   # 잰 시각(용량 예측 — 2.24.0)
                                    active_elapsed=float(res.get("active_secs") or 0),
                                    excluded_dirs=int(res.get("excluded_dirs") or 0))
                 c.commit(); c.close()
@@ -4433,6 +4586,92 @@ class ScanController:
             why = None
         return {"on": why is None, "to": to, "why": why}
 
+    # ----- 주간 사용량 보고 메일(2.24.0) -----
+    def weekly_report_status(self) -> dict:
+        """설정 · 다음에 보낼 때 · 지난 기록 · 지금 보낼 수 없는 까닭(화면이 그대로 보인다)."""
+        cfg = wrmod.normalize_settings(self.settings.get("weekly_report"))
+        st = wrmod.load_state(self.data_dir)
+        now = time.time()
+        return {"ok": True, "cfg": cfg, "state": st, "next_run": wrmod.next_run(cfg, self._wr_effective(st), now), "now": now,
+                "to": wrmod.recipients(self.settings, cfg), "why": wrmod.cannot_send(self.settings, cfg),
+                "busy": bool(getattr(self, "_wr_busy", False))}
+
+    def weekly_report_build(self) -> dict:
+        mconn = dbmod.connect(mgrmod.manager_db_path(self.data_dir))
+        try:
+            return wrmod.collect(self.data_dir, mconn, dict(self.settings))
+        finally:
+            mconn.close()
+
+    def _wr_effective(self, st: dict) -> dict:
+        """기록 + 메모리의 마지막 예약 시각(기록을 못 쓴 경우) — 예약 판단은 이것으로."""
+        return dict(st, last_run=max(wrmod.last_run_of(st), self._wr_mem_last_run))
+
+    def _wr_state_update(self, upd: dict) -> bool:
+        """기록 파일을 읽고 고쳐 쓴다(하나씩) — 예약 슬롯 기록과 보내기 결과 기록이 서로의 값을 덮지 않게."""
+        with self._wr_state_lock:
+            st = wrmod.load_state(self.data_dir)
+            st.update(upd)
+            return wrmod.save_state(self.data_dir, st)
+
+    def weekly_report_send(self, *, scheduled: bool = False, ip: str = "", _locked: bool = False) -> dict:
+        """보고를 만들어 보낸다(한 번에 하나). scheduled 면 '지난 기록'(last_*)에, 아니면 '지금 보내기 기록'(manual_*)에 남긴다."""
+        lk = self._wr_lock
+        if not _locked and not lk.acquire(False):
+            return {"ok": False, "why": "보고를 이미 만들고 있습니다 — 잠시 뒤에 다시 해 주세요."}
+        self._wr_busy = True
+        try:
+            settings = dict(self.settings)
+            try:
+                rep = self.weekly_report_build()
+                res = wrmod.send(settings, rep)
+            except Exception as e:  # noqa: BLE001 — 보고 하나의 실패가 예약 루프를 멈추지 않게
+                res = {"ok": False, "to": 0, "why": "보고를 만들지 못했습니다: %s" % str(e)[:200]}
+            key = "last" if scheduled else "manual"
+            self._wr_state_update({key + "_at": time.time(), key + "_ok": bool(res.get("ok")), key + "_why": res.get("why"),
+                                   key + "_to": int(res.get("to") or 0), key + "_note": res.get("note") or ""})
+            self._finddel_audit("weekly_report_mail", bool(res.get("ok")), detail="%s · 받는 사람 %d명%s" % (
+                "예약" if scheduled else "지금 보내기", int(res.get("to") or 0),
+                (" · " + res["why"]) if res.get("why") else ""), ip=ip)
+            self._log("weekly report %s: %s (%d)" % ("scheduled" if scheduled else "manual",
+                                                    "ok" if res.get("ok") else res.get("why"), int(res.get("to") or 0)))
+            return res
+        finally:
+            self._wr_busy = False
+            lk.release()
+
+    def _check_weekly_report(self, now: float) -> None:
+        """예약 루프(20초)에서 — 정한 요일 · 시각이 지났고 이번 슬롯을 보내지 않았으면 보낸다(따로 도는 스레드에서)."""
+        cfg = wrmod.normalize_settings(self.settings.get("weekly_report"))
+        if not cfg["on"]:
+            return
+        st0 = wrmod.load_state(self.data_dir)
+        if not wrmod.due(cfg, self._wr_effective(st0), now):
+            return
+        # '지금 보내기'가 도는 중이면 이번 확인은 넘긴다 — 슬롯을 기록하지 않으므로 다음 확인(20초 뒤)에 보낸다.
+        # (예전에는 슬롯을 먼저 기록한 뒤 스레드가 잠금을 못 얻어 그 주의 보고가 아무 기록 없이 사라졌다 — 2.24.0 리뷰)
+        if not self._wr_lock.acquire(False):
+            return
+        handed = False          # 잠금을 보내기 스레드에 넘겼는가(넘겼으면 그 스레드가 푼다)
+        prev_mem = self._wr_mem_last_run
+        try:
+            # 보내기 전에 이번 슬롯을 기록한다 — 메일이 실패해도 20초마다 다시 보내지 않는다(실패는 기록 · 화면에 남는다).
+            # 기록 파일을 못 써도 메모리에 남겨 다시 보내지 않는다(다시 시작하면 그 슬롯을 한 번 더 보낼 수 있다)
+            self._wr_mem_last_run = now
+            if not self._wr_state_update({"last_run": now}):
+                self._log("weekly report: 기록 파일(%s)을 쓰지 못했습니다 — 이번 슬롯은 메모리에만 남깁니다" % wrmod.STATE_FILE)
+            try:
+                threading.Thread(target=self.weekly_report_send, kwargs={"scheduled": True, "_locked": True},
+                                 name="weekly-report", daemon=True).start()
+                handed = True
+            except Exception as e:  # noqa: BLE001 — 스레드를 못 띄웠으면 슬롯 기록을 되돌린다(다음 확인에 다시 — 리뷰)
+                self._wr_mem_last_run = prev_mem
+                self._wr_state_update({"last_run": wrmod.last_run_of(st0)})
+                self._log("weekly report: 보내기 스레드를 시작하지 못했습니다(다음 확인에 다시): %s: %s" % (type(e).__name__, e))
+        finally:
+            if not handed:
+                self._wr_lock.release()
+
     FIND_NOTICE_NAMES = 20       # 알림에 이름별로 적는 수(많이 찾은 순) — 나머지는 '그 밖에 N개 이름'으로
 
     def _find_notice(self, row):
@@ -4459,7 +4698,7 @@ class ScanController:
         names = [{"name": findmod.pattern_label(pats[i]), "n": int(n[i]) if i < len(n) else 0,
                   "bytes": nb[i] if nb is not None else None} for i in order[:self.FIND_NOTICE_NAMES]]
         cond = findmod.spec_text({"patterns": pats, "period": fi.get("period"), "list": not fi.get("count_only"),
-                                  "exclude": fi.get("exclude")})
+                                  "exclude": fi.get("exclude"), "size": fi.get("size"), "owner": fi.get("owner")})
         total, nbytes, complete = int(fi.get("total") or 0), int(fi.get("bytes") or 0), bool(fi.get("complete"))
         return {"condition": cond, "total": total, "bytes": nbytes,
                 "text": "찾은 파일 %s개(%s%s) · %s" % ("{:,}".format(total), _human_bytes(nbytes),
@@ -5074,6 +5313,10 @@ class ScanController:
                 self._check_pause_watch(time.time())
             except Exception:
                 pass
+            try:
+                self._check_weekly_report(time.time())   # 주간 사용량 보고(2.24.0)
+            except Exception:
+                pass
 
     def _check_schedules(self) -> None:
         schedules = self.settings.get("schedules", [])
@@ -5668,7 +5911,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/scans":
                 ctrl = self.controller
                 overall = overall_live(mconn, self.data_dir, ctrl.finddel if ctrl else None,
-                                       ctrl.contentcheck if ctrl else None)
+                                       ctrl.contentcheck if ctrl else None, ctrl.mountspeed if ctrl else None)
                 _scans_with_partial(overall["roots"], ctrl, key="scan_id")
                 self._send_json({
                     "ok": True,
@@ -5696,6 +5939,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
             if path.startswith("/api/check/"):    # 내용 점검(2.14.0) 읽기 — 상태·기록·결과·의심 파일 목록·내려받기
                 self._check_api(path, qs)
+                return
+
+            if path == "/api/mountspeed" or path.startswith("/api/mountspeed/"):   # 마운트 속도(2.21.0) 읽기
+                self._mspeed_api(path, qs)
                 return
 
             if path == "/api/mountstats":   # 고른 스캔의 분산 마운트별 처리량(없으면 null)
@@ -5885,7 +6132,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 # 지정 경로 밖도 비밀번호(2.20.3) · 확인창(2.20.4) 없이 연다(사용자 요청). 예전엔 밖이면 'outside_base' 를
                 # 돌려줘 확인을 받고 confirm=1 로 다시 불렀고, 확인 전에는 '위로'가 지정 경로에서 멈췄다 — 이제 그대로 올라간다.
                 # (confirm 인자는 예전 화면과 맞추려고 받기만 한다.) 탐색은 디렉터리 이름만 나열한다 — 파일 내용은 읽지 않는다.
-                self._send_json(browse_dir(qpath))
+                # 제한 시간 안에(2.24.1) — 멈춘 NFS 를 열면 요청이 서버가 돌아올 때까지(실측 250초) 끝나지 않았다.
+                _bp = os.path.abspath(qpath or "/")
+                _done, _res = mountsmod.timed_call(lambda: browse_dir(qpath), key="browse:" + _bp)
+                self._send_json(_res if _done else {"ok": False, "path": _bp, "reason": mountsmod.unresponsive_text(_bp),
+                                                    "unresponsive": True})
                 return
 
             if path == "/api/status":
@@ -6198,6 +6449,30 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
 
+            if path in ("/api/report/weekly", "/api/report/weekly/xlsx") and self.controller is None:
+                self._send_json({"ok": False, "reason": "이 서버는 웹 스캔/설정이 비활성입니다."})
+                return
+
+            if path == "/api/report/weekly":       # 주간 사용량 보고(2.24.0) — 상태, ?preview=1 이면 지금 보낼 글까지
+                out = self.controller.weekly_report_status()
+                if (qs.get("preview") or [""])[0] in ("1", "true"):
+                    rep = self.controller.weekly_report_build()
+                    out.update(subject=wrmod.subject(rep), text=wrmod.text(rep), report=rep)
+                self._send_json(out)
+                return
+
+            if path == "/api/report/weekly/xlsx":  # 지금 보낼 엑셀(메일에 붙이는 것과 같은 파일)
+                rep = self.controller.weekly_report_build()
+                data = wrmod.xlsx_bytes(rep)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % wrmod.file_name(rep))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
             if path == "/api/forecast":
                 # 용량 소진 예측: 같은 루트의 완료 스캔 이력으로 선형 추세 계산
                 scan_id, row = self._resolve_scan_db(mconn, self._query_int(qs, "scan"))
@@ -6214,12 +6489,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "reason": "no_runs"})
                     return
                 # 같은 크기 기준(apparent/disk)의 직전 완료 스캔과 비교(29회차 점검: 기준이 다르면 엉뚱한 증가)
-                prev = mconn.execute(
-                    """SELECT id FROM scans WHERE root_path=? AND id<? AND status='done'
-                       AND COALESCE(size_mode,'')=COALESCE(?,'')
-                       AND COALESCE(opt_max_depth,0)=COALESCE(?,0)
-                       ORDER BY id DESC LIMIT 1""",
-                    (row["root_path"], scan_id, row["size_mode"], dict(row).get("opt_max_depth"))).fetchone()
+                prev = prev_done_scan(mconn, dict(row, id=scan_id))
                 if not prev:
                     self._send_json({"ok": True, "has_base": False,
                                      "reason": "비교할 이전 완료 스캔이 없습니다."})
@@ -6234,18 +6504,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         return
                     self._send_json(d)
                     return
-                rows = d["rows"]
-                out = {
-                    "ok": True, "has_base": True,
-                    "base_scan": d["base"], "target_scan": d["target"],
-                    "total_delta": d["total_delta"],
-                    "growers": [r for r in rows if r["delta"] > 0][:limit],
-                    "shrinkers": [r for r in rows if r["delta"] < 0][:limit],
-                    "added": [r for r in rows if r["base_bytes"] == 0
-                              and r["target_bytes"] > 0][:limit],
-                    "removed": [r for r in rows if r["target_bytes"] == 0
-                                and r["base_bytes"] > 0][:limit],
-                }
+                out = {"ok": True, "has_base": True,
+                       "base_scan": d["base"], "target_scan": d["target"],
+                       "total_delta": d["total_delta"]}
+                out.update(split_changes(d["rows"], limit))
                 self._send_json(out)
                 return
 
@@ -6390,6 +6652,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "reason": "확인할 스캔 경로(절대 경로)를 주세요."}, status=400)
                 return
             _tp = os.path.abspath(_tp)
+            _ok_t, _why_t = mountsmod.responds(_tp)   # 멈춘 NFS 에서 끝없이 기다리지 않게(2.24.1)
+            if not _ok_t:
+                self._send_json({"ok": False, "reason": _why_t, "path": _tp, "unresponsive": True})
+                return
             if not os.path.isdir(_tp):      # 스캔 시작과 같은 검사(지정 경로 밖도 스캔할 수 있으므로 여기서 막지 않는다)
                 self._send_json({"ok": False, "reason": "디렉터리가 아니거나 접근할 수 없습니다.", "path": _tp}, status=400)
                 return
@@ -6409,6 +6675,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             "finished_at": r.get("finished_at"), "total": fi["total"],
                             "complete": fi["complete"], "patterns": fi["patterns"],
                             "period": fi.get("period"), "period_only": bool(fi.get("period_only")),
+                            "size": fi.get("size"), "owner": fi.get("owner"), "cond_text": fi.get("cond_text") or "",
                             "exclude": list(fi.get("exclude") or [])})
             out.sort(key=lambda x: -int(x["scan_id"]))
             self._send_json({"ok": True, "scans": out})
@@ -6552,6 +6819,42 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_plan(plan)
             return
         self._send_json({"ok": False, "reason": "unknown_endpoint"}, status=404)
+
+    def _mspeed_api(self, path: str, qs: dict) -> None:
+        """마운트 속도(2.21.0) 읽기 — 요약(표)·한 마운트의 추이와 최근 측정·CSV. 읽기 화면이라 로그인 없이."""
+        ctl = self.controller
+        if ctl is None:
+            self._send_json({"ok": False, "reason": "이 서버는 웹 작업이 꺼져 있습니다."}, status=403)
+            return
+        ms = ctl.mountspeed
+        mpath = (qs.get("path", [""])[0] or "").strip() or None
+        if path == "/api/mountspeed":
+            self._send_json(ms.summary())
+            return
+        if mpath is not None and mpath not in ms.targets():
+            self._send_json({"ok": False, "reason": "측정 대상이 아닌 경로입니다."}, status=404)
+            return
+        if path == "/api/mountspeed/series":
+            metric = qs.get("metric", ["rd"])[0]
+            if metric not in msmod.METRICS or mpath is None:
+                self._send_json({"ok": False, "reason": "path · metric(lat/ls/wr/rd)이 필요합니다."}, status=400)
+                return
+            days = self._query_int(qs, "days") or 7
+            days = days if days in (1, 7, 30) else 7
+            out = ms.series(mpath, metric, days)
+            out["recent"] = ms.recent(mpath, 12)
+            self._send_json(out)
+            return
+        if path == "/api/mountspeed/export":
+            data = ms.csv(mpath)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", 'attachment; filename="mount_speed.csv"')
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self._send_json({"ok": False, "reason": "알 수 없는 요청"}, status=404)
 
     def _check_api(self, path: str, qs: dict) -> None:
         """내용 점검(2.14.0) 읽기. 읽기 화면의 일부라 파일 찾기 결과와 같이 로그인 없이 본다(시작·이어 하기·지우기만 로그인)."""
@@ -6739,7 +7042,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         # 전부(기본 200개 제한이면 동기화 사이에 200개 넘게 끝난 스캔이 복제에서 영영 빠졌다 — 37회차 점검)
         scans = mgrmod.list_scans(mconn, limit=-1)
         overall = overall_live(mconn, self.data_dir, self.controller.finddel if self.controller else None,
-                               self.controller.contentcheck if self.controller else None)
+                               self.controller.contentcheck if self.controller else None,
+                               self.controller.mountspeed if self.controller else None, forecast=True)
         # 반복(완료 후 자동 재시작) 중인 루트를 표시해 포탈도 '반복 동작 중'을 알 수 있게 한다.
         if self.controller:
             _ar = set(self.controller.auto_restart_ids())
@@ -6988,6 +7292,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(result, status=_st or (200 if result.get("ok") else 400))
                 return
 
+            if path == "/api/mountspeed/run":          # 마운트 속도(2.21.0) — 지금 측정(한 번에 한 회차)
+                _ps = body.get("paths")
+                res = self.controller.mountspeed.start(
+                    "manual", [p for p in _ps if isinstance(p, str)] if isinstance(_ps, list) else None)
+                _st = res.pop("_status", None)
+                self._send_json(res, status=_st or 200)
+                return
+
             if path.startswith("/api/check/"):         # 내용 점검(2.14.0) — 시작·멈춤·이어 하기·그만두기·기록 지우기
                 _op = path[len("/api/check/"):]
                 _ip = self.client_address[0] if self.client_address else ""
@@ -7216,6 +7528,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 result = self.controller.update_settings(body.get("settings") or body)
                 self._send_json(result, status=200 if result.get("ok") else int(result.pop("_status", 403)))
+                return
+
+            if path == "/api/report/weekly/send":  # 주간 사용량 보고를 지금 보내기(2.24.0 — 예약 기록은 바꾸지 않는다)
+                res = self.controller.weekly_report_send(scheduled=False, ip=self.client_address[0])
+                self._send_json(res, status=200)
                 return
 
             if path == "/api/schedules/stagger":

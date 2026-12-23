@@ -200,7 +200,12 @@ def check_a_export() -> None:
                 seq += rows
             assert seq == body
         g = _export(fdir, root, out, "rmlist", pack="gz")
-        assert gzip.open(g, "rb").read() == raw.replace(lines[5], gzip.open(g, "rb").read().split(b"\n")[5])   # 만든 때 줄만 다를 수 있다
+        # 만든 때 줄만 다를 수 있다 — 줄 번호가 아니라 내용으로 찾는다(#scope= 가 더해진 뒤 5번째 줄이 아니게 되어, 두 내보내기가
+        # 다른 초에 만들어지면 실패하던 시험이었다 — 느린 CI 에서 가끔, 2.24.0 에 고침)
+        gzb = gzip.open(g, "rb").read()
+        mi = [i for i, x in enumerate(lines) if x.startswith("# 만든 때 ".encode("utf-8"))]
+        assert len(mi) == 1 and gzb.split(b"\n")[mi[0]].startswith("# 만든 때 ".encode("utf-8")), mi
+        assert gzb == raw.replace(lines[mi[0]], gzb.split(b"\n")[mi[0]])
         # 경로 앞부분 바꾸기 — 머리말의 범위도 바뀐 값
         px = _export(fdir, root, out, "rmlist", name="px_rmlist.tsv", prefix="/ifs/data/proj")
         pl = open(px, "rb").read().split(b"\n")

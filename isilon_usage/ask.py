@@ -444,12 +444,19 @@ def _h_forecast(q, data):
     parts = [f"증가 추세 **{'+' if g >= 0 else '−'}{fmt_bytes(abs(g))}/일** "
              f"({fc.get('points')}회 스캔 기준)"]
     facts = {"증가_per_day": fmt_bytes(g)}
-    if fc.get("days_to_90pct") is not None:
-        parts.append(f"FS 90% 도달까지 약 **{round(fc['days_to_90pct'])}일**")
-        facts["90%까지_일"] = round(fc["days_to_90pct"])
-    if fc.get("days_to_full") is not None:
-        parts.append(f"가득 차기까지 약 **{round(fc['days_to_full'])}일**")
-        facts["full까지_일"] = round(fc["days_to_full"])
+    # 0 일 = 잰 값으로 이미 넘음, 또는 추세로 센 날이 지남 — '약 0일'로 적지 않는다(화면 '분석 리포트'와 같은 말, 2.24.0 리뷰)
+    for k, now_k, name, fk in (("days_to_90pct", "over90_now", "FS 90% 도달", "90%까지_일"),
+                               ("days_to_full", "full_now", "가득 차기", "full까지_일")):
+        d = fc.get(k)
+        if d is None:
+            continue
+        if d <= 0:
+            word = "이미 넘음" if fc.get(now_k) else "예상일 지남(다시 스캔하면 확인됩니다)"
+            parts.append(f"{'FS 90%' if k == 'days_to_90pct' else '가득 참'}: **{word}**")
+            facts[fk] = word          # (0 은 '오늘'로 읽힐 수 있어 말로 — 리뷰)
+        else:
+            parts.append(f"{name}까지 약 **{round(d)}일**")
+            facts[fk] = round(d)
     return {"answer": " · ".join(parts) + ".", "facts": facts}
 
 

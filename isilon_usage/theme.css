@@ -73,6 +73,7 @@ header#topbar{ position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap;
 .controls{ display:flex; gap:10px; align-items:center; font-size:13px; color:var(--muted); }
 .controls label{ display:inline-flex; align-items:center; gap:6px; min-height:36px; }
 #iuLangBtn{ min-height:36px; }
+#ckFormCard[open] .ck-closed-hint{ display:none; }   /* 내용 점검 — 접혀 있을 때만 ‘누르면 펼칩니다’(2.20.5) */
 
 /* ── 하위 탭 ── */
 #subnav{ display:flex; flex-wrap:wrap; gap:4px 24px; margin:16px 32px 0; max-width:1380px; border-bottom:1px solid var(--line); }
@@ -377,3 +378,48 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
 /* 데스크톱 폭에서도 긴 경로(띄어쓰기 없는 문자열) 표가 페이지 전체를 옆으로 밀지 않게 — 예전엔 900px 이하에만
    적용돼 1280px 에서 긴 루트 경로가 있으면 홈·탐색이 가로로 밀렸다(2026-11 리뷰). 카드 안에 떠 있는 팝업은 없다. */
 .card{ overflow-x:auto; }
+/* 마운트 속도(2.21.0) — 엣지 '도구 → 마운트 속도' · 포탈 '비교'의 법인별 마운트 속도(같은 표 모양) */
+.ms-row{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.ms-col{ display:flex; flex-direction:column; gap:8px; }
+.ms-chips{ display:flex; gap:6px; flex-wrap:wrap; }
+.ms-alert{ background:var(--danger-weak); border:1px solid var(--danger); color:var(--danger); border-radius:var(--radius); padding:12px 16px; margin-bottom:16px; display:flex; flex-direction:column; gap:4px; }
+.ms-alert span{ color:var(--text); }
+.ms-tab{ width:100%; }
+.ms-tab td{ vertical-align:top; }
+.ms-tab tbody tr[data-mspath], .ms-tab tbody tr[data-pmsel]{ cursor:pointer; }
+.ms-tab tbody tr.on{ background:var(--panel2); box-shadow:inset 3px 0 0 var(--focus); }
+.ms-big{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+.ms-nw{ white-space:nowrap; }
+.ms-u{ margin-left:4px; font-size:12px; color:var(--muted); }
+.ms-avg{ font-size:12px; color:var(--muted); margin-top:2px; font-variant-numeric:tabular-nums; }
+.ms-bad{ color:var(--danger); }
+.ms-kpis{ margin-top:14px; }
+.ms-sum{ cursor:pointer; font-weight:600; font-size:16px; }
+.ms-opt{ display:grid; grid-template-columns:120px 1fr; gap:12px; padding:12px 0; border-top:1px solid var(--line); }
+.ms-k{ font-weight:600; padding-top:4px; }
+.ms-chk{ display:flex; gap:8px; align-items:flex-start; }
+.ms-chk input[type=checkbox]{ margin-top:4px; }
+.ms-warn{ border-left:3px solid var(--line-strong); padding:6px 10px; font-size:13px; color:var(--muted); background:var(--panel2); }
+.pm-bar{ position:relative; height:10px; background:var(--panel2); border-radius:5px; min-width:120px; }
+.pm-bar > i{ position:absolute; left:0; top:0; bottom:0; border-radius:5px; background:var(--focus); }
+.pm-bar > b{ position:absolute; top:-3px; bottom:-3px; width:2px; background:var(--text); }
+@media (max-width: 720px){
+  .ms-opt{ grid-template-columns:1fr; gap:6px; }
+  .ms-tab thead{ display:none; }
+  .ms-tab tbody tr{ display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; padding:12px 0; border-bottom:1px solid var(--line); }
+  .ms-tab tbody td{ border:0; padding:0; }
+  .ms-tab tbody td:first-child{ grid-column:1 / -1; }
+  .ms-tab tbody tr.on{ padding-left:10px; }
+  .ms-kpis{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
+  .ms-kpis .kpi{ padding:12px 14px; }
+  .ms-kpis .kpi .kv2{ font-size:26px; }
+  .ms-tab tbody td[data-l]::before{ content:attr(data-l); display:block; font-size:12px; color:var(--muted); }
+}
+.ms-tab tr.pm-grp td{ background:var(--panel2); font-weight:600; }
+@media (max-width: 720px){
+  .ms-tab tbody tr.pm-grp{ display:block; padding:8px 0; }
+  .ms-tab tbody tr.pm-grp td{ display:inline; }
+  .ms-tab tbody tr[data-pmsel]{ padding-left:12px; }
+  .ms-tab tbody td.pm-barcell{ grid-column:1 / -1; width:auto !important; }
+  .ms-tab tbody td.num{ text-align:left; }
+}

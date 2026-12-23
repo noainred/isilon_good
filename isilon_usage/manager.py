@@ -147,6 +147,8 @@ def init_manager(data_dir: str) -> str:
         dbmod.ensure_column(conn, "scans", "paused_by", "TEXT")
         # 마운트 출처(포탈이 같은 파일시스템 식별 — 크기만 같은 다른 볼륨을 하나로 합치지 않게)
         dbmod.ensure_column(conn, "scans", "fs_source", "TEXT")
+        # 파일시스템 사용량(fs_*)을 잰 시각(2.24.0) — 용량 예측이 '지금부터' 날수를 셀 기준. 재개한 스캔은 시작 시각이 아니다
+        dbmod.ensure_column(conn, "scans", "fs_at", "REAL")
         # 모든 세션의 '활성' 작업 시간(일시정지 갭 제외) — 남은 시간 추정이 쉬던 시간까지 경과로 치지 않게
         dbmod.ensure_column(conn, "scans", "active_elapsed", "REAL")
         dbmod.ensure_column(conn, "scans", "sizing_from_active", "REAL")
@@ -551,7 +553,9 @@ def find_info(s) -> Optional[dict]:
     """스캔 행(dict)의 파일 찾기 요약 — 화면·포털이 쓰는 단일 소스. 찾기를 하지 않은 스캔이면 None.
     {"patterns", "case", "mode", "dir", "n"(이름별 찾은 수), "total", "bytes", "parts", "err", "ok", "complete",
      "lost"(찾았지만 저장 오류로 목록에 남기지 못한 수),
-     "period"(기간 조건 {"basis", "start", "end"} 또는 None — 2.5.0), "period_only"(이름 없이 기간만으로 찾았는가),
+     "period"(기간 조건 {"basis", "start", "end"[, "rel"]} 또는 None — 2.5.0 · 상대 기간 2.23.0),
+     "period_only"(이름 없이 찾았는가 — 기간 · 크기 · 소유자만), "size"({"min", "max"} 또는 None — 2.23.0),
+     "owner"({"uids", "names"} 또는 None — 2.23.0), "cond_text"(이름 밖의 조건 한 줄),
      "count_only"(목록 없이 수·용량만 센 스캔인가 — 2.7.0), "exclude"(제외할 이름 목록 — 2.12.0, 없으면 빈 목록),
      "find_only"(찾기만 — 용량을 세지 않은 스캔인가, 2.19.0),
      "delete_after"(찾으면 바로 지우기로 시작했으면 {"at", "max", "result": {"state", "reason", "count", "at"} 또는 None},
@@ -580,7 +584,9 @@ def find_info(s) -> Optional[dict]:
             "dir": opt.get("dir") if isinstance(opt.get("dir"), str) else None,
             "n": n, "total": sum(n), "bytes": _i(st.get("bytes")), "parts": _i(st.get("parts")),
             "lost": max(0, _i(st.get("lost"))),
-            "period": _ff._period_of(spec), "period_only": _ff.period_only(spec),
+            # 기간 · 크기 · 소유자(2.23.0) — 없으면 None. 읽지 못한 조건도 None + cond_bad(찾을 때는 아무 파일도 고르지 않았다 — 2.24.0)
+            **_ff.shown_cond(spec), "period_only": _ff.period_only(spec),
+            "cond_text": _ff.extra_cond_text(spec)[3:],   # 이름 밖의 조건 한 줄(이 엣지의 시각 — 포탈 · 알림이 같은 글)
             "count_only": _ff.count_only(spec),     # 목록 없이 수·용량만 센 스캔(2.7.0)
             "exclude": excl,                        # 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다
             "find_only": bool(opt.get("only") is True),   # 찾기만(2.19.0) — 용량 · 폴더 집계 없이 파일만 찾았다
@@ -636,8 +642,16 @@ def fs_capacity(roots) -> tuple:
     같은 FS 판별: ① 마운트 출처(fs_source)가 같으면 ② 출처를 모르거나 다르면 전체 용량이 거의 같고(0.1% 또는
     4MiB 이내) 사용량도 비슷할 때(전체의 2% 이내). 엣지 홈·포탈(노드·전체)이 이 함수 하나를 쓴다(단일 소스) — 예전엔
     포탈은 최댓값, 엣지는 최근값이라 같은 노드가 5.6% / 5.4% 로 달랐다(24회차 점검)."""
+    clusters, _ = _fs_clusters(roots)
+    return sum(c["total"] for c in clusters), sum(c["used"] for c in clusters)
+
+
+def _fs_clusters(roots) -> tuple:
+    """fs_capacity 의 '같은 FS' 묶기 — (묶음 목록, 루트마다 묶음 번호(fs 값이 없으면 None)). 판별은 fs_capacity 설명대로."""
     clusters = []   # [{"total", "used", "ts", "srcs"}]
+    idx = []
     for rt in roots or []:
+        idx.append(None)
         if not isinstance(rt, dict):
             continue
         try:
@@ -657,13 +671,33 @@ def fs_capacity(roots) -> tuple:
             hit = next((c for c in clusters
                         if abs(c["total"] - ftot) <= tol_t and abs(c["used"] - fused) <= ftot * 0.02), None)
         if hit is None:
-            clusters.append({"total": ftot, "used": fused, "ts": ts, "srcs": {src} if src else set()})
+            hit = {"total": ftot, "used": fused, "ts": ts, "srcs": {src} if src else set()}
+            clusters.append(hit)
         else:
             if ts >= hit["ts"]:
                 hit.update(total=ftot, used=fused, ts=ts)
             if src:
                 hit["srcs"].add(src)
-    return sum(c["total"] for c in clusters), sum(c["used"] for c in clusters)
+        idx[-1] = next(i for i, c in enumerate(clusters) if c is hit)   # (같은 내용의 다른 묶음과 헷갈리지 않게 — 그 자신)
+    return clusters, idx
+
+
+def fs_count(roots, pred) -> int:
+    """pred 가 참인 파일시스템 수 — 같은 FS 를 쓰는 루트(바깥 · 안쪽 경로, 같은 볼륨의 옆 경로)는 하나로 센다(fs_capacity 와
+    같은 판별: 마운트 출처 → 크기 · 사용량). 묶음 안의 한 루트라도 pred 가 참이면 센다(늦게 찰 쪽보다 이른 쪽 — 경고용).
+    fs 값이 없는 루트는 따로 센다. 엣지 주간 보고 · 포탈 '용량 소진 예측'의 칩(90% 넘음 · 30일 안 · 90일 안)이 쓴다(2.24.0 —
+    안쪽 경로를 빼는 방식은 세 단계로 겹치거나 따로 마운트한 다른 FS 에서 틀렸다)."""
+    roots = list(roots or [])
+    _, idx = _fs_clusters(roots)
+    hit, solo = set(), 0
+    for rt, k in zip(roots, idx):
+        if not pred(rt):
+            continue
+        if k is None:
+            solo += 1
+        else:
+            hit.add(k)
+    return len(hit) + solo
 
 
 def active_elapsed(s: dict, now_ts: float) -> float:

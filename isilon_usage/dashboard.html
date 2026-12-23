@@ -83,6 +83,7 @@ header#topbar{ position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap;
 .controls{ display:flex; gap:10px; align-items:center; font-size:13px; color:var(--muted); }
 .controls label{ display:inline-flex; align-items:center; gap:6px; min-height:36px; }
 #iuLangBtn{ min-height:36px; }
+#ckFormCard[open] .ck-closed-hint{ display:none; }   /* 내용 점검 — 접혀 있을 때만 ‘누르면 펼칩니다’(2.20.5) */
 
 /* ── 하위 탭 ── */
 #subnav{ display:flex; flex-wrap:wrap; gap:4px 24px; margin:16px 32px 0; max-width:1380px; border-bottom:1px solid var(--line); }
@@ -387,6 +388,51 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
 /* 데스크톱 폭에서도 긴 경로(띄어쓰기 없는 문자열) 표가 페이지 전체를 옆으로 밀지 않게 — 예전엔 900px 이하에만
    적용돼 1280px 에서 긴 루트 경로가 있으면 홈·탐색이 가로로 밀렸다(2026-11 리뷰). 카드 안에 떠 있는 팝업은 없다. */
 .card{ overflow-x:auto; }
+/* 마운트 속도(2.21.0) — 엣지 '도구 → 마운트 속도' · 포탈 '비교'의 법인별 마운트 속도(같은 표 모양) */
+.ms-row{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.ms-col{ display:flex; flex-direction:column; gap:8px; }
+.ms-chips{ display:flex; gap:6px; flex-wrap:wrap; }
+.ms-alert{ background:var(--danger-weak); border:1px solid var(--danger); color:var(--danger); border-radius:var(--radius); padding:12px 16px; margin-bottom:16px; display:flex; flex-direction:column; gap:4px; }
+.ms-alert span{ color:var(--text); }
+.ms-tab{ width:100%; }
+.ms-tab td{ vertical-align:top; }
+.ms-tab tbody tr[data-mspath], .ms-tab tbody tr[data-pmsel]{ cursor:pointer; }
+.ms-tab tbody tr.on{ background:var(--panel2); box-shadow:inset 3px 0 0 var(--focus); }
+.ms-big{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+.ms-nw{ white-space:nowrap; }
+.ms-u{ margin-left:4px; font-size:12px; color:var(--muted); }
+.ms-avg{ font-size:12px; color:var(--muted); margin-top:2px; font-variant-numeric:tabular-nums; }
+.ms-bad{ color:var(--danger); }
+.ms-kpis{ margin-top:14px; }
+.ms-sum{ cursor:pointer; font-weight:600; font-size:16px; }
+.ms-opt{ display:grid; grid-template-columns:120px 1fr; gap:12px; padding:12px 0; border-top:1px solid var(--line); }
+.ms-k{ font-weight:600; padding-top:4px; }
+.ms-chk{ display:flex; gap:8px; align-items:flex-start; }
+.ms-chk input[type=checkbox]{ margin-top:4px; }
+.ms-warn{ border-left:3px solid var(--line-strong); padding:6px 10px; font-size:13px; color:var(--muted); background:var(--panel2); }
+.pm-bar{ position:relative; height:10px; background:var(--panel2); border-radius:5px; min-width:120px; }
+.pm-bar > i{ position:absolute; left:0; top:0; bottom:0; border-radius:5px; background:var(--focus); }
+.pm-bar > b{ position:absolute; top:-3px; bottom:-3px; width:2px; background:var(--text); }
+@media (max-width: 720px){
+  .ms-opt{ grid-template-columns:1fr; gap:6px; }
+  .ms-tab thead{ display:none; }
+  .ms-tab tbody tr{ display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; padding:12px 0; border-bottom:1px solid var(--line); }
+  .ms-tab tbody td{ border:0; padding:0; }
+  .ms-tab tbody td:first-child{ grid-column:1 / -1; }
+  .ms-tab tbody tr.on{ padding-left:10px; }
+  .ms-kpis{ grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
+  .ms-kpis .kpi{ padding:12px 14px; }
+  .ms-kpis .kpi .kv2{ font-size:26px; }
+  .ms-tab tbody td[data-l]::before{ content:attr(data-l); display:block; font-size:12px; color:var(--muted); }
+}
+.ms-tab tr.pm-grp td{ background:var(--panel2); font-weight:600; }
+@media (max-width: 720px){
+  .ms-tab tbody tr.pm-grp{ display:block; padding:8px 0; }
+  .ms-tab tbody tr.pm-grp td{ display:inline; }
+  .ms-tab tbody tr[data-pmsel]{ padding-left:12px; }
+  .ms-tab tbody td.pm-barcell{ grid-column:1 / -1; width:auto !important; }
+  .ms-tab tbody td.num{ text-align:left; }
+}
 </style>
 <!-- THEME:END -->
 <script src="/i18n.js"></script>
@@ -448,6 +494,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <button class="navbtn" data-group="tools" data-view="depth">대상 분석</button>
   <button class="navbtn" data-group="tools" data-view="trouble">트러블슈팅</button>
   <button class="navbtn" data-group="tools" data-view="tune">튜닝 점검</button>
+  <button class="navbtn" data-group="tools" data-view="mspeed">마운트 속도</button>
   <button class="navbtn" data-group="tools" data-view="extra">추가 기능</button>
   <button class="navbtn" data-group="tools" data-view="gentest">테스트 데이터</button>
   <button class="navbtn" data-group="settings" data-view="settings">설정</button>
@@ -467,8 +514,20 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   <h1 class="page-title">내용 점검</h1>
   <p class="page-desc">정한 폴더의 파일을 열어, 확장자가 말하는 형식과 실제 내용이 같은지 봅니다. 결과는 확장자마다 전체 가운데 몇 개가 의심스러운지로 남습니다.</p>
   <div class="card" id="ckRunCard" style="display:none; margin-bottom:16px;" role="status"></div>
-  <details class="card" id="ckFormCard" style="margin-bottom:16px;" open>
-    <summary style="cursor:pointer; font-family:var(--serif); font-size:19px;">새 점검 시작</summary>
+  <!-- 볼 점검(2.20.5) — 지난 점검을 맨 위에서 고른다. 아래 ‘점검 기록’ 표와 같은 목록(/api/check/runs)·같은 ‘보기’ 동작을 쓴다 -->
+  <div class="card" id="ckPickCard" style="display:none; margin-bottom:16px;">
+    <div style="display:flex; align-items:center; gap:10px 12px; flex-wrap:wrap;">
+      <label for="ckPick" style="font-weight:600;">볼 점검</label>
+      <select id="ckPick" style="flex:1 1 300px; min-width:0; min-height:40px; background:var(--panel2); color:var(--text); border:1px solid var(--line); border-radius:7px; padding:6px 10px; font-size:13.5px;"></select>
+      <button type="button" id="ckPickOlder" title="한 번 앞의 점검(더 오래된 것)" style="min-height:40px;">‹ 이전</button>
+      <button type="button" id="ckPickNewer" title="한 번 뒤의 점검(더 최근 것)" style="min-height:40px;">다음 ›</button>
+      <button type="button" class="primary" id="ckPickNew" style="min-height:40px;">＋ 새 점검</button>
+    </div>
+    <div class="sub" style="margin-top:10px;"><span>지난 점검을 골라 결과를 다시 봅니다(최신순)</span> · <span id="ckPickCount"></span> ·
+      <a href="#" id="ckPickToRuns" class="link">기록 표로 ↓</a> <span>— 지난번 대비 변화 · 엑셀 · 지우기</span></div>
+  </div>
+  <details class="card" id="ckFormCard" style="margin-bottom:16px;">
+    <summary style="cursor:pointer; font-family:var(--serif); font-size:19px;">새 점검 시작 <span class="sub ck-closed-hint" style="font-family:var(--sans); font-size:13px;">— 누르면 펼칩니다</span></summary>
     <div style="display:flex; flex-direction:column; gap:20px; margin-top:16px;">
       <div class="scan-step">
         <label for="ckPath" class="step-title"><span class="stepno">1</span>점검할 폴더</label>
@@ -524,6 +583,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
   </details>
   <div id="ckResult" style="display:none;">
     <div class="card" style="margin-bottom:16px;">
+      <div id="ckOld" role="status" style="display:none; flex-wrap:wrap; align-items:center; gap:6px 12px; margin-bottom:14px; padding:10px 14px; border-radius:10px; background:var(--warn-weak); color:var(--warn-ink);"></div>
       <div id="ckResHead"></div>
       <div class="kpis" id="ckTiles" style="margin-top:14px; margin-bottom:0; grid-template-columns:repeat(auto-fit, minmax(170px,1fr));"></div>
       <div class="sub" id="ckResNote" style="margin-top:12px;"></div>
@@ -1031,6 +1091,34 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
             <input type="number" id="setCheckReportMailMb" min="1" max="25" class="setinput" style="width:62px;" value="10" /> MB 까지</label>
         </div>
         <div class="sub" style="margin-top:4px;">저장하는 곳은 내보내기 폴더 아래의 content_check 폴더입니다(최근 60개만 남깁니다). 메일에 붙이는 보고서에는 의심 파일의 경로와 이름이 들어 있습니다.</div>
+        <!-- 주간 사용량 보고 메일(2.24.0) — 경로별 사용량 · 지난주 변화 · 많이 커진 폴더 · 예측 · 소유자 · 확장자(이 엣지 화면과 같은 값) -->
+        <div id="wrBox" style="margin-top:14px; padding-top:10px; border-top:1px solid var(--line);">
+          <b>주간 사용량 보고 메일</b> <span class="sub">— 사람들이 화면에 들어오지 않아도 매주 같은 표를 받습니다</span>
+          <div style="display:flex; gap:10px 18px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+            <label style="display:inline-flex; align-items:center; gap:5px; min-height:38px;"><input type="checkbox" id="setWrOn" /> 매주 보내기</label>
+            <label style="display:inline-flex; align-items:center; gap:6px;">요일
+              <select id="setWrDay" class="optsel" style="width:auto;">
+                <option value="1">월요일</option><option value="2">화요일</option><option value="3">수요일</option><option value="4">목요일</option>
+                <option value="5">금요일</option><option value="6">토요일</option><option value="0">일요일</option>
+              </select></label>
+            <label style="display:inline-flex; align-items:center; gap:6px;">시각
+              <input type="time" id="setWrAt" class="setinput" style="width:auto; min-height:38px;" value="09:00" /></label>
+            <label style="display:inline-flex; align-items:center; gap:6px;">표마다
+              <input type="number" id="setWrTop" min="3" max="50" class="setinput" style="width:66px; min-height:38px;" value="10" /> 줄까지</label>
+            <label style="display:inline-flex; align-items:center; gap:5px; min-height:38px;"><input type="checkbox" id="setWrXlsx" /> 같은 내용을 엑셀로 붙이기</label>
+          </div>
+          <label for="setWrTo" style="display:block; margin-top:8px;">받는 사람 — 쉼표로 여러 명, 비우면 위의 알림 메일 받는 사람</label>
+          <input id="setWrTo" type="text" class="setinput mono" style="width:100%; min-height:38px;" placeholder="storage-team@example.com, lead@example.com" />
+          <div id="setWrState" class="sub" role="status" style="margin-top:8px;"></div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+            <button type="button" id="setWrPreview">미리 보기</button>
+            <button type="button" id="setWrXlsxDl">엑셀 받기</button>
+            <button type="button" id="setWrSend">지금 보내기</button>
+            <span id="setWrMsg" class="sub" role="status" style="align-self:center;"></span>
+          </div>
+          <div class="sub" style="margin-top:6px;">경로별 조사 용량 · 지난주와 견준 변화 · 가장 많이 커진 폴더 · 용량 예측 · 소유자별 · 확장자별 상위를 보냅니다(홈 · 분석 리포트와 같은 값). 소유자별 · 확장자별은 일반 스캔만 기록합니다(빠른 병렬 스캔 pscan 은 기록하지 않습니다). 시각은 이 서버의 시각이고, 서버가 꺼져 있어 놓친 보고는 같은 날 안에만 늦게 보냅니다. 미리 보기 · 지금 보내기는 저장한 설정으로 합니다.</div>
+          <pre id="setWrText" class="mono" style="display:none; margin-top:8px; max-height:460px; overflow:auto; white-space:pre-wrap; word-break:break-all; background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:10px; font-size:12.5px;"></pre>
+        </div>
       </div>
 
       <div data-scat="scan"><label style="display:block; margin-top:12px;">기본 경로(mount_bases) — 폴더 탐색기가 처음 여는 곳, 한 줄에 하나(스캔은 그 밖도 됩니다)
@@ -1075,6 +1163,11 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
           <label style="display:flex; align-items:center; gap:6px; min-height:38px;"><input type="checkbox" id="setFindAuto" /> 예약·포털·반복 스캔에서도 찾기</label>
           <label style="display:flex; align-items:center; gap:6px; min-height:38px;" title="예약·포털·반복 스캔이 이 기본 이름으로 찾을 때 파일마다의 목록을 쓰지 않고 수·용량만 셉니다(목록 보기·내려받기·지우기는 할 수 없습니다)"><input type="checkbox" id="setFindCountOnly" /> 그때는 목록 없이 수·용량만</label>
         </div>
+        <!-- 기본 찾기의 상대 기간(2.23.0) — 예약 · 포털 · 반복 스캔이 시작할 때마다 그때부터 센다 -->
+        <label style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-height:38px; margin-top:4px;">그 기본 찾기는
+          <input type="number" id="setFindOlderDays" class="setinput" min="0" max="36500" step="1" style="width:96px; min-height:38px;" aria-label="날수" />
+          일보다 오래전에 수정된 파일만(0 = 기간 없음)</label>
+        <div class="sub">스캔을 시작할 때마다 그때부터 셉니다(예: 90 → 매주 예약 스캔이 그날의 90일 전보다 앞의 파일). 기본 이름을 비우고 날수만 적으면 이름과 상관없이 그 기간의 모든 파일을 찾습니다.</div>
         <label for="setFindDir" style="display:block; margin-top:8px;">찾은 목록을 저장할 폴더 — 비우면 <span class="mono" id="setFindDirDefault"></span></label>
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
           <input id="setFindDir" class="setinput mono" style="flex:1 1 320px; min-width:0;" placeholder="/data/isilon_usage/found" />
@@ -1391,13 +1484,13 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
           </div>
         </details>
         <details class="scan-step" id="scanFind">
-          <summary class="step-title"><span class="stepno">4</span>파일 찾기 <span class="sub" style="font-weight:400;">— 선택 · 이름이나 기간으로 · <span id="scanFindSum">찾지 않음</span></span></summary>
+          <summary class="step-title"><span class="stepno">4</span>파일 찾기 <span class="sub" style="font-weight:400;">— 선택 · 이름 · 기간 · 크기 · 소유자로 · <span id="scanFindSum">찾지 않음</span></span></summary>
           <div style="display:flex; flex-direction:column; gap:10px; margin-top:12px;">
             <!-- 찾기만(2.19.0) — 용량·폴더 집계 없이 파일만(이름이 맞은 파일만 확인한다). 결과는 같은 '찾은 파일' 화면에서 보고 지운다 -->
             <label style="display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; cursor:pointer;">
               <input type="checkbox" id="findOnly" style="margin-top:3px;" />
               <span><b>찾기만 — 용량·폴더 집계 없이 파일만 빨리 찾기</b><br>
-                <span class="sub"><span>디렉터리 사용량·파일 크기 합계 같은 다른 집계를 모두 빼고, 이름(또는 기간)이 맞은 파일만 확인합니다.</span>
+                <span class="sub"><span>디렉터리 사용량·파일 크기 합계 같은 다른 집계를 모두 빼고, 이름(또는 기간 · 크기 · 소유자)이 맞은 파일만 확인합니다.</span>
                   <span>찾은 목록 보기·내려받기·지우기는 그대로 됩니다. 이 스캔으로는 용량·디렉터리 분석을 볼 수 없습니다.</span>
                   <span>개발 서버(로컬 디스크)에서 같은 찾기가 약 3배 빨랐습니다 — NAS 에서는 재지 못했습니다.</span></span></span>
             </label>
@@ -1415,7 +1508,7 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
                 <input type="number" id="findDeleteMax" min="1" step="1" class="setinput" style="width:150px;" placeholder="예: 10000" />
                 <span>— 찾은 수가 이보다 많으면 지우지 않고 멈춥니다(직접 확인한 뒤 지웁니다).</span></label>
             </div>
-            <span class="sub">이름과 기간을 둘 다 적으면 <b>둘 다 맞는 파일만</b> 찾습니다. 한쪽만 적어도 됩니다.</span>
+            <span class="sub">이름 · 기간 · 크기 · 소유자를 함께 적으면 <b>모두 맞는 파일만</b> 찾습니다. 하나만 적어도 됩니다.</span>
             <b style="font-size:13.5px;">이름으로</b>
             <label class="sub" for="findNames">찾을 이름 — 한 줄에 하나(비우면 이름은 따지지 않습니다)</label>
             <textarea id="findNames" rows="3" class="setinput mono" style="width:100%; resize:vertical;"
@@ -1457,6 +1550,31 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
               <button type="button" class="chip" data-fq="clear">기간 지우기</button>
             </div>
             <span class="sub">이 브라우저의 시각 기준 · 분 단위 · 시작과 끝 시각도 기간에 넣습니다. 한쪽을 비우면 그쪽은 제한하지 않습니다.</span>
+            <div style="display:flex; gap:8px 12px; flex-wrap:wrap; align-items:center;">
+              <label class="sub" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">또는 스캔할 때마다 그때부터 세기
+                <select id="findRelKind" class="optsel">
+                  <option value="">쓰지 않음</option>
+                  <option value="older">N일보다 오래된</option>
+                  <option value="newer">최근 N일 안에</option>
+                </select></label>
+              <label class="sub" style="display:flex; align-items:center; gap:6px;">
+                <input type="number" id="findRelDays" class="setinput" min="1" max="36500" step="1" placeholder="90" style="width:96px; min-height:38px;" aria-label="날수" /> 일</label>
+            </div>
+            <span class="sub">스캔을 시작하는 순간부터 세고, 반복 스캔은 회차마다 그때부터 다시 셉니다(예: ‘90일보다 오래된’ = 매번 그 시작 시각의 90일 전보다 앞). 쓰면 위의 시작 · 끝 날짜는 쓰지 않습니다. 기준(수정 · 생성 · 변경)은 위에서 고른 것을 씁니다.</span>
+            <b style="font-size:13.5px; margin-top:6px;">크기로</b>
+            <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end;">
+              <label class="sub" style="display:flex; flex-direction:column; gap:4px;">이상(이 크기도 넣음)
+                <span style="display:flex; gap:6px;"><input type="number" id="findSizeMin" class="setinput" min="0" step="any" style="width:110px; min-height:38px;" aria-label="크기 이상" />
+                  <select id="findSizeMinU" class="optsel" aria-label="단위"><option value="0">B</option><option value="1">KB</option><option value="2" selected>MB</option><option value="3">GB</option><option value="4">TB</option></select></span></label>
+              <label class="sub" style="display:flex; flex-direction:column; gap:4px;">이하(이 크기도 넣음)
+                <span style="display:flex; gap:6px;"><input type="number" id="findSizeMax" class="setinput" min="0" step="any" style="width:110px; min-height:38px;" aria-label="크기 이하" />
+                  <select id="findSizeMaxU" class="optsel" aria-label="단위"><option value="0">B</option><option value="1">KB</option><option value="2" selected>MB</option><option value="3">GB</option><option value="4">TB</option></select></span></label>
+            </div>
+            <span class="sub">파일 하나의 크기(1 KB = 1024 바이트). 한쪽만 적어도 됩니다. 비우면 크기는 따지지 않습니다.</span>
+            <b style="font-size:13.5px; margin-top:6px;">소유자로</b>
+            <label class="sub" for="findOwners">사용자 이름이나 uid 숫자 — 쉼표로 나눠 여러 명(비우면 소유자는 따지지 않습니다)</label>
+            <input id="findOwners" class="setinput mono" style="width:100%; min-height:38px;" placeholder="alice, 1001" />
+            <span class="sub">NAS 의 파일은 <b>uid 숫자</b>로 견줍니다. 이름은 이 서버의 사용자 목록으로 숫자로 바꾸므로, 이 서버와 NAS 의 사용자가 다르면 uid 숫자로 적으세요.</span>
             <b style="font-size:13.5px; margin-top:6px;">제외할 이름</b>
             <label class="sub" for="findExclude">위 조건에 맞아도 찾지 않을 파일 이름 — 한 줄에 하나(비우면 제외하지 않습니다)</label>
             <textarea id="findExclude" rows="2" class="setinput mono" style="width:100%; resize:vertical;"
@@ -1867,6 +1985,74 @@ details.scan-step > summary{ cursor:pointer; list-style:revert; min-height:36px;
     <div id="tuneSummary" class="card" style="margin-top:14px;"></div>
     <div id="tuneSections"></div>
   </div>
+</div>
+
+<!-- 마운트 속도(2.21.0) — 기본 경로(mount_bases)의 마운트를 재고, 주기마다 다시 재서 평균을 낸다(mountspeed.py) -->
+<div class="wrap view" id="view-mspeed" style="display:none;">
+  <h1 class="page-title">마운트 속도</h1>
+  <p class="page-desc">마운트한 NAS 디렉터리가 지금 얼마나 빠른지 재고, 정해 둔 주기마다 다시 재서 평균을 냅니다. 스캔이 느릴 때 NAS 쪽이 느려진 것인지 가려 볼 수 있습니다.</p>
+  <div id="msAlert" class="ms-alert" role="status" style="display:none;"></div>
+  <div class="card" style="margin-bottom:16px;">
+    <div class="ms-row">
+      <button type="button" id="msRun" class="primary">지금 측정</button>
+      <span id="msPill" class="pill">—</span>
+      <span id="msLast" class="sub">—</span>
+    </div>
+    <div id="msRunMsg" class="sub" role="status" style="margin-top:6px;"></div>
+    <div class="sub" style="margin-top:8px;">측정 대상은 설정의 <b>기본 경로(mount_bases)</b> — 홈의 ‘NAS별 현황’과 같은 목록입니다. 한 번 재는 데 마운트마다 몇 초(쓰기·읽기를 켜면 더) 걸립니다.</div>
+  </div>
+  <div class="card" style="margin-bottom:16px;">
+    <h2 style="margin:0 0 4px;">마운트별 속도 <span class="sub" style="font-weight:normal;">— 큰 숫자는 마지막 측정, 아래는 평균</span></h2>
+    <div style="overflow-x:auto; margin-top:10px;"><table class="ms-tab">
+      <thead><tr><th>마운트</th><th>응답 지연</th><th>목록 읽기</th><th>읽기</th><th>쓰기</th><th>7일 추이</th></tr></thead>
+      <tbody id="msBody"><tr><td colspan="6" class="sub">불러오는 중…</td></tr></tbody></table></div>
+    <div class="sub" id="msRule" style="margin-top:10px;"></div>
+  </div>
+  <div class="card" id="msDetail" style="margin-bottom:16px; display:none;">
+    <div class="ms-row" style="justify-content:space-between;">
+      <h2 style="margin:0;">자세히 <span class="mono" id="msDPath" translate="no" style="overflow-wrap:anywhere;"></span></h2>
+      <div class="ms-row">
+        <div role="group" aria-label="무엇을 볼지" class="ms-chips" id="msMetrics"><button class="chip" type="button" data-msm="rd">읽기</button><button class="chip" type="button" data-msm="wr">쓰기</button><button class="chip" type="button" data-msm="lat">응답 지연</button><button class="chip" type="button" data-msm="ls">목록 읽기</button></div>
+        <div role="group" aria-label="기간" class="ms-chips" id="msDays"><button class="chip" type="button" data-msd="1">24시간</button><button class="chip" type="button" data-msd="7">7일</button><button class="chip" type="button" data-msd="30">30일</button></div>
+      </div>
+    </div>
+    <div class="kpis ms-kpis" id="msKpis"></div>
+    <div id="msChart"></div>
+    <div class="sub" style="margin-top:6px;">파란 선 = 잰 값 · 점선 = 이 기간 평균 · 옅은 띠 = 평소 범위(하위 10%~상위 10%) · 빨간 점 = 7일 평균보다 많이 느린 측정 · 끊긴 곳 = 건너뜀(스캔·점검 중) 또는 측정 없음</div>
+    <h3 style="margin:18px 0 6px;">최근 측정</h3>
+    <div style="overflow-x:auto;"><table>
+      <thead><tr><th>측정한 때</th><th class="num">응답 지연(ms)</th><th class="num">목록 읽기(파일/초)</th><th class="num">읽기(MB/s)</th><th class="num">쓰기(MB/s)</th><th>메모</th></tr></thead>
+      <tbody id="msRecent"></tbody></table></div>
+    <div class="ms-row" style="margin-top:10px;"><a class="link" id="msCsv" href="#" download>CSV 로 내려받기</a><span class="sub">이 마운트의 기록 전체</span></div>
+  </div>
+  <details class="card" id="msSet">
+    <summary class="ms-sum">주기 측정 설정 <span class="sub" id="msSetSum"></span></summary>
+    <div style="margin-top:12px;">
+      <div class="ms-opt"><div class="ms-k">주기</div><div role="group" aria-label="주기" class="ms-chips" id="msIv"><button class="chip" type="button" data-msiv="10">10분</button><button class="chip" type="button" data-msiv="30">30분</button><button class="chip" type="button" data-msiv="60">1시간</button><button class="chip" type="button" data-msiv="360">6시간</button><button class="chip" type="button" data-msiv="0">끄기</button></div></div>
+      <div class="ms-opt"><div class="ms-k">측정 대상</div><div><div id="msPaths" class="ms-row"></div>
+        <div class="sub" style="margin-top:6px;">기본 경로(mount_bases)에서 가져옵니다 — 바꾸려면 <a href="#settings" class="link" data-goview="settings">설정</a>의 기본 경로.</div></div></div>
+      <div class="ms-opt"><div class="ms-k">재는 것</div><div class="ms-col">
+        <label class="ms-chk"><input type="checkbox" id="msLat"><span><b>응답 지연</b> <span class="sub">— 없는 이름을 매번 새로 20번 조회(NFS 왕복 한 번씩, 캐시에 걸리지 않게) · 중앙값</span></span></label>
+        <label class="ms-chk"><input type="checkbox" id="msLs"><span><b>목록 읽기</b> <span class="sub">— 마운트 아래 폴더를 3초 동안 목록 + 파일 정보(stat) · 스캔이 하는 일과 같은 종류 · 잴 때마다 다른 하위 폴더부터</span></span></label>
+        <label class="ms-chk"><input type="checkbox" id="msWr"><span><b>쓰기</b> <span class="sub">— 임시 파일을 1MB씩 쓰고 디스크에 닿을 때까지(fsync)</span></span></label>
+        <label class="ms-chk"><input type="checkbox" id="msRd"><span><b>읽기</b> <span class="sub">— 그 파일을 이 서버의 캐시를 비운 뒤 다시 읽음</span></span></label>
+        <label class="ms-chk" style="align-items:center;"><span class="sub">임시 파일 크기</span><select id="msWmb" class="optsel" style="min-height:36px;"><option value="64">64 MB</option><option value="256">256 MB</option><option value="1024">1 GB</option></select></label>
+        <div class="ms-warn">쓰기·읽기는 NAS 에 임시 파일을 씁니다 — <span class="mono" translate="no">&lt;마운트&gt;/.davinci_speedtest/</span>, 잰 뒤 바로 지웁니다. 그래서 기본은 꺼져 있습니다. 읽기 전용 마운트·쓰기 권한이 없는 곳은 건너뜁니다. 읽기는 NAS 쪽 캐시에서 나올 수 있어 디스크 속도보다 빠르게 나올 수 있습니다.</div>
+      </div></div>
+      <div class="ms-opt"><div class="ms-k">작업 중</div><label class="ms-chk"><input type="checkbox" id="msSkip"><span>스캔·내용 점검·지우기가 도는 동안은 건너뜀 <span class="sub">— 측정이 작업을 늦추지 않게, 작업의 부하가 평균에 섞이지 않게(건너뛴 횟수는 따로 셉니다)</span></span></label></div>
+      <div class="ms-opt"><div class="ms-k">알림</div><div class="ms-col">
+        <label class="ms-chk" style="align-items:center; flex-wrap:wrap;"><input type="checkbox" id="msAl"><span>목록 읽기·쓰기·읽기가 7일 평균의</span><input id="msPct" class="setinput" type="number" min="5" max="95" step="5" style="width:80px;"><span>% 아래이거나, 지연이</span><input id="msLx" class="setinput" type="number" min="1.2" max="20" step="0.5" style="width:80px;"><span>배를 넘으면</span></label>
+        <div class="sub">두 번 잇달아 그럴 때 한 번 알리고, 평소로 돌아오면 한 번 더 알립니다 — 받는 곳은 <a href="#settings" class="link" data-goview="settings">설정</a>의 알림(웹훅·메일). 기준이 될 측정이 7일 안에 6번은 있어야 판정합니다.</div>
+        <label class="ms-chk"><input type="checkbox" id="msAd"><span>마운트가 끊기면 알림 <span class="sub">— 두 번 잇달아 재지 못하면(마운트 안 됨 · 응답 없음 · 경로 없음) 한 번, 다시 재지면 한 번</span></span></label></div></div>
+      <div class="ms-opt"><div class="ms-k">기록 보관</div><div class="ms-row"><select id="msKeep" class="optsel" style="min-height:36px;"><option value="30">30일</option><option value="90">90일</option><option value="365">1년</option></select><span class="sub">한 번 잴 때마다 마운트당 한 줄</span></div></div>
+      <div class="ms-row" style="margin-top:12px;"><button type="button" id="msSave" class="primary">저장</button><span id="msSaveMsg" class="sub" role="status"></span><span class="sub">설정 저장은 로그인한 사람만 합니다.</span></div>
+      <ul class="sub" style="margin:14px 0 0; padding-left:18px; line-height:1.7;">
+        <li>이 서버 한 대와 NAS 사이의 속도입니다 — 클러스터 전체 성능이 아니라, 이 서버가 체감하는 값입니다.</li>
+        <li>잴 때 다른 일(다른 서버의 작업 · 백업)이 섞입니다. 한 번 값보다 평균과 평소 범위로 보세요.</li>
+        <li>응답이 없는 마운트는 3분에서 그만 재고 ‘응답 없음’으로 남깁니다(다음 마운트는 그대로 잽니다).</li>
+      </ul>
+    </div>
+  </details>
 </div>
 
 <!-- 처리량 추이(버킷별 처리 용량/파일/디렉터리) 페이지 -->
@@ -2421,7 +2607,9 @@ function mountStatsHtml(ms, running) {
       <td class="num">${_secsKo(m.secs || 0)}</td>
       <td class="num" style="min-width:120px;">${fmtNum(Math.round(rate(m)))}
         <div class="bar thin" aria-hidden="true"><span style="width:${(rate(m) / top * 100).toFixed(1)}%"></span></div></td>
-      <td class="sub">${m.dead ? '<span style="color:var(--warn)">' + escHtml(m.dead) + '</span>' : (m.errors ? "읽기 오류 " + fmtNum(m.errors) : "")}</td>
+      <td class="sub">${m.dead ? '<span style="color:var(--warn)">' + escHtml(m.dead) + '</span>'
+        : (m.hung ? '<span style="color:var(--warn)">응답 없음 — 새 작업을 보내지 않음</span>'
+        : (m.errors ? "읽기 오류 " + fmtNum(m.errors) : (m.hung_n ? "응답 없던 때 " + fmtNum(m.hung_n) + "번" : "")))}</td>
     </tr>`).join("");
   const pr = ms.primary;
   const notes = [];
@@ -2658,6 +2846,14 @@ async function loadSettings() {
     if ($("setFindMode")) $("setFindMode").value = (s.find_mode === "contains") ? "contains" : "exact";
     if ($("setFindAuto")) $("setFindAuto").checked = !!s.find_auto;
     if ($("setFindCountOnly")) $("setFindCountOnly").checked = !!s.find_count_only;
+    if ($("setFindOlderDays")) $("setFindOlderDays").value = String(s.find_older_days || 0);
+    if ($("setWrOn")) {                    // 주간 사용량 보고(2.24.0)
+      const w = s.weekly_report || {};
+      $("setWrOn").checked = !!w.on; $("setWrDay").value = String(w.weekday == null ? 1 : w.weekday);
+      $("setWrAt").value = w.at || "09:00"; $("setWrTop").value = String(w.top_n || 10);
+      $("setWrXlsx").checked = w.xlsx !== false; $("setWrTo").value = w.to || "";
+      wrStatus();
+    }
     if ($("setFindDelete")) { $("setFindDelete").checked = !!s.find_delete; $("setFindDelete")._was = !!s.find_delete; }
     if ($("setFindDir")) $("setFindDir").value = s.find_dir || "";
     if ($("setFindDirDefault")) $("setFindDirDefault").textContent = (j.server && j.server.find_default) || "";
@@ -2670,7 +2866,10 @@ async function loadSettings() {
       $("findNames").value = (s.find_patterns || []).join("\n");
       if ($("findCase")) $("findCase").checked = s.find_case !== false;
       if ($("findMode")) $("findMode").value = (s.find_mode === "contains") ? "contains" : "exact";
-      if ($("scanFind") && (s.find_patterns || []).length) $("scanFind").open = true;
+      if ($("findRelKind") && s.find_older_days > 0) {      // 기본 찾기의 'N일보다 오래된'(2.23.0)도 같은 값으로
+        $("findRelKind").value = "older"; $("findRelDays").value = String(s.find_older_days);
+      }
+      if ($("scanFind") && ((s.find_patterns || []).length || s.find_older_days > 0)) $("scanFind").open = true;
       syncFindForm();
     }
     if ($("setNodeMountsPath") && !$("setNodeMountsPath").value)
@@ -3496,6 +3695,11 @@ function _collectSettingsPayload() {
     find_mode: $("setFindMode") ? $("setFindMode").value : undefined,
     find_auto: $("setFindAuto") ? $("setFindAuto").checked : undefined,
     find_count_only: $("setFindCountOnly") ? $("setFindCountOnly").checked : undefined,
+    weekly_report: $("setWrOn") ? {on: $("setWrOn").checked, weekday: parseInt($("setWrDay").value, 10), at: $("setWrAt").value,
+      top_n: /^\d+$/.test($("setWrTop").value.trim()) ? parseInt($("setWrTop").value.trim(), 10) : $("setWrTop").value.trim(),
+      xlsx: $("setWrXlsx").checked, to: $("setWrTo").value.trim()} : undefined,
+    find_older_days: $("setFindOlderDays") ? (/^\d+$/.test($("setFindOlderDays").value.trim()) ? parseInt($("setFindOlderDays").value.trim(), 10)
+      : ($("setFindOlderDays").value.trim() === "" ? 0 : $("setFindOlderDays").value.trim())) : undefined,
     find_delete: $("setFindDelete") ? $("setFindDelete").checked : undefined,
     find_dir: $("setFindDir") ? $("setFindDir").value.trim() : undefined,
     find_export_dir: $("setFindExportDir") ? $("setFindExportDir").value.trim() : undefined,
@@ -3788,14 +3992,69 @@ function _findRange(per, utc, tail) {  // '… ~ … 사이에' · '… 이후�
   return (s != null) ? f(s) + (tail ? " 이후에" : " 이후") : f(e) + (tail ? " 이전에" : " 이전");
 }
 function findPeriodText(per) {         // 기간 조건 한 줄 — 예: '2026-12-01 00:00 ~ 2026-12-03 06:00 사이에 수정된'
-  return per ? (_findRange(per, false, true) + " " + (_FIND_BASIS[per.basis] || _FIND_BASIS.m)) : "";
+  if (!per) return "";
+  const bs = _FIND_BASIS[per.basis] || _FIND_BASIS.m, rel = per.rel || {};
+  // 상대 기간(2.23.0) — 'N일보다 오래전에 수정된(… 이전)'. 괄호 안은 그 스캔을 시작할 때 정한 시각(폼에서는 지금 기준)
+  if (rel.older_days && per.end != null) return `${rel.older_days}일보다 오래전에 ${bs}(${_findStamp(per.end, false)} 이전)`;
+  if (rel.newer_days && per.start != null) return `최근 ${rel.newer_days}일 안에 ${bs}(${_findStamp(per.start, false)} 이후)`;
+  return _findRange(per, false, true) + " " + bs;
 }
-function findSpecShort(sp) {           // 조건을 짧게 — '이름 3개' · '기간' · '이름 3개 + 기간'(+ '제외 2개' · '목록 없이')
+// 크기 · 소유자(2.23.0) — 서버 findfiles.size_text · owner_text 와 같은 글(크기는 같은 1024 단위)
+function condBytes(n) {               // 찾기 조건의 크기 글 — 서버(findfiles.human_size)와 같은 규칙 · 같은 연산(2.23.0)
+  const u = ["B", "KB", "MB", "GB", "TB", "PB"];
+  let v = Number(n), i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  if (!i) return Math.trunc(Number(n)) + " B";
+  const q = Math.floor(v * 10 + 0.5) / 10;
+  return (q === Math.trunc(q) ? String(q) : q.toFixed(1)) + " " + u[i];
+}
+function findSizeText(sz) {
+  if (!sz) return "";
+  const lo = sz.min, hi = sz.max;
+  return (lo != null && hi != null) ? `크기 ${condBytes(lo)} ~ ${condBytes(hi)}` : (lo != null ? `크기 ${condBytes(lo)} 이상` : `크기 ${condBytes(hi)} 이하`);
+}
+function findOwnerText(ow) {
+  if (!ow) return "";
+  const ns = (ow.names && ow.names.length) ? ow.names : (ow.uids || []).map(String);
+  return ns.length ? "소유자 " + ns.slice(0, 3).join(", ") + (ns.length > 3 ? ` 외 ${ns.length - 3}명` : "") : "";
+}
+function findOtherText(sp) {           // 이름 밖의 조건(기간 · 크기 · 소유자)을 ' · ' 로 — 없으면 ""
+  return sp ? [findPeriodText(sp.period), findSizeText(sp.size), findOwnerText(sp.owner)].filter(Boolean).join(" · ") : "";
+}
+function findSize() {                  // 폼의 크기 → {min, max}(바이트) / 없으면 null / 잘못이면 {bad, why}
+  if (!$("findSizeMin")) return null;
+  const rd = (id, uid) => {
+    const v = ($(id).value || "").trim();
+    if ($(id).validity && $(id).validity.badInput) return NaN;
+    if (!v) return null;
+    const x = Number(v) * Math.pow(1024, Number($(uid).value || 0));
+    return (isFinite(x) && x >= 0 && x < 9.2e18) ? Math.round(x) : NaN;
+  };
+  const lo = rd("findSizeMin", "findSizeMinU"), hi = rd("findSizeMax", "findSizeMaxU");
+  if (Number.isNaN(lo) || Number.isNaN(hi)) return {bad: true, why: "크기는 0 이상의 숫자로 적어 주세요."};
+  if (lo == null && hi == null) return null;
+  if (lo != null && hi != null && lo > hi) return {bad: true, why: "크기의 ‘이상’이 ‘이하’보다 큽니다 — 고쳐야 스캔을 시작할 수 있습니다."};
+  return {min: lo, max: hi};
+}
+function findOwners() {                // 폼의 소유자 → [이름 또는 uid 글…](이름은 서버가 uid 로 바꾼다)
+  const el = $("findOwners");
+  const seen = new Set();
+  return el ? el.value.split(/[,\n]/).map(x => x.trim()).filter(x => x && !seen.has(x) && seen.add(x)) : [];
+}
+function findRel() {                   // 폼의 상대 기간(2.23.0) → {kind, days} / 없으면 null / 잘못이면 {bad, why}
+  const k = $("findRelKind") ? $("findRelKind").value : "";
+  if (!k) return null;
+  const v = ($("findRelDays").value || "").trim();
+  if (!/^\d+$/.test(v) || +v < 1 || +v > 36500) return {bad: true, why: "상대 기간의 날수를 1~36500 사이의 정수로 적어 주세요."};
+  return {kind: k, days: parseInt(v, 10)};
+}
+function findSpecShort(sp) {           // 조건을 짧게 — '이름 3개' · '기간만' · '이름 3개 + 기간 + 크기'(+ '제외 2개' · '목록 없이')
   const n = ((sp && sp.patterns) || []).filter(p => p !== FIND_ALL).length;
   const nl = (sp && sp.list === false) ? " · 목록 없이" : "";
   const xl = (sp && sp.exclude && sp.exclude.length) ? " · 제외 " + sp.exclude.length + "개" : "";   // 제외할 이름(2.12.0)
-  if (!n) return (sp && sp.period) ? "기간만" + xl + nl : (xl ? "찾을 조건이 없습니다(제외만 적음)" : "찾지 않음");
-  return "이름 " + n + "개" + (sp.period ? " + 기간" : "") + xl + nl;
+  const ot = sp ? [sp.period ? "기간" : "", sp.size ? "크기" : "", (sp.owner && (sp.owner.length || (sp.owner.uids || []).length)) ? "소유자" : ""].filter(Boolean) : [];
+  if (!n) return ot.length ? ot.join(" · ") + "만" + xl + nl : (xl ? "찾을 조건이 없습니다(제외만 적음)" : "찾지 않음");
+  return "이름 " + n + "개" + ot.map(x => " + " + x).join("") + xl + nl;
 }
 function findExcludes() {              // 폼의 '제외할 이름' → [이름…](2.12.0 — 조건에 맞아도 이 이름이면 찾지 않는다)
   const el = $("findExclude");
@@ -3816,8 +4075,15 @@ function findBasis() {
   const b = document.querySelector('input[name="findBasis"]:checked');
   return b ? b.value : "m";
 }
-function findPeriod() {                // 폼의 기간 → {basis, start, end} / 없으면 null. 시작이 끝보다 늦으면 bad
+function findPeriod() {                // 폼의 기간 → {basis, start, end[, rel]} / 없으면 null. 시작이 끝보다 늦으면 bad
   if (!$("findStart") || !$("findEnd")) return null;
+  const rel = findRel();               // 상대 기간(2.23.0)이 있으면 그것을 쓴다(시작 · 끝 날짜는 쓰지 않는다)
+  if (rel) {
+    if (rel.bad) return {basis: findBasis(), bad: true, why: rel.why};
+    const now = Math.floor(Date.now() / 1000);   // 미리 보기용 — 실제 시각은 스캔을 시작할 때 서버가 정한다
+    return rel.kind === "older" ? {basis: findBasis(), start: null, end: now - rel.days * 86400 - 1, rel: {older_days: rel.days}}
+      : {basis: findBasis(), start: now - rel.days * 86400, end: null, rel: {newer_days: rel.days}};
+  }
   const sv = $("findStart").value, ev = $("findEnd").value;
   const s = _findLocal(sv, false), e = _findLocal(ev, true);
   // 적었는데 읽지 못하는 시각(1970년 이전·연도를 두 자리로 적음)은 '비어 있음'으로 넘기지 않는다 — 기간 없이 찾게 되므로
@@ -3832,11 +4098,14 @@ function findSpec() {
   const el = $("findNames");
   if (!el) return undefined;
   const pats = el.value.split("\n").map(x => x.trim()).filter(Boolean);
-  const per = findPeriod(), ex = findExcludes();
+  const per = findPeriod(), ex = findExcludes(), sz = findSize(), ow = findOwners();
   // 제외할 이름만 적었으면 조건을 그대로 보낸다 — 서버가 '찾을 이름이나 기간을 함께'라고 거절한다(말없이 찾지 않는 일이 없게)
-  if (!pats.length && !per && !ex.length) return false;
+  if (!pats.length && !per && !sz && !ow.length && !ex.length) return false;
   const sp = {patterns: pats, case: !$("findCase") || $("findCase").checked, mode: $("findMode") ? $("findMode").value : "exact"};
-  if (per && !per.bad) sp.period = {basis: per.basis, start: per.start, end: per.end};
+  if (per && !per.bad) sp.period = per.rel ? Object.assign({basis: per.basis}, per.rel)   // 상대 기간은 서버가 시작할 때 센다
+    : {basis: per.basis, start: per.start, end: per.end};
+  if (sz && !sz.bad) sp.size = {min: sz.min, max: sz.max};    // 크기 · 소유자(2.23.0)
+  if (ow.length) sp.owner = ow;
   if (findCountOnly()) sp.list = false;           // 목록 없이 수·용량만(2.7.0)
   if (ex.length) sp.exclude = ex;                 // 제외할 이름(2.12.0)
   return sp;
@@ -3904,17 +4173,18 @@ async function findFormCheck(path) {
   if (!$("findStart") || !$("findEnd")) return "";
   for (const [id, nm] of [["findStart", "시작"], ["findEnd", "끝"]])
     if ($(id).validity && $(id).validity.badInput) return "기간의 " + nm + " 시각을 날짜와 시각까지 모두 적어 주세요(쓰지 않으려면 비워 두세요).";
-  const per = findPeriod();
+  const per = findPeriod(), sz = findSize(), ow = findOwners();
   const _fs = findSpec();
-  if ($("findOnly") && $("findOnly").checked && !_fs) return "‘찾기만’은 찾을 이름이나 기간을 적어야 합니다 — 무엇을 찾을지 적거나 ‘찾기만’을 끄세요.";
+  if (sz && sz.bad) return sz.why;
+  if ($("findOnly") && $("findOnly").checked && !_fs) return "‘찾기만’은 찾을 이름이나 기간 · 크기 · 소유자를 적어야 합니다 — 무엇을 찾을지 적거나 ‘찾기만’을 끄세요.";
   if ($("findDeleteNow") && $("findDeleteNow").checked) {     // 찾으면 바로 지우기(2.20.0) — 서버와 같은 규칙
-    if (!_fs || !_fs.patterns.length) return "‘찾으면 바로 지우기’는 찾을 이름을 적어야 합니다(기간만으로는 스캔 경로 전체를 한 번에 지우지 않습니다).";
+    if (!_fs || !_fs.patterns.length) return "‘찾으면 바로 지우기’는 찾을 이름을 적어야 합니다(이름 없이 기간 · 크기 · 소유자만으로는 스캔 경로 전체를 한 번에 지우지 않습니다).";
     if (_fs.list === false) return "‘찾으면 바로 지우기’는 목록을 남겨야 합니다 — ‘목록 없이 수·용량만’을 끄세요.";
     if ($("optAutoRestart") && $("optAutoRestart").checked) return "‘찾으면 바로 지우기’는 반복 스캔과 함께 쓸 수 없습니다 — 반복을 끄세요.";
     if (deleteNowMax() == null) return "지울 수의 상한을 적어 주세요 — 찾은 수가 그보다 많으면 지우지 않고 멈춥니다(넓은 조건으로 한꺼번에 지우지 않게).";
     if (Number.isNaN(deleteNowMax())) return "지울 수의 상한은 1 이상의 숫자로 적어 주세요.";
   }
-  if (_fs && !per && !_fs.patterns.length) return "제외할 이름만으로는 찾을 수 없습니다 — 찾을 이름이나 기간을 함께 적어 주세요(찾지 않으려면 ‘제외할 이름’을 비우세요).";
+  if (_fs && !per && !sz && !ow.length && !_fs.patterns.length) return "제외할 이름만으로는 찾을 수 없습니다 — 찾을 이름이나 기간 · 크기 · 소유자를 함께 적어 주세요(찾지 않으려면 ‘제외할 이름’을 비우세요).";
   if (!per) return "";
   if (per.bad) return per.why;
   if (per.basis === "b" || per.basis === "mb") {
@@ -3926,36 +4196,40 @@ async function findFormCheck(path) {
 // 폼 요약(이름 N개 + 기간)과 안내 — 파일 찾기는 빠른 병렬 스캔에서만 되므로, '꼼꼼하게'를 골랐으면 시작 전에 알린다
 function syncFindForm() {
   const fs = findSpec(), sum = $("scanFindSum"), note = $("findEngineNote");
-  const per = findPeriod(), bad = !!(per && per.bad);
+  const per = findPeriod(), sz = findSize(), ow = findOwners();
+  const bad = !!((per && per.bad) || (sz && sz.bad)), badWhy = (per && per.bad) ? per.why : ((sz && sz.bad) ? sz.why : "");
   const n = fs ? fs.patterns.length : 0;
-  const nx = findExcludes().length, xonly = !bad && !per && !n && nx > 0;   // 제외할 이름만 적었다 — 찾을 조건이 없다
-  if (sum) sum.textContent = bad ? "기간을 고쳐 주세요" : findSpecShort(fs || null) + (fs && $("findOnly") && $("findOnly").checked ? " · 찾기만" : "")
+  // 이름 밖의 조건(기간 · 크기 · 소유자, 2.23.0) — 폼의 값으로(상대 기간은 지금 기준의 미리 보기)
+  const others = bad ? [] : [findPeriodText(per), findSizeText(sz), findOwnerText(ow.length ? {names: ow} : null)].filter(Boolean);
+  const any = n || others.length;
+  const nx = findExcludes().length, xonly = !bad && !any && nx > 0;   // 제외할 이름만 적었다 — 찾을 조건이 없다
+  if (sum) sum.textContent = bad ? "조건을 고쳐 주세요" : findSpecShort(fs || null) + (fs && $("findOnly") && $("findOnly").checked ? " · 찾기만" : "")
     + (fs && $("findDeleteNow") && $("findDeleteNow").checked ? " · 바로 지우기" : "");
   if ($("findExcludeErr")) {
     $("findExcludeErr").style.display = xonly ? "" : "none";
-    $("findExcludeErr").textContent = xonly ? "제외할 이름만 적혀 있습니다 — 찾을 이름이나 기간을 함께 적어야 찾습니다." : "";
+    $("findExcludeErr").textContent = xonly ? "제외할 이름만 적혀 있습니다 — 찾을 이름이나 기간 · 크기 · 소유자를 함께 적어야 찾습니다." : "";
   }
   if ($("findSummary")) {
     let t;
-    if (bad) t = "기간을 고쳐 주세요";
-    else if (!per && !n) t = "찾지 않습니다 — 이름이나 기간을 적으면 찾기를 함께 합니다";
-    else if (!per) t = "이름 " + n + "개 중 하나에 맞는 파일 (기간은 따지지 않습니다)";
-    else if (!n) t = "이름과 상관없이, " + findPeriodText(per) + " 모든 파일";
-    else t = "이름 " + n + "개 중 하나에 맞고, " + findPeriodText(per) + " 파일";
-    if (!bad && (per || n) && nx) t += " · 단, 제외할 이름 " + nx + "개에 맞는 파일은 뺍니다";
-    if (!bad && (per || n)) t += findCountOnly() ? " — 목록 없이 수·용량만 셉니다" : " — 목록으로 저장합니다";
-    if (!bad && (per || n) && $("findOnly") && $("findOnly").checked) t += " · 찾기만(용량·폴더는 세지 않습니다)";
-    if (!bad && (per || n) && $("findDeleteNow") && $("findDeleteNow").checked) t += " · 끝나면 바로 지웁니다";
+    if (bad) t = "조건을 고쳐 주세요";
+    else if (!any) t = "찾지 않습니다 — 이름 · 기간 · 크기 · 소유자 중 하나를 적으면 찾기를 함께 합니다";
+    else if (!others.length) t = "이름 " + n + "개 중 하나에 맞는 파일 (기간 · 크기 · 소유자는 따지지 않습니다)";
+    else if (!n) t = "이름과 상관없이 — " + others.join(" · ") + " — 모든 파일";
+    else t = "이름 " + n + "개 중 하나에 맞고 — " + others.join(" · ") + " — 파일";
+    if (!bad && any && nx) t += " · 단, 제외할 이름 " + nx + "개에 맞는 파일은 뺍니다";
+    if (!bad && any) t += findCountOnly() ? " — 목록 없이 수·용량만 셉니다" : " — 목록으로 저장합니다";
+    if (!bad && any && $("findOnly") && $("findOnly").checked) t += " · 찾기만(용량·폴더는 세지 않습니다)";
+    if (!bad && any && $("findDeleteNow") && $("findDeleteNow").checked) t += " · 끝나면 바로 지웁니다";
     $("findSummary").textContent = t;
     const u = $("findUtc");
     u.style.display = (per && !bad) ? "" : "none";
-    u.textContent = (per && !bad) ? "같은 순간(UTC): " + _findRange(per, true, false) : "";
+    u.textContent = (per && !bad) ? "같은 순간(UTC): " + _findRange(per, true, false) + (per.rel ? " — 지금 기준 미리 보기, 실제로는 스캔을 시작할 때 정합니다" : "") : "";
     const er = $("findPeriodErr");
     er.style.display = bad ? "" : "none";
-    er.textContent = bad ? per.why : "";
+    er.textContent = bad ? badWhy : "";
     const on = $("findOnlyNote");
-    on.style.display = (per && !bad && !n) ? "" : "none";
-    on.textContent = (per && !bad && !n) ? "이름 없이 기간만으로 찾으면 맞는 파일이 아주 많을 수 있습니다. 목록은 폴더별 묶음으로 먼저 보여 주고, 이 목록으로는 스캔 경로 전체를 한 번에 지울 수 없습니다(폴더를 골라서 합니다)." : "";
+    on.style.display = (others.length && !n) ? "" : "none";
+    on.textContent = (others.length && !n) ? "이름 없이 기간 · 크기 · 소유자만으로 찾으면 맞는 파일이 아주 많을 수 있습니다. 목록은 폴더별 묶음으로 먼저 보여 주고, 이 목록으로는 스캔 경로 전체를 한 번에 지울 수 없습니다(폴더를 골라서 합니다)." : "";
   }
   _findBtNote();
   if (note) {
@@ -3965,7 +4239,8 @@ function syncFindForm() {
     note.textContent = thr ? "파일 찾기는 ‘빠르게’ 방식에서만 됩니다 — 이대로 시작하면 ‘빠르게’(빠른 병렬 스캔)로 진행하고, 폴더별 용량은 바로 아래 폴더까지만 저장됩니다." : "";
   }
 }
-["findStart", "findEnd"].forEach(id => { if ($(id)) ["input", "change"].forEach(ev => $(id).addEventListener(ev, syncFindForm)); });
+["findStart", "findEnd", "findRelKind", "findRelDays", "findSizeMin", "findSizeMinU", "findSizeMax", "findSizeMaxU", "findOwners"]
+  .forEach(id => { if ($(id)) ["input", "change"].forEach(ev => $(id).addEventListener(ev, syncFindForm)); });
 document.querySelectorAll('input[name="findBasis"]').forEach(r => r.addEventListener("change", syncFindForm));
 if ($("scanPath")) ["input", "change"].forEach(ev => $("scanPath").addEventListener(ev, _findBtNote));
 if ($("scanFind")) $("scanFind").addEventListener("click", (e) => {
@@ -3979,8 +4254,12 @@ if ($("scanFind")) $("scanFind").addEventListener("click", (e) => {
   else if (q === "month") { const d = new Date(now); st = _findToLocal(new Date(d.getFullYear(), d.getMonth(), 1, 0, 0).getTime()); }
   $("findStart").value = st;
   $("findEnd").value = "";
+  if ($("findRelKind")) $("findRelKind").value = "";   // 상대 기간이 켜져 있으면 날짜 칩 · 기간 지우기가 먹지 않았다(2.24.0)
   syncFindForm();
 });
+["findStart", "findEnd"].forEach(id => { if ($(id)) $(id).addEventListener("input", () => {   // 날짜를 직접 적어도 마지막 것이 이긴다
+  if ($(id).value && $("findRelKind") && $("findRelKind").value) { $("findRelKind").value = ""; syncFindForm(); }
+}); });
 if ($("findNames")) $("findNames").addEventListener("input", () => { $("findNames").dataset.touched = "1"; syncFindForm(); });
 if ($("findExclude")) $("findExclude").addEventListener("input", syncFindForm);
 ["findCase", "findMode"].forEach(id => { if ($(id)) $(id).addEventListener("change", () => { if ($("findNames")) $("findNames").dataset.touched = "1"; syncFindForm(); }); });
@@ -4009,6 +4288,7 @@ function findRunLine(r) {            // 진행·멈춤 카드: 찾는 이름별 
   if (!f || !Array.isArray(f.patterns)) return "";
   const per = f.patterns.slice(0, 6).map((p, i) => `<span class="mono">${escHtml(findPatLabel(p))}</span> ${fmtNum((f.n || [])[i] || 0)}`).join(" · ")
     + (f.patterns.length > 6 ? " …" : "") + (f.period ? ` · 기간 ${escHtml(findPeriodText(f.period))}` : "")
+    + [findSizeText(f.size), findOwnerText(f.owner)].filter(Boolean).map(x => " · " + escHtml(x)).join("")
     + ((f.exclude && f.exclude.length) ? ` · 제외할 이름 ${f.exclude.length}개` : "");
   return `<div class="sub">파일 찾기 — ${per} <button type="button" class="linkbtn" data-foundscan="${r.scan_id}">찾은 파일 보기</button>`
     + (f.err ? ` <span style="color:var(--warn)">· ${escHtml(f.err)}</span>` : "") + `</div>`;
@@ -4067,10 +4347,14 @@ function confirmScanStart(path, useAuto) {
     + (fsp.list === false ? " — 목록 없이 수·용량만(목록 보기·내려받기·지우기는 할 수 없음)" : " — 목록만 저장")) : "하지 않음"));
   if (fsp && fsp.exclude) lines.push("   제외할 이름: " + fsp.exclude.join(", ") + " — 조건에 맞아도 이 이름이면 찾지 않습니다(대소문자 구분 없이).");
   if (fsp && _notifyDone) lines.push("   끝나면 메일: " + (_notifyDone.on ? "보냄 → " + (_notifyDone.to || []).join(", ") : "보내지 않음(" + (_notifyDone.why || "") + ")"));
-  if (fsp && fsp.period) {
-    lines.push("   기간: " + findPeriodText(fsp.period) + " (이 브라우저의 시각 · UTC " + _findRange(fsp.period, true, false) + ")");
-    if (fsp.patterns.length) lines.push("   이름과 기간이 둘 다 맞는 파일만 찾습니다.");
-    else lines.push("   ⚠ 이름 없이 기간만으로 찾습니다 — 맞는 파일이 아주 많을 수 있습니다.");
+  const _fper = fsp && fsp.period ? findPeriod() : null, _fsz = fsp && fsp.size ? findSize() : null;
+  if (_fper && !_fper.bad) lines.push("   기간: " + findPeriodText(_fper) + " (이 브라우저의 시각 · UTC " + _findRange(_fper, true, false) + ")"
+    + (_fper.rel ? " — 상대 기간: 스캔을 시작할 때 그때부터 셉니다" : ""));
+  if (_fsz && !_fsz.bad) lines.push("   " + findSizeText(_fsz) + " (파일 하나의 크기)");
+  if (fsp && fsp.owner) lines.push("   " + findOwnerText({names: fsp.owner}) + " (이름은 이 서버가 uid 로 바꿉니다)");
+  if (fsp && (fsp.period || fsp.size || fsp.owner)) {
+    if (fsp.patterns.length) lines.push("   적은 조건이 모두 맞는 파일만 찾습니다.");
+    else lines.push("   ⚠ 이름 없이 기간 · 크기 · 소유자만으로 찾습니다 — 맞는 파일이 아주 많을 수 있습니다.");
   }
   if (fsp && deleteNowOn())
     lines.push("   🗑 찾으면 바로 지우기: 찾기가 끝나면 찾은 파일을 모두 곧바로 지웁니다 — 되돌릴 수 없습니다"
@@ -4809,7 +5093,10 @@ async function _loadReportNow() {
     if (fc.ok && el) {
       if (!fc.enough) {
         // 서버가 이유를 주면 그대로(예: 하루 이상 걸친 이력 필요) — 3회인데 '3회뿐, 2회 이상 필요'로 모순됐다(22회차 점검)
-        el.innerHTML = '<span class="sub">' + escHtml(fc.reason || ('완료 스캔이 ' + (fc.points || 0) + '회뿐입니다 — 같은 루트를 2회 이상 스캔하면 추세가 계산됩니다.')) + '</span>';
+        el.innerHTML = '<span class="sub">' + escHtml(fc.reason || ('완료 스캔이 ' + (fc.points || 0) + '회뿐입니다 — 같은 루트를 2회 이상 스캔하면 추세가 계산됩니다.')) + '</span>'
+          // 추세는 아직 없어도 잰 값으로 이미 넘은 것은 적는다(포탈 '용량 소진 예측'과 같게 — 2.24.0 리뷰)
+          + (fc.full_now ? '<br>FS 가득 참: <b style="color:var(--danger)">이미 넘음</b>'
+             : fc.over90_now ? '<br>FS 90% 도달: <b style="color:var(--warn)">이미 넘음</b>' : '');
       } else {
         const g = fc.growth_per_day || 0;
         let html = '증가 추세: <b style="color:' + (g > 0 ? "var(--warn)" : "var(--ok)") + '">'
@@ -4817,13 +5104,17 @@ async function _loadReportNow() {
           + ' <span class="sub">(' + fc.points + '회 스캔 기준)</span><br>';
         // 증가가 아주 작으면 '197656일 후(2568년)' 같은 값이 나왔다 — 10년 넘으면 '10년 넘게'로(34회차 점검)
         const _far = (days) => days > 3650;
-        const _when = (days) => _far(days) ? '<b>10년 넘게</b>'
+        // 0 = 잰 값으로 넘었으면 '이미 넘음', 아니면 추세로 센 날이 이미 지났다(2.24.0 — 서버가 '사용량을 잰 뒤 지난 날수'를
+        // 뺀다. 85% 로 잰 지 오래된 곳이 '이미 넘음'으로 나왔다 — 리뷰). 다시 스캔하면 확인된다
+        const _when = (days, measured) => days <= 0 ? (measured ? '<b>이미 넘음</b>' : '<b>예상일 지남</b> <span class="sub">(다시 스캔하면 확인됩니다)</span>')
+          : _far(days) ? '<b>10년 넘게</b>'
           : ('<b>약 ' + Math.round(days) + '일 후</b> (' + new Date(Date.now() + days * 86400000).toLocaleDateString(_LOC) + ')');
-        if (g > 0 && fc.days_to_90pct != null) {
-          html += 'FS 90% 도달: <span style="color:var(--warn)">' + _when(fc.days_to_90pct) + '</span><br>';
+        if (fc.days_to_90pct != null && (g > 0 || fc.days_to_90pct === 0)) {
+          html += 'FS 90% 도달: <span style="color:var(--warn)">' + _when(fc.days_to_90pct, fc.over90_now) + '</span><br>';
           if (fc.days_to_full != null) {
-            html += 'FS 가득 참: <span style="color:var(--danger)">' + _when(fc.days_to_full) + '</span>';
+            html += 'FS 가득 참: <span style="color:var(--danger)">' + _when(fc.days_to_full, fc.full_now) + '</span>';
           }
+          if (g <= 0) html += '<br><span class="sub">증가 추세는 없습니다</span>';
         } else {
           html += '<span style="color:var(--ok)">증가 추세 없음 — 당분간 소진 위험 낮음</span>';
         }
@@ -5883,8 +6174,12 @@ function foundRenderHead() {
   const chip = (pi, label, n) => `<button type="button" class="chip${(_fd.pi === pi) ? " on" : ""}" data-fpi="${pi == null ? "" : pi}" aria-pressed="${_fd.pi === pi}">${label} <b style="margin-left:6px;">${fmtNum(n)}</b></button>`;
   // 기간만으로 찾은 목록은 이름이 '모든 이름' 하나뿐 — 좁힐 이름이 없으니 '전체'만 둔다
   const chips = chip(null, "전체", f.total) + (f.period_only ? "" : f.patterns.map((p, i) => chip(i, `<span class="mono">${escHtml(findPatLabel(p))}</span>`, (f.n || [])[i] || 0)).join(""));
-  const cond = f.period ? `<div style="margin-top:10px;"><span class="sub">찾은 조건 — </span><b>${f.period_only ? "이름과 상관없이, " : "이름이 맞고, "}${escHtml(findPeriodText(f.period))}${f.period_only ? " 모든 파일" : " 파일"}</b>
-      <span class="sub mono" style="margin-left:6px;">UTC ${escHtml(_findRange(f.period, true, false))}</span></div>` : "";
+  const _ot = findOtherText(f);           // 이름 밖의 조건(기간 · 크기 · 소유자 — 2.23.0)
+  const cond = _ot ? `<div style="margin-top:10px;"><span class="sub">찾은 조건 — </span><b>${f.period_only ? "이름과 상관없이 — " : "이름이 맞고 — "}${escHtml(_ot)}${f.period_only ? " — 모든 파일" : " — 파일"}</b>
+      ${f.period ? `<span class="sub mono" style="margin-left:6px;">UTC ${escHtml(_findRange(f.period, true, false))}</span>` : ""}</div>` : "";
+  // 스캔 기록의 조건을 읽지 못했으면(깨진 기록) 그 조건은 아무 파일도 고르지 않았다 — 조건 없이 0개로 보이지 않게(2.24.0 리뷰)
+  const bad = f.cond_bad ? `<div style="margin-top:8px; color:var(--danger);"><b>⚠ <span>스캔 기록의 찾기 조건을 읽지 못해 아무 파일도 고르지 않았습니다</span></b>
+      ${f.cond_text ? `<span class="sub">— ${escHtml(f.cond_text)}</span>` : ""}</div>` : "";
   const fx = f.exclude || [];              // 제외할 이름(2.12.0) — 조건에 맞아도 이 이름이면 찾지 않았다
   const excl = fx.length ? `<div class="sub" style="margin-top:6px;">제외한 이름 ${fmtNum(fx.length)}개 — ${fx.slice(0, 8).map(x => `<span class="mono" translate="no" style="color:var(--text);">${escHtml(x)}</span>`).join(" · ")}${fx.length > 8 ? " …" : ""}
       <span>(조건에 맞아도 이 이름이면 찾지 않았습니다 · 대소문자 구분 없이)</span></div>` : "";
@@ -5895,7 +6190,7 @@ function foundRenderHead() {
       ${s.list_why ? "" : `<button type="button" data-fexp="${_fd.exp ? "close" : "open"}" aria-expanded="${!!_fd.exp}">목록 내려받기…</button>`}
     </div>
     ${s.list_why ? `<div style="margin-top:10px; border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:8px; padding:10px 12px;">${escHtml(s.list_why)} 이름별·폴더별 수와 용량은 아래에서 볼 수 있습니다.</div>` : ""}
-    ${cond}
+    ${cond}${bad}
     ${excl}
     <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px;" role="group" aria-label="찾는 이름으로 좁히기">${chips}</div>
     <div class="sub" style="margin-top:10px;">${f.period_only ? "" : `대소문자 ${f.case ? "구분" : "구분 안 함"} · ${f.mode === "contains" ? "이름에 들어 있을 때" : "이름 전체가 같을 때"}
@@ -8245,10 +8540,284 @@ function setShowCat(cat) {
     });
   }
 })();
-const VIEWS = ["summary", "scanrun", "analysis", "found", "check", "depth", "trouble", "tune", "throughput", "trends", "report", "scans", "settings", "gentest", "extra"];
+// ── 마운트 속도(2.21.0) — /api/mountspeed 한 곳(표·알림 줄·자세히·설정이 같은 요약을 쓴다, mountspeed.py) ──
+const _ms = {sum: null, timer: null, sel: null, metric: null, days: 7, formDone: false, iv: 30, tick: 0, busy: false};
+const MS_NAMES = {lat: "응답 지연", ls: "목록 읽기", wr: "쓰기", rd: "읽기"};
+const MS_UNITS = {lat: "ms", ls: "파일/초", wr: "MB/s", rd: "MB/s"};
+const MS_SKIP = {scan: "스캔 중이라 건너뜀", check: "내용 점검 중이라 건너뜀", delete: "지우는 중이라 건너뜀"};
+function _msFmt(v, k) { if (v == null) return "—"; return k === "lat" ? (v < 10 ? v.toFixed(2) : v.toFixed(1)) : fmtNum(Math.round(v)); }
+function _msHM(ts) { const d = new Date(ts * 1000), p = n => String(n).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}`; }
+function _msIvName(m) { return m >= 60 ? (m / 60) + "시간" : m + "분"; }
+function _msSlowVal(k, v, base, c) {
+  if (v == null || base == null || base <= 0) return false;
+  return k === "lat" ? v > base * c.alert_lat_x : v < base * c.alert_pct / 100;
+}
+function _msBadge(m) {
+  return ({ok: ["done", "보통"], slow: ["error", "평소보다 느림"], learning: ["paused", "기준 쌓는 중"],
+           none: ["", "아직 안 잼"], error: ["error", "오류"]})[m.state] || ["", m.state];
+}
+function _msSpark(a, slow) {
+  const v = a.filter(x => x != null);
+  if (!v.length) return '<span class="sub">—</span>';
+  const w = 124, h = 32, mx = Math.max(...v) * 1.1 || 1, pts = [];
+  a.forEach((x, i) => { if (x != null) pts.push([(i / (a.length - 1) * (w - 6)).toFixed(1), (h - 2 - x / mx * (h - 4)).toFixed(1)]); });
+  const last = pts[pts.length - 1];
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline fill="none" stroke="var(--focus)" stroke-width="1.5" points="${pts.map(p => p.join(",")).join(" ")}"/>`
+    + `<circle cx="${last[0]}" cy="${last[1]}" r="3" fill="${slow ? "var(--danger)" : "var(--focus)"}"/></svg>`;
+}
+async function msLoad(first) {
+  const j = await _ckGet("/api/mountspeed");
+  if (!j || !j.ok) {
+    if (first) $("msBody").innerHTML = '<tr><td colspan="6" class="sub">서버에서 값을 받지 못했습니다.</td></tr>';
+    _msSched(30000); return;
+  }
+  const wasRunning = !!(_ms.sum && _ms.sum.status && _ms.sum.status.running);
+  _ms.sum = j;
+  if (!_ms.formDone) _msFormFill();
+  const prevSel = _ms.sel;
+  if (!_ms.sel || !j.targets.includes(_ms.sel)) _ms.sel = (j.mounts.find(m => m.state === "slow") || j.mounts[0] || {}).path || null;
+  _msRender();
+  _ms.tick++;
+  if (first || prevSel !== _ms.sel || (wasRunning && !j.status.running) || !j.status.running) await msDetail();
+  _msSched(j.status.running ? 2000 : 30000);
+}
+function _msSched(ms) {
+  if (_ms.timer) clearTimeout(_ms.timer);
+  _ms.timer = $("view-mspeed").style.display === "none" ? null : setTimeout(() => msLoad(false), ms);
+}
+function msLeave() { if (_ms.timer) { clearTimeout(_ms.timer); _ms.timer = null; } }
+function _msRender() {
+  const j = _ms.sum, c = j.settings, st = j.status;
+  $("msPill").textContent = st.running ? `재는 중 — ${st.path || ""} (${st.done}/${st.total})`
+    : c.interval_min ? `주기 측정 켜짐 · ${_msIvName(c.interval_min)}마다 · 다음 ${st.next_due ? _msHM(st.next_due) : "—"}` : "주기 측정 꺼짐";
+  const lastTs = Math.max(0, ...j.mounts.map(m => m.last_ts || 0));
+  const n24 = Math.max(0, ...j.mounts.map(m => m.count24)), s24 = Math.max(0, ...j.mounts.map(m => m.skipped24));
+  const lr = st.last && !st.running ? ` (${st.last.n}곳 ${st.last.dur}초)` : "";
+  $("msLast").textContent = lastTs ? `마지막 측정 ${_ckWhen(lastTs)}${lr} · 최근 24시간 ${n24}회 · 건너뜀 ${s24}회` : "아직 잰 적이 없습니다.";
+  $("msRun").disabled = st.running || !j.targets.length;
+  // 알림 줄 — 평소보다 느린 마운트·응답 없는 마운트
+  const al = [];
+  j.mounts.forEach(m => {
+    if (m.state === "slow") {
+      const parts = m.slow.map(k => {
+        const x = m.metrics[k];
+        return k === "lat" ? `${MS_NAMES[k]} ${_msFmt(x.last, k)} ms(7일 평균 ${_msFmt(x.avg7, k)} ms의 ${(x.last / x.avg7).toFixed(1)}배)`
+          : `${MS_NAMES[k]} ${_msFmt(x.last, k)} ${MS_UNITS[k]}(7일 평균 ${_msFmt(x.avg7, k)}의 ${Math.round(100 * x.last / x.avg7)}%)`;
+      });
+      al.push(`<div><b translate="no">${escHtml(m.path)}</b> <b>가 평소보다 느립니다</b> <span>— ${escHtml(parts.join(" · "))}${m.since ? " · " + _ckWhen(m.since) + " 부터" : ""}</span></div>`);
+    } else if (m.state === "error") {
+      // 끊김(2.21.1) — 두 번 잇달아 재지 못함(알림을 보낸 상태). 한 번만 실패했으면 '재지 못했습니다'
+      al.push(m.down
+        ? `<div><b translate="no">${escHtml(m.path)}</b> <b>의 연결이 끊겼습니다</b> <span>— ${escHtml(m.error || "")}${m.down_since ? " · " + _ckWhen(m.down_since) + " 부터" : ""}</span></div>`
+        : `<div><b translate="no">${escHtml(m.path)}</b> <b>를 재지 못했습니다</b> <span>— ${escHtml(m.error || "")}</span></div>`);
+    }
+  });
+  $("msAlert").innerHTML = al.join("");
+  $("msAlert").style.display = al.length ? "" : "none";
+  // 표
+  if (!j.targets.length) {
+    $("msBody").innerHTML = `<tr><td colspan="6" class="sub">잴 마운트가 없습니다 — <a href="#settings" class="link" data-goview="settings">설정</a>의 기본 경로(mount_bases)에 마운트한 경로를 등록하세요.</td></tr>`;
+  } else {
+    $("msBody").innerHTML = j.mounts.map(m => {
+      const [cls, lab] = _msBadge(m), mi = m.mount || {};
+      const cell = k => {
+        const x = m.metrics[k];
+        if (x.last == null) {
+          const why = !c[k] ? "재지 않음" : ((k === "wr" || k === "rd") && m.last_note) ? m.last_note : "";
+          return `<td data-l="${MS_NAMES[k]}"><span class="sub">—</span><div class="ms-avg">${escHtml(why)}</div></td>`;
+        }
+        const bad = m.slow.includes(k);
+        return `<td data-l="${MS_NAMES[k]}"><span class="ms-nw"><span class="ms-big${bad ? " ms-bad" : ""}">${_msFmt(x.last, k)}</span><span class="ms-u">${MS_UNITS[k]}</span></span>`
+          + `<div class="ms-avg"><span class="ms-nw">24시간 ${_msFmt(x.avg24, k)}</span> · <span class="ms-nw">7일 ${_msFmt(x.avg7, k)}</span></div></td>`;
+      };
+      const src = mi.fstype ? `${mi.fstype} · ${mi.source || ""}` : "";
+      return `<tr data-mspath="${escHtml(m.path)}" tabindex="0" class="${m.path === _ms.sel ? "on" : ""}">`
+        + `<td><b class="mono" translate="no">${escHtml(m.path)}</b> <span class="badge ${cls}">${lab}</span>`
+        + `<div class="ms-avg mono" translate="no">${escHtml(src)}</div>${m.state === "error" ? `<div class="ms-avg ms-bad">${escHtml(m.error || "")}</div>` : ""}</td>`
+        + ["lat", "ls", "rd", "wr"].map(cell).join("")
+        + `<td data-l="7일 추이">${_msSpark(m.spark, m.state === "slow")}<div class="ms-avg">${MS_NAMES[m.spark_metric]}</div></td></tr>`;
+    }).join("");
+  }
+  $("msRule").textContent = `지연은 낮을수록, 나머지는 높을수록 좋습니다. ‘평소보다 느림’ = 마지막 값이 그 마운트 자신의 7일 평균의 ${c.alert_pct}% 아래(지연은 ${c.alert_lat_x}배 위) — 7일 안에 측정이 6번 이상일 때만 판정합니다. 줄을 누르면 아래 ‘자세히’가 그 마운트로 바뀝니다.`;
+}
+async function msDetail() {
+  const p = _ms.sel, card = $("msDetail");
+  const m = p && _ms.sum ? _ms.sum.mounts.find(x => x.path === p) : null;
+  if (!m) { card.style.display = "none"; return; }
+  if (!_ms.metric || !_ms.sum.settings[_ms.metric] && m.metrics[_ms.metric].avg7 == null)
+    _ms.metric = ["rd", "wr", "ls", "lat"].find(k => m.metrics[k].avg30 != null) || "ls";
+  const k = _ms.metric, days = _ms.days, c = _ms.sum.settings;
+  const r = await _ckGet(`/api/mountspeed/series?path=${encodeURIComponent(p)}&metric=${k}&days=${days}`);
+  if (!r || !r.ok) { $("msChart").innerHTML = '<div class="sub">추이를 받지 못했습니다.</div>'; return; }
+  card.style.display = "";
+  $("msDPath").textContent = "— " + p;
+  document.querySelectorAll("#msMetrics [data-msm]").forEach(b => { const on = b.dataset.msm === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  document.querySelectorAll("#msDays [data-msd]").forEach(b => { const on = +b.dataset.msd === days; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  const x = m.metrics[k], u = MS_UNITS[k], slow = m.slow.includes(k);
+  const tile = (lab, val, sub, red) => `<div class="kpi"><div class="kl">${lab}</div><div class="kv2"${red ? ' style="color:var(--danger)"' : ""}>${val}</div><div class="ks">${sub}</div></div>`;
+  $("msKpis").innerHTML = tile("지금", _msFmt(x.last, k), `${u} · ${m.last_ts ? _ckWhen(m.last_ts) : "—"}`, slow)
+    + tile("24시간 평균", _msFmt(x.avg24, k), `${u} · 측정 ${m.count24}회`)
+    + tile("7일 평균", _msFmt(x.avg7, k), `${u} · ${x.n7}회 · 건너뜀 ${m.skipped7}회`)
+    + tile("평소 범위", r.p10 == null ? "—" : `${_msFmt(r.p10, k)}–${_msFmt(r.p90, k)}`, `${u} · 이 기간 하위 10% ~ 상위 10%`);
+  $("msChart").innerHTML = _msChart(r, k, x.avg7, c, days);
+  $("msRecent").innerHTML = (r.recent || []).map(row => {
+    const memo = row.skipped ? (MS_SKIP[row.skipped] || "건너뜀") : row.error ? row.error : (row.note || "");
+    const v = kk => {
+      const bad = !row.skipped && m.metrics[kk].n7 >= 6 && _msSlowVal(kk, row[kk], m.metrics[kk].avg7, c);
+      return `<td class="num"${bad ? ' style="color:var(--danger); font-weight:600;"' : ""}>${row.skipped || row.error ? "" : _msFmt(row[kk], kk)}</td>`;
+    };
+    return `<tr><td class="mono ms-nw">${_ckWhen(row.ts)}</td>${v("lat")}${v("ls")}${v("rd")}${v("wr")}<td class="sub">${escHtml(memo)}</td></tr>`;
+  }).join("") || '<tr><td colspan="6" class="sub">아직 측정이 없습니다.</td></tr>';
+  $("msCsv").href = "/api/mountspeed/export?path=" + encodeURIComponent(p);
+}
+function _msChart(r, k, avg7, c, days) {
+  const pts = r.points || [], vals = pts.map(q => q[1]).filter(v => v != null);
+  if (!vals.length) return '<div class="sub" style="padding:24px 0;">이 기간에 잰 값이 없습니다.</div>';
+  // 그리는 곳의 실제 폭으로 그린다 — 휴대폰에서 1000 폭을 줄여 그리면 글자가 4px 로 작아졌다
+  const W = Math.max(320, Math.min(1400, Math.round(($("msChart") || {}).clientWidth || 1000))), H = W < 600 ? 220 : 250;
+  const L = 56, R = 14, T = 14, B = 30, now = Date.now() / 1000, t0 = now - days * 86400;
+  const top = Math.max(...vals, r.p90 || 0, r.avg || 0) * 1.15 || 1;
+  const step = Math.pow(10, Math.floor(Math.log10(top / 4))), ym = Math.ceil(top / 4 / step) * step * 4;
+  const x = t => L + (t - t0) / (now - t0) * (W - L - R), y = v => T + (1 - v / ym) * (H - T - B);
+  const gap = Math.max(3 * (c.interval_min || 30) * 60, 2 * 3600);
+  let g = "", d = "", prev = null, dots = "";
+  for (let i = 0; i <= 4; i++) { const v = ym * i / 4;
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${k === "lat" ? +v.toFixed(2) : fmtNum(Math.round(v))}</text>`; }
+  const tick = days === 1 ? (W < 600 ? 6 : 3) * 3600 : days === 7 ? (W < 600 ? 2 : 1) * 86400 : (W < 600 ? 10 : 5) * 86400;
+  const off = new Date().getTimezoneOffset() * 60;
+  for (let t = Math.ceil((t0 - off) / tick) * tick + off; t < now; t += tick) {
+    const dt = new Date(t * 1000), p2 = n => String(n).padStart(2, "0");
+    const lab = days === 1 ? `${p2(dt.getHours())}:00` : `${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}`;
+    g += `<line x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - B}" stroke="var(--line)" stroke-dasharray="2 3"/><text x="${x(t) + 4}" y="${H - 10}" font-size="11" fill="var(--muted)">${lab}</text>`;
+  }
+  pts.forEach(([t, v]) => {
+    if (v == null) { prev = null; return; }
+    d += (prev != null && t - prev < gap ? "L" : "M") + x(t).toFixed(1) + "," + y(v).toFixed(1); prev = t;
+    if (_msSlowVal(k, v, avg7, c)) dots += `<circle cx="${x(t).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3.2" fill="var(--danger)"/>`;
+  });
+  const single = vals.length === 1 ? pts.filter(q => q[1] != null).map(([t, v]) => `<circle cx="${x(t)}" cy="${y(v)}" r="3.5" fill="var(--focus)"/>`).join("") : "";
+  const band = r.p10 != null ? `<rect x="${L}" y="${y(r.p90)}" width="${W - L - R}" height="${Math.max(1, y(r.p10) - y(r.p90))}" fill="var(--focus)" opacity=".08"/>` : "";
+  const avg = r.avg != null ? `<line x1="${L}" x2="${W - R}" y1="${y(r.avg)}" y2="${y(r.avg)}" stroke="var(--text)" stroke-dasharray="6 4" stroke-width="1.2"/>`
+    + `<rect x="${L + 6}" y="${T + 2}" width="${40 + (_msFmt(r.avg, k) + MS_UNITS[k]).length * 8}" height="20" rx="4" fill="var(--panel)" stroke="var(--line)"/><text x="${L + 14}" y="${T + 16}" font-size="11.5" fill="var(--text)">평균 ${_msFmt(r.avg, k)} ${MS_UNITS[k]}</text>` : "";
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${MS_NAMES[k]} 추이">${band}${g}<path d="${d}" fill="none" stroke="var(--focus)" stroke-width="1.6"/>${single}${dots}${avg}</svg>`;
+}
+function _msIvChips() {
+  document.querySelectorAll("#msIv [data-msiv]").forEach(b => { const on = +b.dataset.msiv === _ms.iv; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+}
+function _msFormFill() {
+  const c = _ms.sum.settings;
+  _ms.formDone = true; _ms.iv = c.interval_min; _msIvChips();
+  $("msLat").checked = c.lat; $("msLs").checked = c.ls; $("msWr").checked = c.wr; $("msRd").checked = c.rd;
+  $("msWmb").value = String(c.write_mb); $("msSkip").checked = c.skip_busy; $("msAl").checked = c.alert;
+  $("msAd").checked = c.alert_down !== false;
+  $("msPct").value = c.alert_pct; $("msLx").value = c.alert_lat_x; $("msKeep").value = String(c.keep_days);
+  const bases = _ms.sum.bases || [];
+  $("msPaths").innerHTML = bases.length ? bases.map(b => `<label class="ms-chk" style="align-items:center;"><input type="checkbox" value="${escHtml(b)}"${!c.paths.length || c.paths.includes(b) ? " checked" : ""}><span class="mono" translate="no">${escHtml(b)}</span></label>`).join("")
+    : '<span class="sub">기본 경로가 비어 있습니다.</span>';
+  const n = ["lat", "ls", "wr", "rd"].filter(k => c[k]).length;
+  $("msSetSum").textContent = `— ${c.interval_min ? _msIvName(c.interval_min) + "마다" : "주기 측정 꺼짐"} · ${n}가지 · ${c.skip_busy ? "작업 중 건너뜀" : "작업 중에도 잼"} · ${c.alert ? "느림 알림 켬" : "느림 알림 끔"} · ${c.alert_down !== false ? "끊김 알림 켬" : "끊김 알림 끔"}`;
+}
+// ── 주간 사용량 보고 메일(2.24.0) — 상태 줄 · 미리 보기 · 엑셀 받기 · 지금 보내기(보내는 일은 서버 한 곳에서) ──
+const WR_DAYS = ["일", "월", "화", "수", "목", "금", "토"];
+function _wrWhen(ts) {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000), z = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}(${WR_DAYS[d.getDay()]}) ${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+async function wrStatus() {
+  const el = $("setWrState");
+  if (!el) return;
+  let j = null;
+  try { j = await (await fetch("/api/report/weekly", {cache: "no-store"})).json(); } catch (e) { j = null; }
+  if (!j || !j.ok) { el.textContent = "보고 상태를 읽지 못했습니다."; return; }
+  const st = j.state || {}, parts = [];
+  if (j.cfg && j.cfg.on) parts.push(j.next_run ? "다음 보내기 " + _wrWhen(j.next_run) + " (이 브라우저의 시각)" : "다음 보낼 때를 정하지 못했습니다");
+  else parts.push("꺼져 있습니다 — ‘매주 보내기’를 켜고 저장하면 보냅니다");
+  parts.push((j.to || []).length ? "받는 사람 " + j.to.length + "명" : "받는 사람 없음");
+  if (st.last_at) parts.push("지난 예약 보내기 " + _wrWhen(st.last_at) + (st.last_ok ? " — 보냄" : " — 실패: " + (st.last_why || "")));
+  if (st.manual_at) parts.push("지난 ‘지금 보내기’ " + _wrWhen(st.manual_at) + (st.manual_ok ? " — 보냄" : " — 실패: " + (st.manual_why || "")));
+  el.textContent = parts.join(" · ") + (j.why ? "  ⚠ " + j.why : "");
+  el.style.color = j.why ? "var(--warn)" : "";
+}
+async function wrPreview() {
+  const pre = $("setWrText"), msg = $("setWrMsg");
+  msg.textContent = "보고를 만드는 중…";
+  try {
+    const j = await (await fetch("/api/report/weekly?preview=1", {cache: "no-store"})).json();
+    if (!j.ok) { msg.textContent = "만들지 못했습니다: " + (j.reason || ""); return; }
+    pre.textContent = "제목: " + j.subject + "\n\n" + j.text;
+    pre.style.display = ""; msg.textContent = "";
+  } catch (e) { msg.textContent = "만들지 못했습니다: " + e; }
+}
+async function wrSend() {
+  const msg = $("setWrMsg");
+  if (!confirm("주간 사용량 보고를 지금 보냅니다(저장한 받는 사람에게). 예약 보내기 기록은 바뀌지 않습니다.\n\n보낼까요?")) return;
+  msg.textContent = "보내는 중…";
+  try {
+    const r = await fetch("/api/report/weekly/send", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { msg.textContent = "보내지 못했습니다: " + (j.reason || j.error || ("HTTP " + r.status)); return; }
+    msg.textContent = j.ok ? "✓ 보냈습니다 — 받는 사람 " + j.to + "명" + (j.attached ? " · 엑셀 붙임" : "") + (j.note ? " · " + j.note : "")
+                           : "보내지 못했습니다: " + (j.why || "");
+  } catch (e) { msg.textContent = "보내지 못했습니다: " + e; }
+  wrStatus();
+}
+if ($("setWrPreview")) {
+  $("setWrPreview").addEventListener("click", wrPreview);
+  $("setWrSend").addEventListener("click", wrSend);
+  $("setWrXlsxDl").addEventListener("click", () => { location.href = "/api/report/weekly/xlsx"; });
+}
+
+async function msSave() {
+  const msg = $("msSaveMsg"), bases = (_ms.sum && _ms.sum.bases) || [];
+  const sel = [...document.querySelectorAll("#msPaths input")].filter(i => i.checked).map(i => i.value);
+  if (bases.length && !sel.length) { msg.textContent = "측정할 마운트를 하나 이상 고르세요."; return; }
+  const pct = parseInt($("msPct").value, 10), lx = parseFloat($("msLx").value);
+  if (!(pct >= 5 && pct <= 95)) { msg.textContent = "알림 기준(%)은 5~95 사이로 적으세요."; return; }
+  if (!(lx >= 1.2 && lx <= 20)) { msg.textContent = "지연 배수는 1.2~20 사이로 적으세요."; return; }
+  if (!["lat", "ls", "wr", "rd"].some(k => $("ms" + k[0].toUpperCase() + k.slice(1)).checked)) { msg.textContent = "재는 것을 하나 이상 고르세요."; return; }
+  const ms = {interval_min: _ms.iv, paths: sel.length === bases.length ? [] : sel, lat: $("msLat").checked, ls: $("msLs").checked,
+              wr: $("msWr").checked, rd: $("msRd").checked, write_mb: parseInt($("msWmb").value, 10), skip_busy: $("msSkip").checked,
+              alert: $("msAl").checked, alert_pct: pct, alert_lat_x: lx, keep_days: parseInt($("msKeep").value, 10),
+              alert_down: $("msAd").checked};
+  msg.textContent = "저장하는 중…";
+  try {
+    const j = await (await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"},
+                                                  body: JSON.stringify({settings: {mount_speed: ms}})})).json();
+    if (j.ok === false) { msg.textContent = "저장하지 못했습니다: " + (j.reason || j.error || ""); return; }
+    msg.textContent = "✓ 저장했습니다.";
+    _ms.formDone = false; await msLoad(false);
+  } catch (e) { msg.textContent = "저장하지 못했습니다: " + e; }
+}
+document.addEventListener("click", async (e) => {
+  const view = $("view-mspeed");
+  if (!view || !e.target.closest || !view.contains(e.target)) return;
+  const t = e.target.closest("[data-mspath],[data-msm],[data-msd],[data-msiv],#msRun,#msSave");
+  if (!t) return;
+  const ds = t.dataset;
+  if (ds.mspath) { _ms.sel = ds.mspath; _msRender(); await msDetail(); $("msDetail").scrollIntoView({behavior: "smooth", block: "start"}); }
+  else if (ds.msm) { _ms.metric = ds.msm; await msDetail(); }
+  else if (ds.msd) { _ms.days = +ds.msd; await msDetail(); }
+  else if (ds.msiv != null && ds.msiv !== undefined && t.closest("#msIv")) { _ms.iv = +ds.msiv; _msIvChips(); }
+  else if (t.id === "msSave") await msSave();
+  else if (t.id === "msRun") {
+    t.disabled = true; $("msRunMsg").textContent = "재기 시작…";
+    let j = null;
+    try { j = await (await fetch("/api/mountspeed/run", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})).json(); }
+    catch (err) { j = {ok: false, reason: String(err)}; }
+    $("msRunMsg").textContent = j && j.ok ? "" : "시작하지 못했습니다: " + ((j && j.reason) || "");
+    await msLoad(false);
+  }
+});
+document.addEventListener("keydown", (e) => {
+  const tr = e.target && e.target.closest ? e.target.closest("#msBody tr[data-mspath]") : null;
+  if (tr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); tr.click(); }
+});
+
+const VIEWS = ["summary", "scanrun", "analysis", "found", "check", "depth", "trouble", "tune", "mspeed", "throughput", "trends", "report", "scans", "settings", "gentest", "extra"];
 // 왼쪽 메뉴(그룹) → 하위 탭(뷰). 메뉴는 5개+설정으로 묶고, 화면(뷰)과 해시 주소(#summary 등)는 예전 그대로 둔다.
 const VIEW_GROUP = {summary: "home", scanrun: "scan", scans: "scan", throughput: "scan", analysis: "explore", found: "explore", check: "explore",
-  report: "report", trends: "report", depth: "tools", trouble: "tools", tune: "tools", extra: "tools",
+  report: "report", trends: "report", depth: "tools", trouble: "tools", tune: "tools", mspeed: "tools", extra: "tools",
   gentest: "tools", settings: "settings"};
 const _groupLast = {};   // 메뉴별로 마지막에 본 하위 탭(다시 누르면 그 탭으로)
 function showGroup(g) {
@@ -8293,7 +8862,7 @@ function mountRunsCard(viewName) {
 // 서버가 판정·집계를 다 하고(contentcheck.py) 화면은 그 값을 그리기만 한다. 고를 수 있는 값(깊이·표본·상한·종류)도 서버가 준다.
 const _ck = {opts: null, st: null, rid: null, picked: false, res: null, depth: "quick", amount: "all", kinds: null,
   list: {v: "suspect", ext: null, under: null, off: 0, total: 0}, timer: null, extAll: false, formDone: false, busy: false,
-  wasActive: false, rulesDone: false, tick: 0, listSeq: 0, runHtml: ""};
+  wasActive: false, rulesDone: false, tick: 0, listSeq: 0, runHtml: "", runs: null, pickHtml: "", formAuto: false};
 const CK_V = {ok: "정상", enc: "암호화 의심", mis: "내용 불일치", dmg: "손상", lock: "암호 걸림", empty: "빈 파일", unread: "못 읽음",
   scr: "암호문처럼 보임"};
 const CK_VCLS = {enc: "error", mis: "paused", dmg: "error", lock: "", unread: "", scr: ""};
@@ -8305,6 +8874,7 @@ function _ckListReset() { _ck.list = {v: "suspect", ext: null, under: null, off:
 function _ckFocusKey() {
   const a = document.activeElement, v = $("view-check");
   if (!a || !v || !v.contains(a) || !a.dataset) return null;
+  if (a.dataset.ckstay) return ["#", "ckPick"];     // ‘최신 점검 보기’는 누르면 사라진다 — 포커스는 맨 위 선택 줄로(아래 표로 튀지 않게)
   for (const k of ["ckop", "ckext", "ckunder", "ckv", "ckclear", "ckshow", "ckdel"]) if (a.dataset[k] != null) return [k, a.dataset[k]];
   return a.id ? ["#", a.id] : null;
 }
@@ -8473,6 +9043,7 @@ function _ckResRender() {
   $("ckFolderNote").textContent = (fl.length > 15 ? `의심이 많은 순으로 15곳만 보입니다(모두 ${fmtNum(fl.length)}곳 이상). ` : "")
     + (r.folders_cut ? "의심 파일이 있는 폴더가 너무 많아 적은 곳은 세지 않았습니다. " : "") + (r.sample ? "표본 점검이라 비율은 보이지 않습니다." : "");
   _ckHoursRender(r.hours || []);
+  _ckPickRender();
   _ckRefocus(fkey);
 }
 function _ckHoursRender(hours) {
@@ -8521,7 +9092,17 @@ async function _ckListLoad() {
 async function _ckRunsLoad() {
   const j = await _ckGet("/api/check/runs?limit=40");
   const tb = $("ckRunRows");
-  if (!j || !j.ok) { tb.innerHTML = '<tr><td colspan="9" class="sub">기록을 불러오지 못했습니다.</td></tr>'; return; }
+  if (!j || !j.ok) {
+    tb.innerHTML = '<tr><td colspan="9" class="sub">기록을 불러오지 못했습니다.</td></tr>';
+    if (!_ck.formAuto) { _ck.formAuto = true; $("ckFormCard").open = true; }   // 기록을 모르면 새 점검 칸을 펴 둔다
+    return;
+  }
+  _ck.runs = j.runs;
+  // 새 점검 칸: 기록이 있으면 처음 한 번 접어 두고(지난 결과가 위로), 기록이 하나도 없으면 펴 둔다(할 수 있는 게 새 점검뿐)
+  if (!j.runs.length) $("ckFormCard").open = true;
+  else if (!_ck.formAuto) $("ckFormCard").open = false;
+  _ck.formAuto = true;
+  _ckPickRender();
   tb.innerHTML = j.runs.length ? j.runs.map(r => {
     const d = r.diff, live = r.state === "running" || r.state === "paused";
     const delta = !d ? "—" : (d.first ? "처음" : ((d.delta > 0 ? "+" : "") + fmtNum(d.delta) + (d.same ? "" : " *")));
@@ -8536,6 +9117,60 @@ async function _ckRunsLoad() {
         ${live ? "" : `<a data-ckxlsx="1" href="/api/check/export?id=${encodeURIComponent(r.id)}&fmt=xlsx" title="엑셀 보고서 내려받기(.xlsx)" style="display:inline-flex; align-items:center; min-height:32px; padding:0 10px; border:1px solid var(--line-strong); border-radius:10px; color:var(--text); font-weight:600; font-size:13.5px; text-decoration:none;">엑셀</a>
         <button type="button" data-ckdel="${escHtml(r.id)}" class="stopbtn" style="min-height:32px; padding:0 10px;" title="이 기록 지우기(파일은 건드리지 않습니다)">지우기</button>`}</td></tr>`; }).join("")
     : '<tr><td colspan="9" class="sub">아직 점검한 기록이 없습니다. 위에서 폴더를 골라 시작하세요.</td></tr>';
+}
+// 볼 점검(2.20.5) — 아래 ‘점검 기록’ 표와 같은 목록(_ck.runs, 최신순)으로 맨 위 선택 줄을 그린다.
+// 고르면 표의 ‘보기’와 같은 checkShow 로 결과를 바꾼다. 같은 폴더에 더 새 점검이 있으면 결과 위에 ‘지난 점검’ 안내를 띄운다.
+function _ckLatestOf(runs) {
+  const m = {};
+  runs.forEach(r => { if (!(r.root in m)) m[r.root] = r.id; });
+  return m;
+}
+function _ckPickLabel(r, i, latestOf) {
+  const live = r.state === "running" || r.state === "paused";
+  const st = r.state !== "done" ? " · " + (CK_STATE[r.state] || r.state) : "";
+  // 도는 중인 점검은 수가 계속 바뀌므로 넣지 않는다(목록이 다시 그려져 펼친 드롭다운이 닫히지 않게)
+  const mid = live ? (CK_STATE[r.state] || r.state) : "의심 " + fmtNum(r.suspect) + " / " + fmtNum(r.checked) + st;
+  return _ckWhen(r.started) + " · " + mid + " · " + r.root
+    + (i === 0 ? " (최신)" : (latestOf[r.root] !== r.id ? " · 지난 점검" : ""));
+}
+function _ckPickRender() {
+  const card = $("ckPickCard"), sel = $("ckPick"), runs = _ck.runs;
+  if (!card || !runs) return;
+  card.style.display = runs.length ? "" : "none";
+  const latestOf = _ckLatestOf(runs);
+  let opts = runs.map((r, i) => `<option value="${escHtml(r.id)}">${escHtml(_ckPickLabel(r, i, latestOf))}</option>`).join("");
+  const known = runs.some(r => r.id === _ck.rid);
+  if (_ck.rid && !known && _ck.res && _ck.res.id === _ck.rid)     // 목록(최근 40개) 밖의 기록을 보는 중 — 그 줄을 덧붙인다
+    opts += `<option value="${escHtml(_ck.rid)}">${escHtml(_ckWhen(_ck.res.started) + " · " + _ck.res.root)}</option>`;
+  if (opts !== _ck.pickHtml) { _ck.pickHtml = opts; sel.innerHTML = opts; }
+  sel.value = _ck.rid || "";
+  const i = runs.findIndex(r => r.id === _ck.rid);
+  $("ckPickOlder").disabled = i < 0 || i >= runs.length - 1;
+  $("ckPickNewer").disabled = i <= 0;
+  $("ckPickCount").textContent = (runs.length >= 40 ? "최근 기록 " : "기록 ") + fmtNum(runs.length) + "개";
+  // 같은 폴더의 더 새 점검이 있으면 — 지금 보는 것이 지난 점검이라고 알린다
+  const box = $("ckOld"), r = _ck.res, lid = r && latestOf[r.root];
+  const nw = lid && lid !== r.id ? runs.find(x => x.id === lid) : null;
+  if (!nw) { if (box.style.display !== "none") { box.style.display = "none"; box.innerHTML = ""; box.dataset.html = ""; } return; }
+  const live = nw.state === "running" || nw.state === "paused";
+  // (문장은 한 덩어리로 흐르게 하되, 영어 사전이 바꿀 수 있게 고정 문구는 따로 둔다)
+  const html = `<span><b>지난 점검을 보는 중입니다</b> <span>— 이 폴더의 최신 점검은</span> <b translate="no">${escHtml(_ckWhen(nw.started))}</b>
+    ${live ? `· <span>${escHtml(CK_STATE[nw.state] || nw.state)}</span>` : `· <span>의심</span> <b>${fmtNum(nw.suspect)}</b>`}</span>
+    <button type="button" data-ckshow="${escHtml(nw.id)}" data-ckstay="1" style="min-height:34px;">최신 점검 보기</button>`;
+  if (box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }
+  box.style.display = "flex";
+}
+// 기록 하나를 골라 결과로 보여 준다 — 표의 ‘보기’ · 선택 줄 · ‘최신 점검 보기’가 함께 쓴다
+async function checkShow(id, scroll) {
+  if (!id) return;
+  _ck.rid = id; _ck.picked = true; _ckListReset();
+  await checkLoad(true);
+  if (scroll) $("ckResult").scrollIntoView({block: "start"});
+}
+function _ckPickStep(d) {                 // d = +1 더 오래된 것(이전) · -1 더 최근 것(다음)
+  const runs = _ck.runs || [], i = runs.findIndex(r => r.id === _ck.rid), k = i + d;
+  if (i < 0 || k < 0 || k >= runs.length) return;
+  checkShow(runs[k].id, false);
 }
 async function _ckRulesLoad() {
   if (_ck.rulesDone) return;
@@ -8625,7 +9260,7 @@ function checkLeave() { if (_ck.timer) { clearInterval(_ck.timer); _ck.timer = n
 document.addEventListener("click", async (e) => {
   const view = $("view-check");
   if (!view || !e.target.closest || !view.contains(e.target)) return;
-  const t = e.target.closest("[data-ckcopy],[data-ckxlsx],[data-ckdepth],[data-ckamount],[data-ckkind],[data-ckop],[data-ckext],[data-ckunder],[data-ckv],[data-ckclear],[data-ckshow],[data-ckdel],#ckStart,#ckPrev,#ckNext,#ckExtMore");
+  const t = e.target.closest("[data-ckcopy],[data-ckxlsx],[data-ckdepth],[data-ckamount],[data-ckkind],[data-ckop],[data-ckext],[data-ckunder],[data-ckv],[data-ckclear],[data-ckshow],[data-ckdel],#ckStart,#ckPrev,#ckNext,#ckExtMore,#ckPickOlder,#ckPickNewer,#ckPickNew,#ckPickToRuns");
   if (!t) return;
   const ds = t.dataset;
   if (ds.ckcopy) {
@@ -8648,8 +9283,12 @@ document.addEventListener("click", async (e) => {
   else if (ds.ckunder) { _ck.list.under = ds.ckunder; _ck.list.off = 0; await _ckListLoad(); $("ckChips").scrollIntoView({block: "center"}); }
   else if (ds.ckv != null) { _ck.list.v = ds.ckv; _ck.list.off = 0; await _ckListLoad(); }
   else if (ds.ckclear) { _ck.list[ds.ckclear] = null; _ck.list.off = 0; _ckResRender(); await _ckListLoad(); }
-  else if (ds.ckshow) { _ck.rid = ds.ckshow; _ck.picked = true; _ckListReset();
-    await checkLoad(true); $("ckResult").scrollIntoView({block: "start"}); }
+  else if (ds.ckshow) await checkShow(ds.ckshow, !ds.ckstay);   // 아래 표의 ‘보기’는 결과로 올라가고, 결과 위 안내의 단추는 그 자리
+  else if (t.id === "ckPickOlder") _ckPickStep(1);
+  else if (t.id === "ckPickNewer") _ckPickStep(-1);
+  else if (t.id === "ckPickNew") { const f = $("ckFormCard"); f.open = true; f.scrollIntoView({block: "start"});
+    try { $("ckPath").focus({preventScroll: true}); } catch (err) {} }
+  else if (t.id === "ckPickToRuns") { e.preventDefault(); $("ckRunsCard").scrollIntoView({block: "start"}); }   // (# 주소는 화면 이동에 쓰여 막는다)
   else if (ds.ckdel) {
     if (!confirm("이 점검 기록을 지울까요? 점검한 파일은 건드리지 않습니다.")) return;
     const r = await _ckPost("delete", {id: ds.ckdel});
@@ -8666,7 +9305,10 @@ document.addEventListener("keydown", (e) => {                 // 줄(확장자·
   if ((e.key !== "Enter" && e.key !== " ") || !e.target.matches || !e.target.matches("#view-check tr[role=button]")) return;
   e.preventDefault(); e.target.click();
 });
-document.addEventListener("change", (e) => { if (e.target && e.target.id === "ckOnlySus") { _ck.extAll = false; _ckResRender(); } });
+document.addEventListener("change", (e) => {
+  if (e.target && e.target.id === "ckOnlySus") { _ck.extAll = false; _ckResRender(); }
+  else if (e.target && e.target.id === "ckPick") checkShow(e.target.value, false);
+});
 document.addEventListener("toggle", (e) => { if (e.target && e.target.id === "ckRulesCard" && e.target.open) _ckRulesLoad(); }, true);
 
 function showView(name) {
@@ -8710,6 +9352,7 @@ function showView(name) {
   if (name === "analysis" || name === "report" || name === "found") mountScanControls(name);
   if (name === "found") foundLoad(true);
   if (name === "check") checkLoad(true); else checkLeave();     // 내용 점검(2.14.0) — 이 화면이 보일 때만 진행 상태를 묻는다
+  if (name === "mspeed") msLoad(true); else msLeave();          // 마운트 속도(2.21.0) — 이 화면이 보일 때만 묻는다
   if (name === "scanrun" || name === "summary") mountRunsCard(name);
   if (name === "report") loadReport(true);
   if (name === "trouble") { if (typeof tsRun === "function") tsRun(); if (typeof tsHistLoad === "function") tsHistLoad(); }

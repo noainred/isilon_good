@@ -113,12 +113,13 @@ def atime_policy(path):
             "mount": target["mount"], "fstype": target["fstype"]}
 
 
-def _pick_target(mounts, scan_root):
+def _pick_target(mounts, scan_root, resolve=True):
     if not scan_root:
         return mounts[0] if mounts else None
-    # 실제 경로로 — 심볼릭 링크로 준 경로가 링크가 있는 곳의 마운트(/ 등)로 판정돼 NFS·noatime 여부가 틀렸다(30회차 점검)
+    # 실제 경로로 — 심볼릭 링크로 준 경로가 링크가 있는 곳의 마운트(/ 등)로 판정돼 NFS·noatime 여부가 틀렸다(30회차 점검).
+    # resolve=False: 경로가 답하지 않을 때(멈춘 NFS) — 풀지 않고 적힌 그대로 본다(realpath 가 끝없이 기다린다, 2.24.1)
     try:
-        root = os.path.realpath(scan_root)
+        root = os.path.realpath(scan_root) if resolve else os.path.abspath(scan_root)
     except (OSError, ValueError):
         root = os.path.abspath(scan_root)
     best, best_len = None, -1
@@ -324,12 +325,16 @@ def _localdisk_section(data_dir):
     return {"name": "로컬 디스크(DB)", "items": items}
 
 
-def check(scan_root=None, data_dir=None):
-    """튜닝 점검 보고서를 만든다."""
+def check(scan_root=None, data_dir=None, unresponsive=None):
+    """튜닝 점검 보고서를 만든다. unresponsive: 대상 경로가 답하지 않은 사유(멈춘 NFS — 경로를 풀지 않고 옵션만 본다)."""
     mounts = parse_nfs_mounts()
-    target = _pick_target(mounts, scan_root)
+    target = _pick_target(mounts, scan_root, resolve=not unresponsive)
+    nfs = _nfs_section(target)
+    if unresponsive:
+        nfs["items"].insert(0, _item("대상 경로 응답", "응답 없음", "답함", "warn", unresponsive,
+                                     "NAS(아이실론) 노드 상태 · 네트워크를 확인하세요. 마운트 옵션은 /proc/mounts 에서 읽은 값입니다."))
     sections = [
-        _nfs_section(target),
+        nfs,
         _kernel_section(),
         _limits_section(),
         _cpu_section(),
